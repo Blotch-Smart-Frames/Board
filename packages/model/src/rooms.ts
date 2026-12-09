@@ -40,6 +40,12 @@ export type Office = {
  */
 export type RoomPrivacy = 'full' | 'organizer' | 'busy';
 
+export const ROOM_PRIVACY_OPTIONS: readonly { value: RoomPrivacy; label: string }[] = [
+  { value: 'full', label: 'Meeting title and who booked it' },
+  { value: 'organizer', label: 'Who booked it' },
+  { value: 'busy', label: 'Only that the room is busy' },
+];
+
 export type RoomCheckInPolicy = {
   /** Whether a booking must be checked in, or the room is given back. */
   required: boolean;
@@ -50,6 +56,9 @@ export type RoomCheckInPolicy = {
 };
 
 export type WalkUpMinutes = 15 | 30 | 45 | 60;
+
+/** Booking lengths offered at the door. Firestore rules (`isValidRoom`) accept only these. */
+export const WALK_UP_MINUTES: readonly WalkUpMinutes[] = [15, 30, 45, 60];
 
 export type RoomWalkUpPolicy = {
   /** Whether people at the door can book the room on the spot. */
@@ -92,8 +101,25 @@ export type Room = {
   privacy: RoomPrivacy;
   checkIn: RoomCheckInPolicy;
   walkUp: RoomWalkUpPolicy;
+  /** Keys that let a door display read this room's schedule. Written by the functions. */
+  displayKeys?: RoomDisplayKey[];
+  /** Bumped to retire every door link and QR code for the room. Written by the functions. */
+  doorTokenVersion?: number;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
+};
+
+/** Enough for a few displays per room, and stops runaway key creation. */
+export const MAX_DISPLAY_KEYS = 10;
+
+/** What's kept about a display key: never the key itself, which is shown once. */
+export type RoomDisplayKey = {
+  id: string;
+  /** Who it's for, e.g. "Blotch frame by the door". */
+  label: string;
+  /** The key's last four characters, to tell keys apart. */
+  last4: string;
+  createdAt: FirestoreTimestamp;
 };
 
 export type CreateOfficeInput = {
@@ -110,11 +136,15 @@ export type CreateRoomInput = {
   amenities: RoomAmenity[];
 };
 
-export type UpdateRoomInput = Partial<CreateRoomInput> & {
+/** Everything an admin sets on a room: its details and how its door behaves. */
+export type RoomSettingsInput = CreateRoomInput & {
+  privacy: RoomPrivacy;
+  checkIn: RoomCheckInPolicy;
+  walkUp: RoomWalkUpPolicy;
+};
+
+export type UpdateRoomInput = Partial<RoomSettingsInput> & {
   order?: string;
-  privacy?: RoomPrivacy;
-  checkIn?: RoomCheckInPolicy;
-  walkUp?: RoomWalkUpPolicy;
 };
 
 /** New rooms show who booked them but not the meeting title, until an admin decides otherwise. */
@@ -261,3 +291,106 @@ export function roomStateAt<T extends BookingSpan>(
   }
   return { status: 'busy', until, current, next };
 }
+
+// --- Door displays and walk-up ----------------------------------------------
+
+/** Display keys start with this, so they're recognizable if leaked. */
+export const DISPLAY_KEY_PREFIX = 'bdk_';
+/** A key that returns made-up bookings, for previews in Blotch's widget studio. */
+export const DEMO_DISPLAY_KEY = 'bdk_demo';
+
+/** A booking as public surfaces show it, after the room's privacy setting. Times in epoch milliseconds. */
+export type PublicBooking = {
+  start: number;
+  end: number;
+  /** Null unless the room's privacy is `full` (or the booking has no title). */
+  title: string | null;
+  /** Null when the room's privacy is `busy`. */
+  organizer: string | null;
+  checkedIn: boolean;
+  checkInDeadline: number | null;
+};
+
+/**
+ * One stretch of time in which the room's status doesn't change. A display
+ * rendered ahead of time picks the stretch it will be shown in.
+ */
+export type RoomTimelineEntry = {
+  from: number;
+  status: RoomState['status'];
+  /** When the status next changes for good: the end of a run of meetings, a check-in deadline… */
+  until: number | null;
+  /** Index into `bookings` of the meeting on now, if any. */
+  current: number | null;
+  /** Index into `bookings` of the next meeting to start, if any. */
+  next: number | null;
+};
+
+/** `GET /api/v1/rooms/display`: everything a door display needs. */
+export type RoomDisplayPayload = {
+  v: 1;
+  generatedAt: number;
+  room: { name: string; timeZone: string; capacity: number; checkInRequired: boolean };
+  /** The span the bookings cover: from an hour ago to the end of tomorrow's first day boundary. */
+  window: { start: number; end: number };
+  bookings: PublicBooking[];
+  timeline: RoomTimelineEntry[];
+  /** The walk-up page, for a QR code. Changes daily, so photos of it stop working. */
+  actionUrl: string;
+  /** How long until the payload is worth fetching again, if nothing changes sooner. */
+  refreshAfterSeconds: number;
+};
+
+/** The error body every API failure carries, since some clients can't see the HTTP status. */
+export type RoomApiError = {
+  error: { code: 'invalid_key' | 'rate_limited' | 'not_found' | 'server_error'; message: string };
+};
+
+/** Requests to the `roomsAdmin` callable, for office admins. */
+export type RoomsAdminRequest =
+  | { action: 'createDisplayKey'; officeId: string; roomId: string; label: string }
+  | { action: 'revokeDisplayKey'; officeId: string; roomId: string; keyId: string }
+  | { action: 'getDoorLink'; officeId: string; roomId: string }
+  | { action: 'rotateDoorLinks'; officeId: string; roomId: string };
+
+export type CreateDisplayKeyResult = { keyId: string; key: string };
+export type DoorLinkResult = { url: string };
+
+/** A booking on the walk-up page. */
+export type WalkUpBooking = PublicBooking & {
+  id: string;
+  /** Booked at the door, so the door can also extend or end it. */
+  walkUp: boolean;
+};
+
+export type WalkUpStatus = {
+  room: {
+    name: string;
+    capacity: number;
+    floor: string | null;
+    timeZone: string;
+    checkInRequired: boolean;
+  };
+  now: number;
+  /** What's on now and later today. */
+  bookings: WalkUpBooking[];
+  status: RoomState['status'];
+  until: number | null;
+  /** Index into `bookings` of the meeting on now. */
+  current: number | null;
+  /** Index into `bookings` of the meeting someone can check in to now. */
+  checkIn: number | null;
+  /** Booking lengths, in minutes, that fit before the next meeting. Empty when you can't book here. */
+  bookOptions: number[];
+  /** Walk-up booking is on, but only for office members who sign in. */
+  signInToBook: boolean;
+};
+
+/** Requests to the `roomsWalkUp` callable. `token` comes from the door link. */
+export type RoomsWalkUpRequest = { officeId: string; roomId: string; token: string } & (
+  | { action: 'status' }
+  | { action: 'book'; minutes: number; name?: string }
+  | { action: 'checkIn'; bookingId: string }
+  | { action: 'extend'; bookingId: string }
+  | { action: 'end'; bookingId: string }
+);

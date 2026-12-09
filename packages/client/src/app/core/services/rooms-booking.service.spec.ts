@@ -31,6 +31,9 @@ describe('bookingErrorMessage', () => {
     expect(bookingErrorMessage({ code: 'functions/not-found', message: 'Room not found.' })).toBe(
       'Room not found.',
     );
+    expect(
+      bookingErrorMessage({ code: 'functions/resource-exhausted', message: 'Too many requests.' }),
+    ).toBe('Too many requests.');
   });
 
   it('falls back to a generic message for anything else', () => {

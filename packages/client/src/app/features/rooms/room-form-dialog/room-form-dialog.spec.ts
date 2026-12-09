@@ -1,9 +1,26 @@
 import { render, screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { RoomFormDialog } from './room-form-dialog';
-import type { CreateRoomInput } from '../../../shared/types/board';
+import {
+  DEFAULT_ROOM_CHECK_IN,
+  DEFAULT_ROOM_WALK_UP,
+  type CreateRoomInput,
+  type RoomSettingsInput,
+} from '../../../shared/types/board';
 
-async function open(initial?: CreateRoomInput, saveHandler = vi.fn().mockResolvedValue(undefined)) {
+/** New rooms' door settings. */
+const DOOR = {
+  privacy: 'organizer',
+  checkIn: DEFAULT_ROOM_CHECK_IN,
+  walkUp: DEFAULT_ROOM_WALK_UP,
+} as const;
+
+const room = (details: CreateRoomInput): RoomSettingsInput => ({ ...details, ...DOOR });
+
+async function open(
+  initial?: RoomSettingsInput,
+  saveHandler = vi.fn().mockResolvedValue(undefined),
+) {
   const view = await render(RoomFormDialog, {
     inputs: { heading: 'New room', submitLabel: 'Add room', saveHandler },
   });
@@ -25,7 +42,7 @@ describe('RoomFormDialog', () => {
   });
 
   it('prefills an existing room', async () => {
-    await open({ name: 'Boardroom', capacity: 12, floor: null, amenities: ['whiteboard'] });
+    await open(room({ name: 'Boardroom', capacity: 12, floor: null, amenities: ['whiteboard'] }));
 
     expect(await screen.findByLabelText('Name')).toHaveValue('Boardroom');
     expect(screen.getByLabelText('Seats')).toHaveValue(12);
@@ -51,6 +68,7 @@ describe('RoomFormDialog', () => {
       capacity: 2,
       floor: '3rd floor',
       amenities: ['display', 'phone'],
+      ...DOOR,
     });
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'New room' })).not.toBeInTheDocument(),
@@ -59,12 +77,9 @@ describe('RoomFormDialog', () => {
 
   it('clears equipment and saves a blank location as none', async () => {
     const user = userEvent.setup();
-    const { saveHandler } = await open({
-      name: 'Boardroom',
-      capacity: 12,
-      floor: '  ',
-      amenities: ['display', 'phone'],
-    });
+    const { saveHandler } = await open(
+      room({ name: 'Boardroom', capacity: 12, floor: '  ', amenities: ['display', 'phone'] }),
+    );
 
     await user.click(await screen.findByRole('checkbox', { name: 'Display' }));
     await user.type(screen.getByLabelText('Name'), '{Enter}');
@@ -74,17 +89,15 @@ describe('RoomFormDialog', () => {
       capacity: 12,
       floor: null,
       amenities: ['phone'],
+      ...DOOR,
     });
   });
 
   it('needs a name and a sensible number of seats', async () => {
     const user = userEvent.setup();
-    const { saveHandler } = await open({
-      name: 'Boardroom',
-      capacity: 12,
-      floor: null,
-      amenities: [],
-    });
+    const { saveHandler } = await open(
+      room({ name: 'Boardroom', capacity: 12, floor: null, amenities: [] }),
+    );
 
     const seats = await screen.findByLabelText('Seats');
     await user.clear(seats);
@@ -127,7 +140,7 @@ describe('RoomFormDialog', () => {
     const user = userEvent.setup();
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     await open(
-      { name: 'Boardroom', capacity: 12, floor: null, amenities: [] },
+      room({ name: 'Boardroom', capacity: 12, floor: null, amenities: [] }),
       vi.fn().mockRejectedValue(new Error('offline')),
     );
 
@@ -141,17 +154,14 @@ describe('RoomFormDialog', () => {
     async function reopenDuringSave(finish: Promise<void>) {
       const user = userEvent.setup();
       const view = await open(
-        { name: 'Boardroom', capacity: 8, floor: null, amenities: [] },
+        room({ name: 'Boardroom', capacity: 8, floor: null, amenities: [] }),
         vi.fn().mockReturnValueOnce(finish),
       );
       await user.click(await screen.findByRole('button', { name: 'Add room' }));
       view.fixture.componentInstance.close();
-      view.fixture.componentInstance.open({
-        name: 'Focus',
-        capacity: 2,
-        floor: null,
-        amenities: [],
-      });
+      view.fixture.componentInstance.open(
+        room({ name: 'Focus', capacity: 2, floor: null, amenities: [] }),
+      );
       view.fixture.detectChanges();
       await view.fixture.whenStable();
       return view;
@@ -180,6 +190,143 @@ describe('RoomFormDialog', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Add room' })).toBeEnabled();
       consoleError.mockRestore();
+    });
+  });
+
+  describe('door settings', () => {
+    it('start with the defaults: who booked it, no check-in, members book at the door', async () => {
+      await open();
+
+      expect(await screen.findByRole('radio', { name: 'Who booked it' })).toBeChecked();
+      expect(
+        screen.getByRole('checkbox', { name: 'Give the room back if nobody checks in' }),
+      ).not.toBeChecked();
+      expect(screen.queryByLabelText('Release after (minutes)')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('checkbox', { name: "Let people book from the room's QR code" }),
+      ).toBeChecked();
+      expect(
+        screen.getByRole('checkbox', { name: 'Without signing in to Board' }),
+      ).not.toBeChecked();
+      expect(screen.getByLabelText('Longest booking')).toHaveValue('60');
+    });
+
+    it("prefill an existing room's", async () => {
+      await open({
+        ...room({ name: 'Boardroom', capacity: 8, floor: null, amenities: [] }),
+        privacy: 'busy',
+        checkIn: { required: true, releaseAfterMinutes: 15, opensMinutesBefore: 0 },
+        walkUp: { enabled: true, anonymous: true, maxMinutes: 30 },
+      });
+
+      expect(
+        await screen.findByRole('radio', { name: 'Only that the room is busy' }),
+      ).toBeChecked();
+      expect(screen.getByLabelText('Release after (minutes)')).toHaveValue(15);
+      expect(screen.getByLabelText('Opens before (minutes)')).toHaveValue(0);
+      expect(screen.getByRole('checkbox', { name: 'Without signing in to Board' })).toBeChecked();
+      expect(screen.getByLabelText('Longest booking')).toHaveValue('30');
+    });
+
+    it('save what the admin chose', async () => {
+      const user = userEvent.setup();
+      const { saveHandler } = await open(
+        room({ name: 'Boardroom', capacity: 8, floor: null, amenities: [] }),
+      );
+
+      await user.click(
+        await screen.findByRole('radio', { name: 'Meeting title and who booked it' }),
+      );
+      await user.click(
+        screen.getByRole('checkbox', { name: 'Give the room back if nobody checks in' }),
+      );
+      const release = screen.getByLabelText('Release after (minutes)');
+      await user.clear(release);
+      await user.type(release, '15');
+      await user.click(screen.getByRole('checkbox', { name: 'Without signing in to Board' }));
+      await user.selectOptions(screen.getByLabelText('Longest booking'), '30');
+      await user.click(screen.getByRole('button', { name: 'Add room' }));
+
+      expect(saveHandler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          privacy: 'full',
+          checkIn: { required: true, releaseAfterMinutes: 15, opensMinutesBefore: 5 },
+          walkUp: { enabled: true, anonymous: true, maxMinutes: 30 },
+        }),
+      );
+    });
+
+    it('hide the door booking options once booking at the door is off', async () => {
+      const user = userEvent.setup();
+      const { saveHandler } = await open(
+        room({ name: 'Boardroom', capacity: 8, floor: null, amenities: [] }),
+      );
+
+      await user.click(
+        await screen.findByRole('checkbox', { name: "Let people book from the room's QR code" }),
+      );
+
+      expect(screen.queryByLabelText('Longest booking')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Add room' }));
+      expect(saveHandler).toHaveBeenCalledWith(
+        expect.objectContaining({ walkUp: { ...DEFAULT_ROOM_WALK_UP, enabled: false } }),
+      );
+    });
+
+    it('check the check-in minutes while check-in is on', async () => {
+      const user = userEvent.setup();
+      await open(room({ name: 'Boardroom', capacity: 8, floor: null, amenities: [] }));
+      await user.click(
+        await screen.findByRole('checkbox', { name: 'Give the room back if nobody checks in' }),
+      );
+      const release = screen.getByLabelText('Release after (minutes)');
+      const opens = screen.getByLabelText('Opens before (minutes)');
+      const save = screen.getByRole('button', { name: 'Add room' });
+
+      await user.clear(release);
+      await user.type(release, '0');
+      expect(await screen.findByText('Release after at least 1 minute')).toBeInTheDocument();
+      expect(save).toBeDisabled();
+      await user.clear(release);
+      await user.type(release, '61');
+      expect(await screen.findByText('Release after at most 60 minutes')).toBeInTheDocument();
+      await user.clear(release);
+      expect(await screen.findByText('Enter when to give the room back')).toBeInTheDocument();
+      await user.type(release, '10');
+
+      await user.clear(opens);
+      await user.type(opens, '-1');
+      expect(await screen.findByText("Check-in can't open after the start")).toBeInTheDocument();
+      await user.clear(opens);
+      await user.type(opens, '61');
+      expect(
+        await screen.findByText('Check-in opens at most 60 minutes before'),
+      ).toBeInTheDocument();
+      await user.clear(opens);
+      expect(await screen.findByText('Enter when check-in opens')).toBeInTheDocument();
+      expect(save).toBeDisabled();
+    });
+
+    it('save the default check-in minutes in place of bad ones once check-in is off', async () => {
+      const user = userEvent.setup();
+      const { saveHandler } = await open(
+        room({ name: 'Boardroom', capacity: 8, floor: null, amenities: [] }),
+      );
+      const checkIn = await screen.findByRole('checkbox', {
+        name: 'Give the room back if nobody checks in',
+      });
+      await user.click(checkIn);
+      await user.clear(screen.getByLabelText('Release after (minutes)'));
+      const opens = screen.getByLabelText('Opens before (minutes)');
+      await user.clear(opens);
+      await user.type(opens, '61');
+      await user.click(checkIn);
+
+      await user.click(screen.getByRole('button', { name: 'Add room' }));
+
+      expect(saveHandler).toHaveBeenCalledWith(
+        expect.objectContaining({ checkIn: DEFAULT_ROOM_CHECK_IN }),
+      );
     });
   });
 

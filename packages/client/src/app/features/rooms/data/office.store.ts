@@ -25,7 +25,7 @@ import {
   dayKeyBounds,
   officeRoleOf,
   type Booking,
-  type CreateRoomInput,
+  type RoomSettingsInput,
   type Office,
   type OfficeRole,
   type Room,
@@ -205,7 +205,7 @@ export class OfficeStore {
     return this.officeService.removeMember(this.requireOfficeId(), userId);
   }
 
-  async createRoom(input: CreateRoomInput): Promise<void> {
+  async createRoom(input: RoomSettingsInput): Promise<void> {
     const officeId = this.requireOfficeId();
     await this.officeService.createRoom(officeId, input, getOrderAtEnd(this.rooms() ?? []));
   }

@@ -23,7 +23,9 @@ describe('RoomCard', () => {
     expect(screen.getByText(/Seats 8/)).toHaveTextContent('Seats 8 · 2nd floor');
     expect(screen.getByRole('list', { name: 'Equipment' })).toHaveTextContent('Display');
     expect(screen.getByText('Video calls')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Edit|delete/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Edit|delete|Door display/ }),
+    ).not.toBeInTheDocument();
   });
 
   it('shows whether the room is free and lets anyone book it', async () => {
@@ -50,16 +52,19 @@ describe('RoomCard', () => {
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 
-  it('lets admins edit and delete the room', async () => {
+  it("lets admins set up the room's door display, edit and delete the room", async () => {
     const user = userEvent.setup();
+    const door = vi.fn();
     const edit = vi.fn();
     const remove = vi.fn();
     await render(RoomCard, {
       inputs: { room, officeId: 'hq', canManage: true },
-      on: { edit, remove },
+      on: { door, edit, remove },
       providers,
     });
 
+    await user.click(screen.getByRole('button', { name: 'Door display for Boardroom' }));
+    expect(door).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Edit Boardroom' }));
     // Assistive tech's synthetic click (detail 0) confirms without a hold.
     fireEvent.click(screen.getByRole('button', { name: 'Hold to delete Boardroom' }), {

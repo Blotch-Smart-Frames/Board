@@ -37,12 +37,20 @@ function makeEvent(officeId: string) {
   >;
 }
 
-function makeDb() {
+function makeDb(keyPaths: string[] = []) {
   const doc = vi.fn((id: string) => ({ path: `offices/${id}` }));
-  const collection = vi.fn((_name: string) => ({ doc }));
+  const keys = keyPaths.map((path) => ({ ref: { path } }));
+  const query = {
+    where: vi.fn(() => query),
+    get: vi.fn(async () => ({ docs: keys, size: keys.length })),
+  };
+  const collection = vi.fn((_name: string) => ({ doc, where: query.where }));
   const recursiveDelete = vi.fn(async () => undefined);
-  const db = { collection, recursiveDelete } as unknown as Firestore;
-  return { db, collection, doc, recursiveDelete };
+  const batchDelete = vi.fn();
+  const commit = vi.fn(async () => undefined);
+  const batch = vi.fn(() => ({ delete: batchDelete, commit }));
+  const db = { collection, recursiveDelete, batch } as unknown as Firestore;
+  return { db, collection, doc, recursiveDelete, query, batchDelete, commit };
 }
 
 beforeEach(() => {
@@ -64,6 +72,21 @@ describe("runCleanupDeletedOffice", () => {
     expect(logger.info).toHaveBeenCalledWith("Office cleanup finished", {
       officeId: "office-1",
     });
+  });
+
+  it("deletes the office's display keys, which sit outside it", async () => {
+    const { db, collection, query, batchDelete, commit } = makeDb([
+      "roomKeys/a",
+      "roomKeys/b",
+    ]);
+
+    await runCleanupDeletedOffice(makeEvent("office-1"), { db });
+
+    expect(collection).toHaveBeenCalledWith("roomKeys");
+    expect(query.where).toHaveBeenCalledWith("officeId", "==", "office-1");
+    expect(batchDelete).toHaveBeenCalledWith({ path: "roomKeys/a" });
+    expect(batchDelete).toHaveBeenCalledWith({ path: "roomKeys/b" });
+    expect(commit).toHaveBeenCalledTimes(1);
   });
 
   it("propagates errors so the trigger retries", async () => {

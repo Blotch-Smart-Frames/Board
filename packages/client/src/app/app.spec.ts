@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { render, screen } from '@testing-library/angular';
 import { AuthStore } from './core/auth/auth.store';
@@ -19,6 +19,15 @@ function stubMatchMedia() {
 }
 
 const stubbedVersionCheck = { hasNewVersion: signal(false) };
+
+@Component({ template: 'Walk-up page' })
+class WalkUpStub {}
+
+const publicRoutes = [{ path: 'r/:officeId/:roomId', component: WalkUpStub }];
+const notSignedIn = {
+  provide: AuthStore,
+  useValue: { isAuthReady: signal(false), isAuthenticated: signal(false) },
+};
 
 describe('App', () => {
   afterEach(() => {
@@ -56,6 +65,43 @@ describe('App', () => {
     });
 
     expect(screen.getByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+  });
+
+  it("shows public pages, like a room's walk-up page, without signing in or the nav", async () => {
+    stubMatchMedia();
+    const { navigate } = await render(App, {
+      providers: [
+        provideRouter(publicRoutes),
+        notSignedIn,
+        { provide: VersionCheckService, useValue: stubbedVersionCheck },
+      ],
+    });
+    expect(screen.getByRole('status')).toBeInTheDocument();
+
+    await navigate('/r/hq/boardroom');
+
+    expect(await screen.findByText('Walk-up page')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  });
+
+  it('knows a public page from the address it loaded at, before routing finishes', async () => {
+    stubMatchMedia();
+    window.history.pushState({}, '', '/r/hq/boardroom');
+    try {
+      await render(App, {
+        providers: [
+          provideRouter([]),
+          notSignedIn,
+          { provide: VersionCheckService, useValue: stubbedVersionCheck },
+        ],
+      });
+
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.getByRole('main')).toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
   });
 
   it('renders the router outlet once authenticated', async () => {

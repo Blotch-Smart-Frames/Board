@@ -28,8 +28,8 @@ export type BookingDeps = {
   now: () => number;
 };
 
-const MINUTE = 60_000;
-const MAX_BOOKING_MS = MAX_BOOKING_MINUTES * MINUTE;
+export const MINUTE = 60_000;
+export const MAX_BOOKING_MS = MAX_BOOKING_MINUTES * MINUTE;
 /** A new booking may start a little in the past, to allow "from now" and clock drift. */
 const START_GRACE_MS = 5 * MINUTE;
 const MAX_ADVANCE_MS = 366 * 24 * 60 * MINUTE;
@@ -68,7 +68,7 @@ function validateSpan(start: number, end: number, now: number): void {
  * Whether another confirmed booking holds the room for any of [start, end).
  * Reads inside the transaction, so two people can't book the same slot.
  */
-async function hasClash(
+export async function hasClash(
   tx: Transaction,
   db: Firestore,
   officeId: string,
@@ -93,17 +93,17 @@ async function hasClash(
   });
 }
 
-const clash = () =>
+export const clash = () =>
   new RoomsError("failed-precondition", "The room is already booked for part of that time.");
 
-async function readRoom(tx: Transaction, ref: DocumentReference): Promise<RoomDoc> {
+export async function readRoom(tx: Transaction, ref: DocumentReference): Promise<RoomDoc> {
   const room = (await tx.get(ref)).data() as RoomDoc | undefined;
   if (!room) throw new RoomsError("not-found", "Room not found.");
   return room;
 }
 
 /** Counts a change to the room's bookings, so displays know to refresh. */
-function touchRoom(tx: Transaction, ref: DocumentReference): void {
+export function touchRoom(tx: Transaction, ref: DocumentReference): void {
   tx.update(ref, { bookingSeq: FieldValue.increment(1) });
 }
 

@@ -12,11 +12,8 @@ import {
 } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import {
-  DEFAULT_ROOM_CHECK_IN,
-  DEFAULT_ROOM_PRIVACY,
-  DEFAULT_ROOM_WALK_UP,
   type CreateOfficeInput,
-  type CreateRoomInput,
+  type RoomSettingsInput,
   type UpdateOfficeInput,
   type UpdateRoomInput,
 } from '../../shared/types/board';
@@ -92,13 +89,10 @@ export class OfficeService {
     });
   }
 
-  async createRoom(officeId: string, input: CreateRoomInput, order: string): Promise<string> {
+  async createRoom(officeId: string, input: RoomSettingsInput, order: string): Promise<string> {
     const ref = await addDoc(collection(this.db, 'offices', officeId, 'rooms'), {
       ...input,
       order,
-      privacy: DEFAULT_ROOM_PRIVACY,
-      checkIn: DEFAULT_ROOM_CHECK_IN,
-      walkUp: DEFAULT_ROOM_WALK_UP,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

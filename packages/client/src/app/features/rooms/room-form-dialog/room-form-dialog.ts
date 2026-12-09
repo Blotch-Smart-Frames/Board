@@ -1,6 +1,7 @@
 import { Component, input, signal, viewChild } from '@angular/core';
 import {
   FormField,
+  applyWhenValue,
   form,
   max,
   maxLength,
@@ -15,31 +16,51 @@ import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import {
+  DEFAULT_ROOM_CHECK_IN,
+  DEFAULT_ROOM_PRIVACY,
+  DEFAULT_ROOM_WALK_UP,
   ROOM_AMENITIES,
   ROOM_AMENITY_LABELS,
-  type CreateRoomInput,
+  ROOM_PRIVACY_OPTIONS,
+  WALK_UP_MINUTES,
   type RoomAmenity,
+  type RoomPrivacy,
+  type RoomSettingsInput,
+  type WalkUpMinutes,
 } from '../../../shared/types/board';
 
-type RoomFormModel = {
-  name: string;
-  capacity: number;
-  floor: string;
-  amenities: RoomAmenity[];
+type RoomFormModel = Omit<RoomSettingsInput, 'floor'> & { floor: string };
+
+const EMPTY_ROOM: RoomFormModel = {
+  name: '',
+  capacity: 4,
+  floor: '',
+  amenities: [],
+  privacy: DEFAULT_ROOM_PRIVACY,
+  checkIn: DEFAULT_ROOM_CHECK_IN,
+  walkUp: DEFAULT_ROOM_WALK_UP,
 };
 
-const EMPTY_ROOM: RoomFormModel = { name: '', capacity: 4, floor: '', amenities: [] };
+/**
+ * A whole number of minutes the rules accept, or `fallback`. Check-in's
+ * minutes are only validated while check-in is on, but are saved either way.
+ */
+function minutesWithin(value: number, low: number, high: number, fallback: number): number {
+  const minutes = Math.round(value);
+  return minutes >= low && minutes <= high ? minutes : fallback;
+}
 
 /**
- * Create or edit a room's details. Opened with `open()`; runs the parent's
- * `saveHandler`, closing on success and showing an error on failure.
+ * Create or edit a room: its details, and how its door behaves (what door
+ * displays show, check-in, booking at the door). Opened with `open()`; runs
+ * the parent's `saveHandler`, closing on success and showing an error on failure.
  */
 @Component({
   selector: 'app-room-form-dialog',
   imports: [HlmDialogImports, HlmButton, HlmFieldImports, HlmInput, HlmSpinner, FormField],
   template: `
     <hlm-dialog #dialog>
-      <hlm-dialog-content *hlmDialogPortal class="sm:max-w-sm">
+      <hlm-dialog-content *hlmDialogPortal class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <hlm-dialog-header>
           <h3 hlmDialogTitle>{{ heading() }}</h3>
         </hlm-dialog-header>
@@ -91,6 +112,94 @@ const EMPTY_ROOM: RoomFormModel = { name: '', capacity: 4, floor: '', amenities:
               </label>
             }
           </fieldset>
+          <fieldset class="flex flex-col gap-2">
+            <legend class="mb-2 text-sm font-medium">
+              Door displays and the room's QR code show
+            </legend>
+            @for (option of privacyOptions; track option.value) {
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="room-privacy"
+                  class="accent-primary size-4"
+                  [value]="option.value"
+                  [checked]="model().privacy === option.value"
+                  (change)="setPrivacy(option.value)"
+                />
+                {{ option.label }}
+              </label>
+            }
+          </fieldset>
+          <fieldset class="flex flex-col gap-3">
+            <legend class="mb-2 text-sm font-medium">Check-in</legend>
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                class="accent-primary size-4"
+                [formField]="roomForm.checkIn.required"
+              />
+              Give the room back if nobody checks in
+            </label>
+            @if (model().checkIn.required) {
+              <div class="grid grid-cols-2 gap-3">
+                <div hlmField>
+                  <label hlmFieldLabel for="room-release">Release after (minutes)</label>
+                  <input
+                    hlmInput
+                    id="room-release"
+                    type="number"
+                    [formField]="roomForm.checkIn.releaseAfterMinutes"
+                  />
+                </div>
+                <div hlmField>
+                  <label hlmFieldLabel for="room-check-in-opens">Opens before (minutes)</label>
+                  <input
+                    hlmInput
+                    id="room-check-in-opens"
+                    type="number"
+                    [formField]="roomForm.checkIn.opensMinutesBefore"
+                  />
+                </div>
+              </div>
+              @for (err of roomForm.checkIn.releaseAfterMinutes().errors(); track err.kind) {
+                <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+              }
+              @for (err of roomForm.checkIn.opensMinutesBefore().errors(); track err.kind) {
+                <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+              }
+            }
+          </fieldset>
+          <fieldset class="flex flex-col gap-3">
+            <legend class="mb-2 text-sm font-medium">Booking at the door</legend>
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                class="accent-primary size-4"
+                [formField]="roomForm.walkUp.enabled"
+              />
+              Let people book from the room's QR code
+            </label>
+            @if (model().walkUp.enabled) {
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  class="accent-primary size-4"
+                  [formField]="roomForm.walkUp.anonymous"
+                />
+                Without signing in to Board
+              </label>
+              <div hlmField>
+                <label hlmFieldLabel for="room-walk-up-max">Longest booking</label>
+                <select hlmInput id="room-walk-up-max" (change)="setWalkUpMax($event)">
+                  @for (minutes of walkUpMinutes; track minutes) {
+                    <option [value]="minutes" [selected]="model().walkUp.maxMinutes === minutes">
+                      {{ minutes }} minutes
+                    </option>
+                  }
+                </select>
+              </div>
+            }
+          </fieldset>
           @if (error()) {
             <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
           }
@@ -115,12 +224,14 @@ const EMPTY_ROOM: RoomFormModel = { name: '', capacity: 4, floor: '', amenities:
 export class RoomFormDialog {
   readonly heading = input('Room');
   readonly submitLabel = input('Save');
-  readonly saveHandler = input.required<(room: CreateRoomInput) => Promise<void>>();
+  readonly saveHandler = input.required<(room: RoomSettingsInput) => Promise<void>>();
 
   private readonly dialog = viewChild.required<HlmDialog>('dialog');
 
   protected readonly amenities = ROOM_AMENITIES;
   protected readonly amenityLabels = ROOM_AMENITY_LABELS;
+  protected readonly privacyOptions = ROOM_PRIVACY_OPTIONS;
+  protected readonly walkUpMinutes = WALK_UP_MINUTES;
 
   protected readonly model = signal<RoomFormModel>(EMPTY_ROOM);
   protected readonly roomForm = form(this.model, (path) => {
@@ -135,6 +246,20 @@ export class RoomFormDialog {
     required(path.capacity, { message: 'Enter how many people the room seats' });
     min(path.capacity, 1, { message: 'A room seats at least 1 person' });
     max(path.capacity, 1000, { message: 'A room seats at most 1000 people' });
+    applyWhenValue(
+      path.checkIn,
+      (checkIn) => checkIn.required,
+      (checkIn) => {
+        required(checkIn.releaseAfterMinutes, { message: 'Enter when to give the room back' });
+        min(checkIn.releaseAfterMinutes, 1, { message: 'Release after at least 1 minute' });
+        max(checkIn.releaseAfterMinutes, 60, { message: 'Release after at most 60 minutes' });
+        required(checkIn.opensMinutesBefore, { message: 'Enter when check-in opens' });
+        min(checkIn.opensMinutesBefore, 0, { message: "Check-in can't open after the start" });
+        max(checkIn.opensMinutesBefore, 60, {
+          message: 'Check-in opens at most 60 minutes before',
+        });
+      },
+    );
   });
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -144,7 +269,7 @@ export class RoomFormDialog {
    */
   private session = 0;
 
-  open(initial?: CreateRoomInput): void {
+  open(initial?: RoomSettingsInput): void {
     this.model.set(initial ? { ...initial, floor: initial.floor ?? '' } : EMPTY_ROOM);
     this.error.set(null);
     this.saving.set(false);
@@ -165,6 +290,15 @@ export class RoomFormDialog {
     }));
   }
 
+  protected setPrivacy(privacy: RoomPrivacy): void {
+    this.model.update((room) => ({ ...room, privacy }));
+  }
+
+  protected setWalkUpMax(event: Event): void {
+    const maxMinutes = Number((event.target as HTMLSelectElement).value) as WalkUpMinutes;
+    this.model.update((room) => ({ ...room, walkUp: { ...room.walkUp, maxMinutes } }));
+  }
+
   protected async save(): Promise<void> {
     await submit(this.roomForm, async () => {
       const session = this.session;
@@ -172,12 +306,29 @@ export class RoomFormDialog {
       this.error.set(null);
       this.saving.set(true);
       try {
-        const { name, capacity, floor, amenities } = this.model();
+        const { name, capacity, floor, amenities, privacy, checkIn, walkUp } = this.model();
         await this.saveHandler()({
           name: name.trim(),
           capacity: Math.round(capacity),
           floor: floor.trim() || null,
           amenities,
+          privacy,
+          checkIn: {
+            required: checkIn.required,
+            releaseAfterMinutes: minutesWithin(
+              checkIn.releaseAfterMinutes,
+              1,
+              60,
+              DEFAULT_ROOM_CHECK_IN.releaseAfterMinutes,
+            ),
+            opensMinutesBefore: minutesWithin(
+              checkIn.opensMinutesBefore,
+              0,
+              60,
+              DEFAULT_ROOM_CHECK_IN.opensMinutesBefore,
+            ),
+          },
+          walkUp,
         });
         if (current()) this.dialog().close(undefined);
       } catch (err) {

@@ -113,12 +113,20 @@ describe('OfficeService', () => {
     expect(arrayRemove).toHaveBeenCalledWith('u2');
   });
 
-  it('creates a room with the default privacy, check-in and walk-up policies', async () => {
+  it('creates a room with its door settings', async () => {
     vi.mocked(addDoc).mockResolvedValue({ id: 'room-1' } as never);
 
     const id = await service.createRoom(
       'office-1',
-      { name: 'Boardroom', capacity: 8, floor: null, amenities: ['display'] },
+      {
+        name: 'Boardroom',
+        capacity: 8,
+        floor: null,
+        amenities: ['display'],
+        privacy: 'organizer',
+        checkIn: { required: false, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
+        walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },
+      },
       'a0',
     );
 
@@ -130,10 +138,10 @@ describe('OfficeService', () => {
         capacity: 8,
         floor: null,
         amenities: ['display'],
-        order: 'a0',
         privacy: 'organizer',
         checkIn: { required: false, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
         walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },
+        order: 'a0',
         createdAt: 'NOW',
         updatedAt: 'NOW',
       },
