@@ -138,10 +138,17 @@ export class RoomFormDialog {
   });
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
+  /**
+   * Counts openings. The dialog can be closed and reopened while a save is
+   * still running, and that save must not close or show its error in the new one.
+   */
+  private session = 0;
 
   open(initial?: CreateRoomInput): void {
     this.model.set(initial ? { ...initial, floor: initial.floor ?? '' } : EMPTY_ROOM);
     this.error.set(null);
+    this.saving.set(false);
+    this.session += 1;
     this.dialog().open();
   }
 
@@ -160,6 +167,8 @@ export class RoomFormDialog {
 
   protected async save(): Promise<void> {
     await submit(this.roomForm, async () => {
+      const session = this.session;
+      const current = () => session === this.session;
       this.error.set(null);
       this.saving.set(true);
       try {
@@ -170,12 +179,12 @@ export class RoomFormDialog {
           floor: floor.trim() || null,
           amenities,
         });
-        this.dialog().close(undefined);
+        if (current()) this.dialog().close(undefined);
       } catch (err) {
         console.error('Room save failed:', err);
-        this.error.set('Something went wrong. Please try again.');
+        if (current()) this.error.set('Something went wrong. Please try again.');
       } finally {
-        this.saving.set(false);
+        if (current()) this.saving.set(false);
       }
     });
   }

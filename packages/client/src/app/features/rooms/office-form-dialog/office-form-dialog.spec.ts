@@ -95,6 +95,44 @@ describe('OfficeFormDialog', () => {
     consoleError.mockRestore();
   });
 
+  describe('when reopened while a save is still running', () => {
+    async function reopenDuringSave(finish: Promise<void>) {
+      const user = userEvent.setup();
+      const view = await open({ name: 'HQ', timeZone: 'UTC' }, vi.fn().mockReturnValueOnce(finish));
+      await user.click(await screen.findByRole('button', { name: 'Create' }));
+      view.fixture.componentInstance.close();
+      view.fixture.componentInstance.open({ name: 'Studio', timeZone: 'UTC' });
+      view.fixture.detectChanges();
+      await view.fixture.whenStable();
+      return view;
+    }
+
+    it('keeps the new draft open when the earlier save finishes', async () => {
+      let finish!: () => void;
+      const view = await reopenDuringSave(new Promise<void>((resolve) => (finish = resolve)));
+
+      finish();
+      await view.fixture.whenStable();
+
+      expect(screen.getByRole('heading', { name: 'New office' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Name')).toHaveValue('Studio');
+      expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+    });
+
+    it("doesn't show the earlier save's error in the new draft", async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let fail!: (error: Error) => void;
+      const view = await reopenDuringSave(new Promise<void>((_resolve, reject) => (fail = reject)));
+
+      fail(new Error('offline'));
+      await view.fixture.whenStable();
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled();
+      consoleError.mockRestore();
+    });
+  });
+
   it('closes on Cancel', async () => {
     const user = userEvent.setup();
     await open();

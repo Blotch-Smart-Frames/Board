@@ -137,6 +137,52 @@ describe('RoomFormDialog', () => {
     consoleError.mockRestore();
   });
 
+  describe('when reopened while a save is still running', () => {
+    async function reopenDuringSave(finish: Promise<void>) {
+      const user = userEvent.setup();
+      const view = await open(
+        { name: 'Boardroom', capacity: 8, floor: null, amenities: [] },
+        vi.fn().mockReturnValueOnce(finish),
+      );
+      await user.click(await screen.findByRole('button', { name: 'Add room' }));
+      view.fixture.componentInstance.close();
+      view.fixture.componentInstance.open({
+        name: 'Focus',
+        capacity: 2,
+        floor: null,
+        amenities: [],
+      });
+      view.fixture.detectChanges();
+      await view.fixture.whenStable();
+      return view;
+    }
+
+    it('keeps the new draft open when the earlier save finishes', async () => {
+      let finish!: () => void;
+      const view = await reopenDuringSave(new Promise<void>((resolve) => (finish = resolve)));
+
+      finish();
+      await view.fixture.whenStable();
+
+      expect(screen.getByRole('heading', { name: 'New room' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Name')).toHaveValue('Focus');
+      expect(screen.getByRole('button', { name: 'Add room' })).toBeEnabled();
+    });
+
+    it("doesn't show the earlier save's error in the new draft", async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let fail!: (error: Error) => void;
+      const view = await reopenDuringSave(new Promise<void>((_resolve, reject) => (fail = reject)));
+
+      fail(new Error('offline'));
+      await view.fixture.whenStable();
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Add room' })).toBeEnabled();
+      consoleError.mockRestore();
+    });
+  });
+
   it('closes on Cancel', async () => {
     const user = userEvent.setup();
     await open();

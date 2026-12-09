@@ -92,10 +92,17 @@ export class OfficeFormDialog {
   protected readonly timeZones = computed(() => timeZoneOptions(this.model().timeZone));
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
+  /**
+   * Counts openings. The dialog can be closed and reopened while a save is
+   * still running, and that save must not close or show its error in the new one.
+   */
+  private session = 0;
 
   open(initial?: CreateOfficeInput): void {
     this.model.set(initial ?? { name: '', timeZone: browserTimeZone() });
     this.error.set(null);
+    this.saving.set(false);
+    this.session += 1;
     this.dialog().open();
   }
 
@@ -105,17 +112,19 @@ export class OfficeFormDialog {
 
   protected async save(): Promise<void> {
     await submit(this.officeForm, async () => {
+      const session = this.session;
+      const current = () => session === this.session;
       this.error.set(null);
       this.saving.set(true);
       try {
         const { name, timeZone } = this.model();
         await this.saveHandler()({ name: name.trim(), timeZone });
-        this.dialog().close(undefined);
+        if (current()) this.dialog().close(undefined);
       } catch (err) {
         console.error('Office save failed:', err);
-        this.error.set('Something went wrong. Please try again.');
+        if (current()) this.error.set('Something went wrong. Please try again.');
       } finally {
-        this.saving.set(false);
+        if (current()) this.saving.set(false);
       }
     });
   }
