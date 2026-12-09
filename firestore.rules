@@ -48,6 +48,9 @@ service cloud.firestore {
         && office.timeZone is string && office.timeZone.size() > 0 && office.timeZone.size() <= 64
         && office.memberIds is list && office.memberIds.size() <= 500
         && office.adminIds is list
+        // No one listed twice, so the set comparisons below can't be padded out.
+        && office.memberIds.toSet().size() == office.memberIds.size()
+        && office.adminIds.toSet().size() == office.adminIds.size()
         && office.ownerId in office.memberIds
         && office.memberIds.toSet().hasAll(office.adminIds);
     }
@@ -60,7 +63,8 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['memberIds', 'adminIds', 'updatedAt'])
         && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference(me)
-        && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().difference(me);
+        && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().difference(me)
+        && isValidOffice(request.resource.data);
     }
 
     // Admins manage the office. Only the owner chooses admins, and an admin

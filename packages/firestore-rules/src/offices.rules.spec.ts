@@ -198,6 +198,22 @@ describe('offices: update', () => {
     );
   });
 
+  it('refuses a member padding the member list with duplicates as they leave', async () => {
+    await assertFails(
+      updateDoc(officeRef('member'), {
+        memberIds: [...Array.from({ length: 501 }, () => 'owner'), 'admin'],
+      }),
+    );
+    await assertFails(updateDoc(officeRef('member'), { memberIds: ['owner', 'admin', 'owner'] }));
+  });
+
+  it('refuses an admin listing anyone twice', async () => {
+    await assertFails(
+      updateDoc(officeRef('owner'), { memberIds: ['owner', 'admin', 'member', 'member'] }),
+    );
+    await assertFails(updateDoc(officeRef('owner'), { adminIds: ['admin', 'admin'] }));
+  });
+
   it('refuses a member removing someone else or changing anything while leaving', async () => {
     await assertFails(updateDoc(officeRef('member'), { memberIds: ['owner', 'member'] }));
     await assertFails(
