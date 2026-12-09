@@ -46,6 +46,12 @@ describe("api", () => {
       appUrl: "https://board.test",
       doorSecret: "door-secret",
       hookHosts: ["live.blotch.app", "staging.blotch.app"],
+      google: {
+        clientId: "https://board.test/",
+        clientSecret: "door-secret",
+        tokenKey: "door-secret",
+        appUrl: "https://board.test",
+      },
     });
     expect(app.mock.calls.map(([request]) => request.url)).toEqual([
       "https://board.test/api/v1/rooms/display",

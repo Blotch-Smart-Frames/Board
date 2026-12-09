@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@spartan-ng/brain/sonner';
@@ -16,7 +17,7 @@ import { OfficeStore, type OfficeMember } from '../data/office.store';
 import type { RoomStatus } from '../data/room-time';
 import { OfficeView } from './office-view';
 
-vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn() } }));
+vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 const office = {
   id: 'hq',
@@ -299,5 +300,79 @@ describe('OfficeView', () => {
       expect(toast.error).toHaveBeenCalledWith(`Couldn't leave "HQ". Please try again.`),
     );
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  describe('Google Calendar', () => {
+    function googleAdmin() {
+      return {
+        createDisplayKey: vi.fn(),
+        startGoogleConnect: vi.fn(),
+        listGoogleCalendars: vi.fn().mockResolvedValue([]),
+      };
+    }
+
+    it('lets admins open the Google Calendar settings', async () => {
+      const user = userEvent.setup();
+      await setUp(makeStore('admin'));
+
+      await user.click(screen.getByRole('button', { name: 'Google Calendar' }));
+
+      expect(await screen.findByRole('heading', { name: 'Google Calendar' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Connect Google account' })).toBeInTheDocument();
+    });
+
+    it("doesn't offer them to members", async () => {
+      await setUp(makeStore('member'));
+      expect(screen.queryByRole('button', { name: 'Google Calendar' })).not.toBeInTheDocument();
+    });
+
+    /** Opens the office the way Google returns an admin to it. */
+    async function returnFromGoogle(outcome: string, store = makeStore()) {
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([{ path: 'rooms/:officeId', component: OfficeView }]),
+          { provide: OfficeStore, useValue: store },
+          { provide: RoomsAdminService, useValue: googleAdmin() },
+        ],
+      });
+      const harness = await RouterTestingHarness.create();
+      await harness.navigateByUrl(`/rooms/hq?google=${outcome}`);
+      await harness.fixture.whenStable();
+      return TestBed.inject(Router);
+    }
+
+    it('confirms a connected account, opens the settings, and tidies the address', async () => {
+      const store = makeStore();
+      store.office.set({
+        ...office,
+        google: { email: 'rooms@example.com', status: 'connected' },
+      } as unknown as Office);
+      const router = await returnFromGoogle('connected', store);
+
+      expect(toast.success).toHaveBeenCalledWith(
+        "Google account connected. Choose each room's calendar.",
+      );
+      expect(await screen.findByRole('heading', { name: 'Google Calendar' })).toBeInTheDocument();
+      expect(screen.getByText('rooms@example.com')).toBeInTheDocument();
+      await waitFor(() => expect(router.url).toBe('/rooms/hq'));
+    });
+
+    it.each([
+      ['denied', "The Google account wasn't connected: Google says access wasn't allowed."],
+      [
+        'scopes',
+        'Board needs to see and edit calendar events and see your calendar list. Connect again and leave those boxes ticked.',
+      ],
+      ['expired', 'That sign-in took too long, or was already used. Try connecting again.'],
+      ['forbidden', 'Only office admins can connect a Google account.'],
+      ['error', "Couldn't connect the Google account. Please try again."],
+      ['made-up', "Couldn't connect the Google account. Please try again."],
+    ])('explains a %s return', async (outcome, message) => {
+      const router = await returnFromGoogle(outcome);
+
+      expect(toast.error).toHaveBeenCalledWith(message);
+      expect(screen.queryByRole('heading', { name: 'Google Calendar' })).not.toBeInTheDocument();
+      await waitFor(() => expect(router.url).toBe('/rooms/hq'));
+    });
   });
 });

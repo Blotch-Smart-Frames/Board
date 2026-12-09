@@ -11,6 +11,8 @@ import { createDisplayKey } from "../rooms/display-keys";
 import { FRAME_HOOKS, MAX_HOOKS_PER_ROOM } from "../rooms/frame-hooks";
 import { verifyDoorToken } from "../rooms/door-token";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { randomBytes } from "node:crypto";
+import { GOOGLE_CALLBACK_PATH, GOOGLE_CONNECTIONS, GOOGLE_TOKEN_URL, REQUIRED_GOOGLE_SCOPES, startGoogleConnect } from "../google/oauth";
 import { createApiApp, DISPLAY_PATH, type ApiApp } from "./app";
 
 const MINUTE = 60_000;
@@ -187,6 +189,82 @@ describe("GET /api/v1/rooms/display", () => {
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ error: { code: "server_error" } });
     expect(logger.error).toHaveBeenCalledWith("API request failed", expect.objectContaining({ pathname: DISPLAY_PATH }));
+  });
+});
+
+describe("GET /api/google/oauth/callback", () => {
+  const google = {
+    clientId: "client-1",
+    clientSecret: "secret",
+    tokenKey: randomBytes(32).toString("base64"),
+    appUrl: "https://board.test",
+  };
+  const idToken = `h.${Buffer.from(
+    JSON.stringify({ aud: "client-1", iss: "https://accounts.google.com", email: "rooms@example.com" }),
+  ).toString("base64url")}.s`;
+  const fetch = vi.fn(async (input: string | URL | Request) =>
+    String(input) === GOOGLE_TOKEN_URL
+      ? new Response(
+          JSON.stringify({
+            access_token: "at",
+            refresh_token: "rt",
+            scope: REQUIRED_GOOGLE_SCOPES.join(" "),
+            id_token: idToken,
+          }),
+        )
+      : new Response(null),
+  );
+
+  beforeEach(() => {
+    db.seed("offices/o1", { ...db.read("offices/o1"), adminIds: ["admin"], memberIds: ["owner", "admin"] });
+    app = createApiApp({
+      db: db.asFirestore(),
+      appUrl: "https://board.test",
+      doorSecret: "door-secret",
+      google,
+      fetch,
+      now: () => now,
+    });
+  });
+
+  const callback = (query: string, method = "GET") =>
+    app(new Request(`https://board.test${GOOGLE_CALLBACK_PATH}?${query}`, { method }));
+
+  it("connects the account and sends the admin back to the office", async () => {
+    const url = new URL(
+      await startGoogleConnect({ db: db.asFirestore(), fetch, now: () => now, config: google }, { officeId: "o1", uid: "admin" }),
+    );
+    const response = await callback(`state=${url.searchParams.get("state")}&code=abc`);
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("https://board.test/rooms/o1?google=connected");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(db.list(GOOGLE_CONNECTIONS)).toEqual([`${GOOGLE_CONNECTIONS}/o1`]);
+  });
+
+  it("sends the admin back to the office with what went wrong", async () => {
+    const response = await callback(`state=o1.${"a".repeat(43)}&code=abc`);
+    expect(response.headers.get("location")).toBe("https://board.test/rooms/o1?google=expired");
+  });
+
+  it("sends them to the rooms page when it can't tell which office", async () => {
+    app = createApiApp({ db: db.asFirestore(), appUrl: "https://board.test", doorSecret: "s", google });
+    const response = await callback("error=access_denied");
+    expect(response.headers.get("location")).toBe("https://board.test/rooms?google=error");
+  });
+
+  it("still sends them back when finishing fails", async () => {
+    vi.spyOn(db, "runTransaction").mockRejectedValueOnce(new Error("contention"));
+    const response = await callback(`state=o1.${"a".repeat(43)}&code=abc`);
+    expect(response.headers.get("location")).toBe("https://board.test/rooms?google=error");
+    expect(logger.error).toHaveBeenCalledWith("Couldn't finish connecting a Google account", expect.anything());
+  });
+
+  it("isn't served for other methods, or without Google set up", async () => {
+    expect((await callback("state=x", "POST")).status).toBe(404);
+    app = createApiApp({ db: db.asFirestore(), appUrl: "https://board.test", doorSecret: "s" });
+    expect((await callback("state=x")).status).toBe(404);
   });
 });
 

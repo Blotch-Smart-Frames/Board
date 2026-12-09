@@ -1,7 +1,8 @@
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
-import { Router } from '@angular/router';
+import { Component, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
+  lucideCalendar,
   lucideDoorOpen,
   lucideLogOut,
   lucidePlus,
@@ -16,6 +17,7 @@ import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
 import type {
   CreateOfficeInput,
+  GoogleConnectOutcome,
   Office,
   Room,
   RoomSettingsInput,
@@ -24,10 +26,21 @@ import { OfficeStore } from '../data/office.store';
 import { suggestedSlot } from '../data/room-time';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
+import { OfficeGoogleDialog } from '../office-google-dialog/office-google-dialog';
 import { OfficeMembersDialog } from '../office-members-dialog/office-members-dialog';
 import { RoomCard } from '../room-card/room-card';
 import { RoomDoorDialog } from '../room-door-dialog/room-door-dialog';
 import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
+
+/** Why connecting a Google account didn't work, by the outcome Google's return carries. */
+const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, string> = {
+  denied: "The Google account wasn't connected: Google says access wasn't allowed.",
+  scopes:
+    'Board needs to see and edit calendar events and see your calendar list. Connect again and leave those boxes ticked.',
+  expired: 'That sign-in took too long, or was already used. Try connecting again.',
+  forbidden: 'Only office admins can connect a Google account.',
+  error: "Couldn't connect the Google account. Please try again.",
+};
 
 /** One office: its rooms, and (for admins) managing rooms, members and settings. */
 @Component({
@@ -40,6 +53,7 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
     HoldToConfirm,
     NgIcon,
     OfficeFormDialog,
+    OfficeGoogleDialog,
     OfficeMembersDialog,
     RoomCard,
     RoomDoorDialog,
@@ -47,6 +61,7 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
   ],
   providers: [
     provideIcons({
+      lucideCalendar,
       lucideDoorOpen,
       lucideLogOut,
       lucidePlus,
@@ -71,6 +86,10 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
             <button hlmBtn variant="outline" type="button" (click)="openSettings(office)">
               <ng-icon name="lucideSettings" class="mr-2" />
               Settings
+            </button>
+            <button hlmBtn variant="outline" type="button" (click)="googleDialog.open()">
+              <ng-icon name="lucideCalendar" class="mr-2" />
+              Google Calendar
             </button>
             <button hlmBtn type="button" (click)="openNewRoom()">
               <ng-icon name="lucidePlus" class="mr-2" />
@@ -177,6 +196,12 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
       [saveHandler]="saveRoom"
     />
     <app-room-door-dialog #doorDialog [officeId]="store.officeId()" [room]="doorRoom()" />
+    <app-office-google-dialog
+      #googleDialog
+      [officeId]="store.officeId()"
+      [google]="store.office()?.google"
+      [rooms]="store.rooms()"
+    />
     <app-booking-dialog
       #bookingDialog
       [roomName]="bookingRoom()?.name ?? 'room'"
@@ -197,12 +222,36 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
 export class OfficeView {
   protected readonly store = inject(OfficeStore);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
+  /* v8 ignore start -- Angular's viewChild signal getter is not tracked as invoked by V8 in tests @preserve */
   private readonly officeDialog = viewChild.required<OfficeFormDialog>('officeDialog');
   private readonly roomDialog = viewChild.required<RoomFormDialog>('roomDialog');
-
   private readonly bookingDialog = viewChild.required<BookingDialog>('bookingDialog');
   private readonly doorDialog = viewChild.required<RoomDoorDialog>('doorDialog');
+  private readonly googleDialog = viewChild.required<OfficeGoogleDialog>('googleDialog');
+  /* v8 ignore stop -- @preserve */
+
+  constructor() {
+    // Google sends an admin back here after they connect an account, saying how it went.
+    const outcome = this.route.snapshot.queryParamMap.get('google');
+    if (outcome) afterNextRender(() => void this.showGoogleOutcome(outcome));
+  }
+
+  private async showGoogleOutcome(outcome: string): Promise<void> {
+    if (outcome === 'connected') {
+      toast.success("Google account connected. Choose each room's calendar.");
+      this.googleDialog().open();
+    } else {
+      const errors: Record<string, string> = GOOGLE_CONNECT_ERRORS;
+      toast.error(errors[outcome] ?? GOOGLE_CONNECT_ERRORS.error);
+    }
+    await this.router.navigate([], {
+      queryParams: { google: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
 
   protected readonly editingRoom = signal<Room | null>(null);
   protected readonly bookingRoom = signal<Room | null>(null);

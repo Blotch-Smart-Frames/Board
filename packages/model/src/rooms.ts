@@ -28,9 +28,55 @@ export type Office = {
   adminIds: string[];
   /** IANA time zone, e.g. `Europe/London`. Room schedules and day views use it. */
   timeZone: string;
+  /** The Google account whose calendars the rooms use. Written by the functions. */
+  google?: OfficeGoogleConnection | null;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
 };
+
+/**
+ * The Google account an admin connected to an office. Its refresh token is
+ * kept apart, where only the functions can read it.
+ */
+export type OfficeGoogleConnection = {
+  email: string;
+  /**
+   * `reauth_required` once Google stops accepting Board's access (the
+   * account was removed, its password changed, or access was withdrawn),
+   * until an admin connects again.
+   */
+  status: 'connected' | 'reauth_required';
+  /** The admin who connected it. */
+  connectedBy: string;
+  connectedAt: FirestoreTimestamp;
+};
+
+/** What the connected account may do with a calendar, as Google reports it. */
+export type GoogleCalendarAccess = 'owner' | 'writer' | 'reader' | 'freeBusyReader';
+
+/**
+ * Access a room's calendar needs. Board reads its events, so a calendar shared
+ * as busy times only can't be linked.
+ */
+export const LINKABLE_CALENDAR_ACCESS: readonly GoogleCalendarAccess[] = [
+  'owner',
+  'writer',
+  'reader',
+];
+
+/** A calendar the connected account can see, offered for linking to a room. */
+export type GoogleCalendarOption = {
+  id: string;
+  name: string;
+  access: GoogleCalendarAccess;
+  /** The account's own calendar. */
+  primary: boolean;
+  /** A Google Workspace room or other bookable resource. */
+  isResource: boolean;
+};
+
+/** The Google calendar a room's bookings come from and go to. */
+export type RoomCalendarLink = Pick<GoogleCalendarOption, 'id' | 'name' | 'access'>;
 
 /**
  * How much of a booking public surfaces (a door display, the walk-up page) show.
@@ -105,6 +151,8 @@ export type Room = {
   displayKeys?: RoomDisplayKey[];
   /** Bumped to retire every door link and QR code for the room. Written by the functions. */
   doorTokenVersion?: number;
+  /** The Google calendar linked to the room. Written by the functions. */
+  calendar?: RoomCalendarLink | null;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
 };
@@ -351,10 +399,25 @@ export type RoomsAdminRequest =
   | { action: 'createDisplayKey'; officeId: string; roomId: string; label: string }
   | { action: 'revokeDisplayKey'; officeId: string; roomId: string; keyId: string }
   | { action: 'getDoorLink'; officeId: string; roomId: string }
-  | { action: 'rotateDoorLinks'; officeId: string; roomId: string };
+  | { action: 'rotateDoorLinks'; officeId: string; roomId: string }
+  | { action: 'startGoogleConnect'; officeId: string }
+  | { action: 'disconnectGoogle'; officeId: string }
+  | { action: 'listGoogleCalendars'; officeId: string }
+  | { action: 'linkCalendar'; officeId: string; roomId: string; calendarId: string }
+  | { action: 'unlinkCalendar'; officeId: string; roomId: string };
 
 export type CreateDisplayKeyResult = { keyId: string; key: string };
 export type DoorLinkResult = { url: string };
+/** Where to send the admin to sign in to Google. */
+export type GoogleConnectResult = { url: string };
+export type GoogleCalendarsResult = { calendars: GoogleCalendarOption[] };
+
+/**
+ * How connecting a Google account ended, in the `google` query parameter of
+ * the office page Google sends the admin back to.
+ */
+export type GoogleConnectOutcome =
+  'connected' | 'denied' | 'scopes' | 'expired' | 'forbidden' | 'error';
 
 /** A booking on the walk-up page. */
 export type WalkUpBooking = PublicBooking & {

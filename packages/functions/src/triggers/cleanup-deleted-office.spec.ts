@@ -22,6 +22,9 @@ vi.mock("firebase-functions/v2/firestore", () => ({
 }));
 
 vi.mock("../firebase", () => ({ getDb: vi.fn() }));
+const forgetGoogleConnection = vi.hoisted(() => vi.fn(async () => false));
+vi.mock("../google/oauth", () => ({ forgetGoogleConnection }));
+vi.mock("../google/config", () => ({ ROOMS_TOKEN_KEY: { value: () => "token-key" } }));
 
 import { logger } from "firebase-functions/v2";
 import { getDb } from "../firebase";
@@ -71,6 +74,21 @@ describe("runCleanupDeletedOffice", () => {
     });
     expect(logger.info).toHaveBeenCalledWith("Office cleanup finished", {
       officeId: "office-1",
+      google: false,
+    });
+  });
+
+  it("revokes Board's access to the office's Google account", async () => {
+    const { db } = makeDb();
+    const fetch = vi.fn();
+    forgetGoogleConnection.mockResolvedValueOnce(true);
+
+    await runCleanupDeletedOffice(makeEvent("office-1"), { db, fetch, tokenKey: () => "key" });
+
+    expect(forgetGoogleConnection).toHaveBeenCalledWith({ db, fetch, tokenKey: "key" }, "office-1");
+    expect(logger.info).toHaveBeenCalledWith("Office cleanup finished", {
+      officeId: "office-1",
+      google: true,
     });
   });
 
@@ -110,6 +128,10 @@ describe("runCleanupDeletedOffice", () => {
     expect(recursiveDelete).toHaveBeenCalledWith({
       path: "offices/office-default",
     });
+    expect(forgetGoogleConnection).toHaveBeenCalledWith(
+      { db, fetch: globalThis.fetch, tokenKey: "token-key" },
+      "office-default",
+    );
   });
 });
 

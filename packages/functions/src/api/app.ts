@@ -1,6 +1,8 @@
 import { logger } from "firebase-functions/v2";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { DEMO_DISPLAY_KEY, type RoomApiError } from "@blotch/model";
+import type { GoogleOAuthConfig } from "../google/config";
+import { completeGoogleConnect, GOOGLE_CALLBACK_PATH } from "../google/oauth";
 import { MAX_BOOKING_MS } from "../rooms/booking-service";
 import { resolveDisplayKey, ROOM_KEYS } from "../rooms/display-keys";
 import { doorToken } from "../rooms/door-token";
@@ -25,6 +27,9 @@ export type ApiAppDeps = {
   doorSecret: string;
   /** Hosts whose push addresses displays may register (FRAME_HOOK_HOSTS). */
   hookHosts?: readonly string[];
+  /** For finishing Google sign-ins. Without it, the callback isn't served. */
+  google?: GoogleOAuthConfig;
+  fetch?: typeof fetch;
   now?: () => number;
 };
 
@@ -87,6 +92,8 @@ function bearerKey(request: Request): string | null {
  *
  * - `GET /api/v1/rooms/display`: a room's schedule for a door display, read
  *   with the room's display key as a Bearer token.
+ * - `GET /api/google/oauth/callback`: where Google returns an admin who
+ *   connected an office's Google account. Sends them back to the office.
  */
 export function createApiApp(deps: ApiAppDeps): ApiApp {
   const { db } = deps;
@@ -180,6 +187,30 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
     return json(payload, 200, cacheHeaders);
   }
 
+  /** Back to the web app, saying how the sign-in went. The code and state go no further. */
+  async function googleCallback(request: Request, google: GoogleOAuthConfig): Promise<Response> {
+    let path = "/rooms";
+    let outcome = "error";
+    try {
+      const result = await completeGoogleConnect(
+        { db, fetch: deps.fetch ?? fetch, now, config: google },
+        new URL(request.url).searchParams,
+      );
+      if (result.officeId) path = `/rooms/${result.officeId}`;
+      outcome = result.outcome;
+    } catch (error) {
+      logger.error("Couldn't finish connecting a Google account", { error });
+    }
+    return new Response(null, {
+      status: 303,
+      headers: {
+        location: `${deps.appUrl}${path}?google=${outcome}`,
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+      },
+    });
+  }
+
   return async (request) => {
     const { pathname } = new URL(request.url);
     if (request.method === "OPTIONS") {
@@ -187,6 +218,9 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
     }
     try {
       if (pathname === DISPLAY_PATH && request.method === "GET") return await display(request);
+      if (pathname === GOOGLE_CALLBACK_PATH && request.method === "GET" && deps.google) {
+        return await googleCallback(request, deps.google);
+      }
       return apiError(404, "not_found", "No such endpoint.");
     } catch (error) {
       logger.error("API request failed", { pathname, error });

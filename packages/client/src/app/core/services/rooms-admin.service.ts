@@ -4,14 +4,18 @@ import { FIREBASE_FUNCTIONS } from '../firebase/firebase.config';
 import type {
   CreateDisplayKeyResult,
   DoorLinkResult,
+  GoogleCalendarOption,
+  GoogleCalendarsResult,
+  GoogleConnectResult,
   RoomsAdminRequest,
 } from '../../shared/types/board';
 
 type RoomRef = { officeId: string; roomId: string };
 
 /**
- * Room settings only the functions can change, through the `roomsAdmin`
- * callable: door display keys, and the links behind a room's QR code.
+ * Office and room settings only the functions can change, through the
+ * `roomsAdmin` callable: door display keys, the links behind a room's QR
+ * code, and the office's Google account and the calendars rooms use.
  */
 @Service()
 export class RoomsAdminService {
@@ -39,5 +43,28 @@ export class RoomsAdminService {
   /** Retires the room's QR codes and links, returning the new link. */
   async rotateDoorLinks(room: RoomRef): Promise<string> {
     return (await this.call<DoorLinkResult>({ action: 'rotateDoorLinks', ...room })).url;
+  }
+
+  /** The Google page where an admin signs in to connect an account to the office. */
+  async startGoogleConnect(officeId: string): Promise<string> {
+    return (await this.call<GoogleConnectResult>({ action: 'startGoogleConnect', officeId })).url;
+  }
+
+  /** Unlinks every room's calendar and revokes Board's access to the account. */
+  async disconnectGoogle(officeId: string): Promise<void> {
+    await this.call({ action: 'disconnectGoogle', officeId });
+  }
+
+  async listGoogleCalendars(officeId: string): Promise<GoogleCalendarOption[]> {
+    return (await this.call<GoogleCalendarsResult>({ action: 'listGoogleCalendars', officeId }))
+      .calendars;
+  }
+
+  async linkCalendar(room: RoomRef, calendarId: string): Promise<void> {
+    await this.call({ action: 'linkCalendar', ...room, calendarId });
+  }
+
+  async unlinkCalendar(room: RoomRef): Promise<void> {
+    await this.call({ action: 'unlinkCalendar', ...room });
   }
 }

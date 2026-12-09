@@ -48,4 +48,29 @@ describe('RoomsAdminService', () => {
     expect(call).toHaveBeenCalledWith({ action: 'getDoorLink', ...room });
     expect(call).toHaveBeenCalledWith({ action: 'rotateDoorLinks', ...room });
   });
+
+  it('connects and disconnects a Google account', async () => {
+    const { service, call } = setup({ url: 'https://accounts.google.com/o/oauth2/v2/auth?x' });
+
+    await expect(service.startGoogleConnect('hq')).resolves.toBe(
+      'https://accounts.google.com/o/oauth2/v2/auth?x',
+    );
+    await service.disconnectGoogle('hq');
+
+    expect(call).toHaveBeenCalledWith({ action: 'startGoogleConnect', officeId: 'hq' });
+    expect(call).toHaveBeenCalledWith({ action: 'disconnectGoogle', officeId: 'hq' });
+  });
+
+  it("lists the account's calendars, and links and unlinks a room's", async () => {
+    const calendars = [{ id: 'c1', name: 'C1', access: 'owner', primary: true, isResource: false }];
+    const { service, call } = setup({ calendars });
+
+    await expect(service.listGoogleCalendars('hq')).resolves.toEqual(calendars);
+    await service.linkCalendar(room, 'c1');
+    await service.unlinkCalendar(room);
+
+    expect(call).toHaveBeenCalledWith({ action: 'listGoogleCalendars', officeId: 'hq' });
+    expect(call).toHaveBeenCalledWith({ action: 'linkCalendar', ...room, calendarId: 'c1' });
+    expect(call).toHaveBeenCalledWith({ action: 'unlinkCalendar', ...room });
+  });
 });

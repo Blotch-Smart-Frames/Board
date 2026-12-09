@@ -2,6 +2,7 @@ import { logger } from "firebase-functions/v2";
 import { onRequest } from "firebase-functions/v2/https";
 import { createApiApp, type ApiApp } from "../api/app";
 import { getDb } from "../firebase";
+import { GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY, googleOAuthConfig } from "../google/config";
 import { APP_URL, createMcpConfig } from "../mcp/config";
 import { parseHookHosts } from "../rooms/hook-url";
 import { FRAME_HOOK_HOSTS } from "../rooms/params";
@@ -19,7 +20,12 @@ let origin = "";
  * displays polling it scale and cold-start on their own.
  */
 export const api = onRequest(
-  { region: "us-central1", memory: "256MiB", timeoutSeconds: 30, secrets: [DOOR_TOKEN_SECRET] },
+  {
+    region: "us-central1",
+    memory: "256MiB",
+    timeoutSeconds: 30,
+    secrets: [DOOR_TOKEN_SECRET, GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY],
+  },
   async (req, res) => {
     if (!app) {
       origin = createMcpConfig(APP_URL.value()).appUrl;
@@ -28,6 +34,7 @@ export const api = onRequest(
         appUrl: origin,
         doorSecret: DOOR_TOKEN_SECRET.value(),
         hookHosts: parseHookHosts(FRAME_HOOK_HOSTS.value()),
+        google: googleOAuthConfig(origin),
       });
       logger.info("API app initialized");
     }
