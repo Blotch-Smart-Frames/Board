@@ -103,6 +103,13 @@ describe('RoomFormDialog', () => {
     expect(saveHandler).not.toHaveBeenCalled();
   });
 
+  it('keeps the name and location within what can be saved', async () => {
+    await open();
+
+    expect(await screen.findByLabelText('Name')).toHaveAttribute('maxlength', '80');
+    expect(screen.getByLabelText('Location')).toHaveAttribute('maxlength', '80');
+  });
+
   it("doesn't take a name of only spaces", async () => {
     const user = userEvent.setup();
     const { saveHandler } = await open();

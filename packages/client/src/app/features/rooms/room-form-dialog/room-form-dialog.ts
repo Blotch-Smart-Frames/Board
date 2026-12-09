@@ -1,5 +1,14 @@
 import { Component, input, signal, viewChild } from '@angular/core';
-import { FormField, form, max, min, required, submit, validate } from '@angular/forms/signals';
+import {
+  FormField,
+  form,
+  max,
+  maxLength,
+  min,
+  required,
+  submit,
+  validate,
+} from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
@@ -120,6 +129,9 @@ export class RoomFormDialog {
     validate(path.name, ({ value }) =>
       value() && !value().trim() ? { kind: 'blank', message: 'A name is required' } : null,
     );
+    // The rules cap both at 80 characters; maxLength also sets the inputs' maxlength.
+    maxLength(path.name, 80);
+    maxLength(path.floor, 80);
     required(path.capacity, { message: 'Enter how many people the room seats' });
     min(path.capacity, 1, { message: 'A room seats at least 1 person' });
     max(path.capacity, 1000, { message: 'A room seats at most 1000 people' });

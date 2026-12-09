@@ -1,5 +1,5 @@
 import { Component, computed, input, signal, viewChild } from '@angular/core';
-import { FormField, form, required, submit, validate } from '@angular/forms/signals';
+import { FormField, form, maxLength, required, submit, validate } from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
@@ -82,6 +82,8 @@ export class OfficeFormDialog {
   protected readonly model = signal<CreateOfficeInput>({ name: '', timeZone: browserTimeZone() });
   protected readonly officeForm = form(this.model, (path) => {
     required(path.name, { message: 'A name is required' });
+    // The rules cap it at 80 characters; maxLength also sets the input's maxlength.
+    maxLength(path.name, 80);
     // The name is saved trimmed, so spaces alone don't count.
     validate(path.name, ({ value }) =>
       value() && !value().trim() ? { kind: 'blank', message: 'A name is required' } : null,
