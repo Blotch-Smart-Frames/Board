@@ -1,3 +1,4 @@
+import { provideRouter } from '@angular/router';
 import { fireEvent, render, screen } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { RoomCard } from './room-card';
@@ -11,19 +12,39 @@ const room = {
   amenities: ['display', 'video-call'],
 } as Room;
 
+const providers = [provideRouter([])];
+
 describe('RoomCard', () => {
   it("shows the room's seats, location and equipment", async () => {
-    await render(RoomCard, { inputs: { room } });
+    await render(RoomCard, { inputs: { room, officeId: 'hq' }, providers });
 
     expect(screen.getByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Boardroom' })).toHaveAttribute('href', '/rooms/hq/r1');
     expect(screen.getByText(/Seats 8/)).toHaveTextContent('Seats 8 · 2nd floor');
     expect(screen.getByRole('list', { name: 'Equipment' })).toHaveTextContent('Display');
     expect(screen.getByText('Video calls')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit|delete/ })).not.toBeInTheDocument();
+  });
+
+  it('shows whether the room is free and lets anyone book it', async () => {
+    const user = userEvent.setup();
+    const book = vi.fn();
+    await render(RoomCard, {
+      inputs: { room, officeId: 'hq', status: { tone: 'busy', label: 'Busy until 3:30 PM' } },
+      on: { book },
+      providers,
+    });
+
+    expect(screen.getByText('Busy until 3:30 PM')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Book Boardroom' }));
+    expect(book).toHaveBeenCalledTimes(1);
   });
 
   it('leaves out an unset location and empty equipment list', async () => {
-    await render(RoomCard, { inputs: { room: { ...room, floor: null, amenities: [] } } });
+    await render(RoomCard, {
+      inputs: { room: { ...room, floor: null, amenities: [] }, officeId: 'hq' },
+      providers,
+    });
 
     expect(screen.getByText(/Seats 8/).textContent?.trim()).toBe('Seats 8');
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
@@ -33,7 +54,11 @@ describe('RoomCard', () => {
     const user = userEvent.setup();
     const edit = vi.fn();
     const remove = vi.fn();
-    await render(RoomCard, { inputs: { room, canManage: true }, on: { edit, remove } });
+    await render(RoomCard, {
+      inputs: { room, officeId: 'hq', canManage: true },
+      on: { edit, remove },
+      providers,
+    });
 
     await user.click(screen.getByRole('button', { name: 'Edit Boardroom' }));
     // Assistive tech's synthetic click (detail 0) confirms without a hold.

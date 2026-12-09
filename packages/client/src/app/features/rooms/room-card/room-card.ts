@@ -1,21 +1,39 @@
 import { Component, input, output } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucidePencil, lucideTrash2 } from '@ng-icons/lucide';
+import { lucidePencil, lucidePlus, lucideTrash2 } from '@ng-icons/lucide';
 import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
 import { ROOM_AMENITY_LABELS, type Room } from '../../../shared/types/board';
+import type { RoomStatus } from '../data/room-time';
+import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
 
-/** A room's details. Admins also get edit and hold-to-delete buttons. */
+/**
+ * A room: whether it's free, its details, a link to its schedule and a Book
+ * button. Admins also get edit and hold-to-delete buttons.
+ */
 @Component({
   selector: 'app-room-card',
-  imports: [HlmBadge, HlmButton, HlmCardImports, HoldToConfirm, NgIcon],
-  providers: [provideIcons({ lucidePencil, lucideTrash2 })],
+  imports: [
+    HlmBadge,
+    HlmButton,
+    HlmCardImports,
+    HoldToConfirm,
+    NgIcon,
+    RoomStatusBadge,
+    RouterLink,
+  ],
+  providers: [provideIcons({ lucidePencil, lucidePlus, lucideTrash2 })],
   template: `
     <article hlmCard class="h-full">
       <div hlmCardHeader>
-        <h3 hlmCardTitle>{{ room().name }}</h3>
+        <h3 hlmCardTitle>
+          <a class="hover:underline" [routerLink]="['/rooms', officeId(), room().id]">{{
+            room().name
+          }}</a>
+        </h3>
         <p hlmCardDescription>
           Seats {{ room().capacity }}
           @if (room().floor) {
@@ -53,23 +71,42 @@ import { ROOM_AMENITY_LABELS, type Room } from '../../../shared/types/board';
           </div>
         }
       </div>
-      @if (room().amenities.length > 0) {
-        <div hlmCardContent>
+      <div hlmCardContent class="flex flex-col gap-3">
+        @if (status(); as status) {
+          <app-room-status-badge [status]="status" />
+        }
+        @if (room().amenities.length > 0) {
           <ul class="flex flex-wrap gap-1" aria-label="Equipment">
             @for (amenity of room().amenities; track amenity) {
               <li hlmBadge variant="outline">{{ amenityLabels[amenity] }}</li>
             }
           </ul>
-        </div>
-      }
+        }
+      </div>
+      <div hlmCardFooter>
+        <button
+          hlmBtn
+          variant="outline"
+          size="sm"
+          type="button"
+          [attr.aria-label]="'Book ' + room().name"
+          (click)="book.emit()"
+        >
+          <ng-icon name="lucidePlus" class="mr-2" />
+          Book
+        </button>
+      </div>
     </article>
   `,
 })
 export class RoomCard {
   readonly room = input.required<Room>();
+  readonly officeId = input.required<string>();
+  readonly status = input<RoomStatus>();
   readonly canManage = input(false);
   readonly edit = output<void>();
   readonly remove = output<void>();
+  readonly book = output<void>();
 
   protected readonly amenityLabels = ROOM_AMENITY_LABELS;
 }

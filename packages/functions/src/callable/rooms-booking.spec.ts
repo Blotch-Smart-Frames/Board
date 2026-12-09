@@ -1,0 +1,340 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CallableRequest } from "firebase-functions/v2/https";
+
+vi.mock("firebase-admin/firestore", () => import("../testing/fake-firestore"));
+vi.mock("firebase-functions/v2", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+// Shim onCall to return the raw handler, and HttpsError as an Error with `code`.
+vi.mock("firebase-functions/v2/https", () => {
+  class HttpsError extends Error {
+    readonly code: string;
+    constructor(code: string, message: string) {
+      super(message);
+      this.code = code;
+    }
+  }
+  return { HttpsError, onCall: (_opts: unknown, handler: unknown) => handler };
+});
+vi.mock("../firebase", () => ({ getDb: vi.fn() }));
+
+import { getDb } from "../firebase";
+import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { roomsBooking, runRoomsBooking } from "./rooms-booking";
+
+const MINUTE = 60_000;
+const NOW = Date.UTC(2026, 9, 13, 9, 0, 0);
+const OFFICE = "offices/o1";
+
+type Callable = (request: CallableRequest<unknown>) => Promise<{ bookingId: string }>;
+const call = roomsBooking as unknown as Callable;
+
+const as = (uid: string, data: unknown, token: Record<string, unknown> = {}) =>
+  ({
+    auth: { uid, token: { name: `Name of ${uid}`, email: `${uid}@example.com`, ...token } },
+    data,
+  }) as unknown as CallableRequest<unknown>;
+
+let db: ReturnType<typeof createFakeFirestore>;
+
+const room = (checkInRequired: boolean) => ({
+  name: "Boardroom",
+  capacity: 8,
+  floor: null,
+  amenities: [],
+  order: 1,
+  privacy: "organizer",
+  checkIn: { required: checkInRequired, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
+  walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },
+});
+
+function seedBooking(id: string, fields: Record<string, unknown> = {}) {
+  db.seed(`${OFFICE}/bookings/${id}`, {
+    roomId: "r1",
+    title: "Planning",
+    organizer: { uid: "u-alice", name: "Alice", email: null },
+    start: Timestamp.fromMillis(NOW + 60 * MINUTE),
+    end: Timestamp.fromMillis(NOW + 120 * MINUTE),
+    status: "confirmed",
+    source: "board",
+    checkInDeadline: null,
+    checkedInAt: null,
+    endedAt: null,
+    createdBy: "u-alice",
+    ...fields,
+  });
+}
+
+const booking = (id: string) => db.read(`${OFFICE}/bookings/${id}`) as Record<string, unknown>;
+const millis = (value: unknown) => (value as Timestamp).toMillis();
+
+async function expectError(promise: Promise<unknown>, code: string, message?: string) {
+  await expect(promise).rejects.toMatchObject({ code, ...(message ? { message } : {}) });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  db = createFakeFirestore();
+  vi.mocked(getDb).mockReturnValue(db.asFirestore());
+  db.seed(OFFICE, {
+    name: "HQ",
+    ownerId: "u-owner",
+    memberIds: ["u-owner", "u-admin", "u-alice", "u-bob"],
+    adminIds: ["u-admin"],
+    timeZone: "Europe/London",
+  });
+  db.seed(`${OFFICE}/rooms/r1`, room(false));
+  db.seed(`${OFFICE}/rooms/r2`, room(true));
+});
+
+describe("roomsBooking", () => {
+  const create = (fields: Record<string, unknown> = {}) => ({
+    action: "create",
+    officeId: "o1",
+    roomId: "r1",
+    title: "  Design review  ",
+    start: NOW + 30 * MINUTE,
+    end: NOW + 90 * MINUTE,
+    ...fields,
+  });
+
+  it("requires sign-in and a valid request", async () => {
+    await expectError(
+      call({ data: create() } as unknown as CallableRequest<unknown>),
+      "unauthenticated",
+    );
+    await expectError(call(as("u-alice", { action: "nope" })), "invalid-argument");
+    await expectError(call(as("u-alice", create({ start: 1.5 }))), "invalid-argument");
+  });
+
+  it("rethrows unexpected errors untouched", async () => {
+    const failure = new Error("Firestore is down");
+    vi.spyOn(db, "runTransaction").mockRejectedValueOnce(failure);
+    await expect(call(as("u-alice", create()))).rejects.toBe(failure);
+  });
+
+  it("uses Firestore and the clock when no deps are given", async () => {
+    await expect(runRoomsBooking(as("u-alice", create()))).resolves.toEqual({
+      bookingId: expect.any(String),
+    });
+  });
+
+  describe("create", () => {
+    it("books the room and bumps its booking counter", async () => {
+      const { bookingId } = await call(as("u-alice", create()));
+      expect(booking(bookingId)).toMatchObject({
+        roomId: "r1",
+        title: "Design review",
+        organizer: { uid: "u-alice", name: "Name of u-alice", email: "u-alice@example.com" },
+        status: "confirmed",
+        source: "board",
+        checkInDeadline: null,
+        checkedInAt: null,
+        endedAt: null,
+        createdBy: "u-alice",
+      });
+      expect(millis(booking(bookingId)["start"])).toBe(NOW + 30 * MINUTE);
+      expect(millis(booking(bookingId)["end"])).toBe(NOW + 90 * MINUTE);
+      expect(db.read(`${OFFICE}/rooms/r1`)?.["bookingSeq"]).toBe(1);
+    });
+
+    it("names the organizer by email, then a placeholder, when the token has no name", async () => {
+      const { bookingId: byEmail } = await call(as("u-alice", create(), { name: "" }));
+      expect(booking(byEmail)["organizer"]).toEqual({
+        uid: "u-alice",
+        name: "u-alice@example.com",
+        email: "u-alice@example.com",
+      });
+      const { bookingId: anonymous } = await call(
+        as("u-bob", create({ start: NOW + 90 * MINUTE, end: NOW + 100 * MINUTE }), {
+          name: undefined,
+          email: undefined,
+        }),
+      );
+      expect(booking(anonymous)["organizer"]).toEqual({ uid: "u-bob", name: "Board user", email: null });
+    });
+
+    it("sets a check-in deadline when the room needs one, never after the end", async () => {
+      const { bookingId: long } = await call(as("u-alice", create({ roomId: "r2" })));
+      expect(millis(booking(long)["checkInDeadline"])).toBe(NOW + 40 * MINUTE);
+      const { bookingId: short } = await call(
+        as("u-alice", create({ roomId: "r2", start: NOW + 90 * MINUTE, end: NOW + 95 * MINUTE })),
+      );
+      expect(millis(booking(short)["checkInDeadline"])).toBe(NOW + 95 * MINUTE);
+    });
+
+    it.each([
+      ["ends before it starts", { end: NOW + 30 * MINUTE }, "A booking must end after it starts."],
+      ["is over 12 hours", { end: NOW + 30 * MINUTE + 12 * 60 * MINUTE + 1 }, "A booking can be at most 12 hours long."],
+      ["starts in the past", { start: NOW - 6 * MINUTE }, "A booking can't start in the past."],
+      ["is over a year ahead", { start: NOW + 367 * 24 * 60 * MINUTE, end: NOW + 367 * 24 * 60 * MINUTE + MINUTE }, "Rooms can be booked up to a year ahead."],
+      ["has a long title", { title: "x".repeat(121) }, "Keep the title under 120 characters."],
+    ])("refuses a booking that %s", async (_label, fields, message) => {
+      await expectError(call(as("u-alice", create(fields))), "invalid-argument", message);
+    });
+
+    it("allows a start a few minutes ago, for booking from now", async () => {
+      await expect(call(as("u-alice", create({ start: NOW - 4 * MINUTE })))).resolves.toBeDefined();
+    });
+
+    it("hides offices from non-members and reports missing ones the same way", async () => {
+      await expectError(call(as("u-stranger", create())), "not-found");
+      await expectError(call(as("u-alice", create({ officeId: "missing" }))), "not-found");
+    });
+
+    it("refuses a missing room", async () => {
+      await expectError(call(as("u-alice", create({ roomId: "gone" }))), "not-found", "Room not found.");
+    });
+
+    it("refuses a clash but allows back-to-back, cancelled and other-room bookings", async () => {
+      seedBooking("existing");
+      seedBooking("cancelled", { start: Timestamp.fromMillis(NOW + 150 * MINUTE), end: Timestamp.fromMillis(NOW + 180 * MINUTE), status: "cancelled" });
+      seedBooking("other-room", { roomId: "r2", start: Timestamp.fromMillis(NOW + 30 * MINUTE) });
+
+      await expectError(
+        call(as("u-bob", create({ start: NOW + 90 * MINUTE, end: NOW + 100 * MINUTE }))),
+        "failed-precondition",
+        "The room is already booked for part of that time.",
+      );
+      await expectError(
+        call(as("u-bob", create({ start: NOW + 30 * MINUTE, end: NOW + 61 * MINUTE }))),
+        "failed-precondition",
+      );
+      await expect(
+        call(as("u-bob", create({ start: NOW + 30 * MINUTE, end: NOW + 60 * MINUTE }))),
+      ).resolves.toBeDefined();
+      await expect(
+        call(as("u-bob", create({ start: NOW + 120 * MINUTE, end: NOW + 180 * MINUTE }))),
+      ).resolves.toBeDefined();
+    });
+  });
+
+  describe("cancel", () => {
+    const cancel = { action: "cancel", officeId: "o1", bookingId: "b1" };
+
+    it("lets the organizer and admins cancel, but not other members", async () => {
+      seedBooking("b1");
+      await expectError(call(as("u-bob", cancel)), "permission-denied");
+      await call(as("u-alice", cancel));
+      expect(booking("b1")).toMatchObject({ status: "cancelled" });
+      expect(millis(booking("b1")["endedAt"])).toBe(NOW);
+      expect(db.read(`${OFFICE}/rooms/r1`)?.["bookingSeq"]).toBe(1);
+
+      seedBooking("b2");
+      await call(as("u-admin", { ...cancel, bookingId: "b2" }));
+      seedBooking("b3");
+      await call(as("u-owner", { ...cancel, bookingId: "b3" }));
+      expect(booking("b3")).toMatchObject({ status: "cancelled" });
+    });
+
+    it("refuses missing, finished and started bookings", async () => {
+      await expectError(call(as("u-alice", cancel)), "not-found", "Booking not found.");
+      seedBooking("b1", { status: "released" });
+      await expectError(call(as("u-alice", cancel)), "failed-precondition", "This booking was already released.");
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW) });
+      await expectError(call(as("u-alice", cancel)), "failed-precondition", "This meeting has started. End it instead.");
+    });
+
+    it("refuses a booking whose room was deleted", async () => {
+      seedBooking("b1", { roomId: "gone" });
+      await expectError(call(as("u-alice", cancel)), "not-found", "Room not found.");
+    });
+  });
+
+  describe("end", () => {
+    const end = { action: "end", officeId: "o1", bookingId: "b1" };
+
+    it("ends a meeting that's on now", async () => {
+      seedBooking("b1", {
+        start: Timestamp.fromMillis(NOW - 10 * MINUTE),
+        checkInDeadline: Timestamp.fromMillis(NOW + MINUTE),
+      });
+      await call(as("u-alice", end));
+      expect(booking("b1")).toMatchObject({ status: "ended", checkInDeadline: null });
+      expect(millis(booking("b1")["end"])).toBe(NOW);
+    });
+
+    it("refuses meetings that haven't started or are over", async () => {
+      seedBooking("b1");
+      await expectError(call(as("u-alice", end)), "failed-precondition", "This meeting hasn't started. Cancel it instead.");
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW - 60 * MINUTE), end: Timestamp.fromMillis(NOW) });
+      await expectError(call(as("u-alice", end)), "failed-precondition", "This meeting is already over.");
+    });
+
+    it("is for the organizer or an admin", async () => {
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW - 10 * MINUTE) });
+      await expectError(call(as("u-bob", end)), "permission-denied");
+    });
+  });
+
+  describe("extend", () => {
+    const extend = (minutes: number) => ({
+      action: "extend",
+      officeId: "o1",
+      bookingId: "b1",
+      end: NOW + minutes * MINUTE,
+    });
+
+    it("moves the end later when the room is free, ignoring the booking itself", async () => {
+      seedBooking("b1");
+      await call(as("u-alice", extend(150)));
+      expect(millis(booking("b1")["end"])).toBe(NOW + 150 * MINUTE);
+    });
+
+    it("refuses a clash with the next booking", async () => {
+      seedBooking("b1");
+      seedBooking("next", { start: Timestamp.fromMillis(NOW + 140 * MINUTE), end: Timestamp.fromMillis(NOW + 200 * MINUTE) });
+      await expectError(call(as("u-alice", extend(150))), "failed-precondition", "The room is already booked for part of that time.");
+      await expect(call(as("u-alice", extend(140)))).resolves.toBeDefined();
+    });
+
+    it("refuses an earlier end, a finished meeting and over-long bookings", async () => {
+      seedBooking("b1");
+      await expectError(call(as("u-alice", extend(120))), "invalid-argument", "The new end must be later than the current one.");
+      await expectError(call(as("u-alice", extend(60 + 12 * 60 + 1))), "invalid-argument", "A booking can be at most 12 hours long.");
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW - 60 * MINUTE), end: Timestamp.fromMillis(NOW) });
+      await expectError(call(as("u-alice", extend(30))), "failed-precondition", "This meeting is already over.");
+    });
+
+    it("is for the organizer or an admin", async () => {
+      seedBooking("b1");
+      await expectError(call(as("u-bob", extend(150))), "permission-denied");
+    });
+  });
+
+  describe("checkIn", () => {
+    const checkIn = { action: "checkIn", officeId: "o1", bookingId: "b1" };
+
+    it("lets any member check in once it opens", async () => {
+      seedBooking("b1", {
+        roomId: "r2",
+        start: Timestamp.fromMillis(NOW + 5 * MINUTE),
+        checkInDeadline: Timestamp.fromMillis(NOW + 15 * MINUTE),
+      });
+      await call(as("u-bob", checkIn));
+      expect(booking("b1")).toMatchObject({ checkInDeadline: null });
+      expect(millis(booking("b1")["checkedInAt"])).toBe(NOW);
+      await expectError(call(as("u-bob", checkIn)), "failed-precondition", "Someone has already checked in.");
+    });
+
+    it("refuses before check-in opens, after the deadline and after the meeting", async () => {
+      seedBooking("b1", { roomId: "r2", start: Timestamp.fromMillis(NOW + 6 * MINUTE) });
+      await expectError(call(as("u-bob", checkIn)), "failed-precondition", "Check-in hasn't opened yet.");
+      seedBooking("b1", {
+        roomId: "r2",
+        start: Timestamp.fromMillis(NOW - 10 * MINUTE),
+        checkInDeadline: Timestamp.fromMillis(NOW),
+      });
+      await expectError(call(as("u-bob", checkIn)), "failed-precondition", "Too late to check in: the room is being given back.");
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW - 60 * MINUTE), end: Timestamp.fromMillis(NOW) });
+      await expectError(call(as("u-bob", checkIn)), "failed-precondition", "This meeting is already over.");
+    });
+
+    it("works without a deadline on rooms that don't need check-in", async () => {
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW - 10 * MINUTE) });
+      await call(as("u-bob", checkIn));
+      expect(millis(booking("b1")["checkedInAt"])).toBe(NOW);
+    });
+  });
+});

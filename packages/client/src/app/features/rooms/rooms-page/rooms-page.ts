@@ -11,11 +11,12 @@ import { OfficesStore } from '../data/offices.store';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
 import { OfficeList } from '../office-list/office-list';
 import { OfficeView } from '../office-view/office-view';
+import { RoomSchedule } from '../room-schedule/room-schedule';
 
 /**
- * Meeting rooms, at `rooms` and `rooms/:officeId`: your offices down the side
- * and the selected office's rooms beside them. `rooms` on its own opens your
- * first office.
+ * Meeting rooms, at `rooms`, `rooms/:officeId` and `rooms/:officeId/:roomId`:
+ * your offices down the side and, beside them, the selected office's rooms or
+ * one room's schedule. `rooms` on its own opens your first office.
  */
 @Component({
   selector: 'app-rooms-page',
@@ -27,6 +28,7 @@ import { OfficeView } from '../office-view/office-view';
     OfficeFormDialog,
     OfficeList,
     OfficeView,
+    RoomSchedule,
   ],
   providers: [OfficeStore, provideIcons({ lucideBuilding2, lucidePlus })],
   template: `
@@ -39,7 +41,9 @@ import { OfficeView } from '../office-view/office-view';
         />
       </aside>
       <section class="min-w-0 flex-1 overflow-y-auto p-6">
-        @if (officeStore.officeId()) {
+        @if (officeStore.roomId()) {
+          <app-room-schedule />
+        } @else if (officeStore.officeId()) {
           <app-office-view />
         } @else if (offices.isLoading() || offices.offices().length > 0) {
           <hlm-spinner class="mt-10 size-6" />

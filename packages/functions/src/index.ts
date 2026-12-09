@@ -2,11 +2,14 @@
 // deployable function. Re-export new functions from their module here.
 
 export { migrateTask } from "./callable/migrate-task";
+export { roomsBooking } from "./callable/rooms-booking";
 export {
   getMcpConnectRequest,
   decideMcpConnectRequest,
 } from "./callable/mcp-connect";
 export { mcp } from "./http/mcp";
 export { escalatePastDue } from "./scheduled/escalate-past-due";
+export { roomsMinuteTick } from "./scheduled/rooms-minute-tick";
 export { cleanupDeletedBoard } from "./triggers/cleanup-deleted-board";
 export { cleanupDeletedOffice } from "./triggers/cleanup-deleted-office";
+export { cleanupDeletedRoom } from "./triggers/cleanup-deleted-room";

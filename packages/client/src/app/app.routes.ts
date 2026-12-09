@@ -19,9 +19,10 @@ export const routes: Routes = [
   { path: 'agenda', component: AgendaPage },
   { path: 'board', component: BoardWorkspace },
   { path: 'board/:boardId', component: BoardWorkspace },
-  // Meeting rooms. `officeId` binds to OfficeStore via ActivatedRoute (see office.store.ts).
+  // Meeting rooms. `officeId` and `roomId` bind to OfficeStore via ActivatedRoute (see office.store.ts).
   { path: 'rooms', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
   { path: 'rooms/:officeId', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
+  { path: 'rooms/:officeId/:roomId', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
   // OAuth consent screen for AI apps connecting through the MCP server.
   { path: 'connect', component: ConnectPage },
 ];

@@ -1,23 +1,30 @@
-import { Injectable, computed, inject, resource } from '@angular/core';
+import { Injectable, LOCALE_ID, computed, inject, resource } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
-import { map } from 'rxjs';
+import { interval, map } from 'rxjs';
 import {
+  Timestamp,
   collection,
   doc,
   orderBy,
   query,
+  where,
   type DocumentReference,
   type Query,
+  type QueryConstraint,
 } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { OfficeService } from '../../../core/services/office.service';
+import { RoomsBookingService } from '../../../core/services/rooms-booking.service';
 import { UserService } from '../../../core/services/user.service';
 import { collectionSignal, docSignal } from '../../../core/interop/signal-interop';
 import { getOrderAtEnd } from '../../../shared/utils/ordering';
 import {
+  dayKeyAt,
+  dayKeyBounds,
   officeRoleOf,
+  type Booking,
   type CreateRoomInput,
   type Office,
   type OfficeRole,
@@ -25,6 +32,11 @@ import {
   type UpdateOfficeInput,
   type UpdateRoomInput,
 } from '../../../shared/types/board';
+import { LOOK_BACK_MS, roomStatuses, timeFormatter, type RoomStatus } from './room-time';
+import { browserTimeZone } from './time-zones';
+
+/** How often room statuses are worked out again. */
+export const CLOCK_TICK_MS = 30_000;
 
 export type OfficeMember = {
   id: string;
@@ -47,10 +59,22 @@ export class OfficeStore {
   private readonly route = inject(ActivatedRoute);
   private readonly authStore = inject(AuthStore);
   private readonly officeService = inject(OfficeService);
+  private readonly bookingService = inject(RoomsBookingService);
   private readonly userService = inject(UserService);
+  private readonly locale = inject(LOCALE_ID);
 
   readonly officeId = toSignal(this.route.paramMap.pipe(map((params) => params.get('officeId'))), {
     initialValue: null,
+  });
+
+  /** The room whose schedule is open (`rooms/:officeId/:roomId`), if any. */
+  readonly roomId = toSignal(this.route.paramMap.pipe(map((params) => params.get('roomId'))), {
+    initialValue: null,
+  });
+
+  /** The time now, updated every {@link CLOCK_TICK_MS}, so statuses change on their own. */
+  readonly now = toSignal(interval(CLOCK_TICK_MS).pipe(map(() => Date.now())), {
+    initialValue: Date.now(),
   });
 
   readonly currentUserId = computed(() => this.authStore.user()?.uid ?? null);
@@ -78,6 +102,45 @@ export class OfficeStore {
   });
 
   readonly canManage = computed(() => this.role() === 'owner' || this.role() === 'admin');
+
+  /** Room times are in the office's zone, wherever the person looking is. */
+  readonly timeZone = computed(() => this.office()?.timeZone ?? browserTimeZone());
+  /** Today in the office, as `YYYY-MM-DD`. */
+  readonly today = computed(() => dayKeyAt(this.timeZone(), this.now()));
+  readonly formatTime = computed(() => timeFormatter(this.locale, this.timeZone()));
+
+  // A boolean, so the bookings listener isn't restarted each time the office changes.
+  private readonly officeLoaded = computed(() => !!this.office());
+
+  /**
+   * Bookings that overlap `dayKey` in the office, for one room or all of them.
+   * Null until the office (and so its time zone) has loaded.
+   */
+  dayBookingsQuery(dayKey: string, roomId?: string): Query | null {
+    const officeId = this.officeId();
+    if (!officeId || !this.officeLoaded()) return null;
+    const { start, end } = dayKeyBounds(dayKey, this.timeZone());
+    const constraints: QueryConstraint[] = [
+      where('start', '>=', Timestamp.fromMillis(start - LOOK_BACK_MS)),
+      where('start', '<', Timestamp.fromMillis(end)),
+      orderBy('start'),
+    ];
+    if (roomId) constraints.unshift(where('roomId', '==', roomId));
+    return query(collection(this.db, 'offices', officeId, 'bookings'), ...constraints);
+  }
+
+  /** Today's bookings across the office, cancelled ones included. */
+  readonly todayBookings = collectionSignal<Booking>(() => this.dayBookingsQuery(this.today()));
+
+  /** Each room's status now: free, busy or waiting for check-in. */
+  readonly roomStatuses = computed<Map<string, RoomStatus>>(() =>
+    roomStatuses(
+      (this.rooms() ?? []).map((room) => room.id),
+      this.todayBookings() ?? [],
+      this.now(),
+      this.formatTime(),
+    ),
+  );
 
   private readonly profiles = resource({
     params: () => {
@@ -153,6 +216,37 @@ export class OfficeStore {
 
   deleteRoom(roomId: string): Promise<void> {
     return this.officeService.deleteRoom(this.requireOfficeId(), roomId);
+  }
+
+  /** Books `roomId` and resolves with the booking's id. Times are epoch milliseconds. */
+  bookRoom(roomId: string, title: string, start: number, end: number): Promise<string> {
+    const officeId = this.requireOfficeId();
+    return this.bookingService.send({ action: 'create', officeId, roomId, title, start, end });
+  }
+
+  cancelBooking(bookingId: string): Promise<string> {
+    return this.bookingService.send({
+      action: 'cancel',
+      officeId: this.requireOfficeId(),
+      bookingId,
+    });
+  }
+
+  endBooking(bookingId: string): Promise<string> {
+    return this.bookingService.send({ action: 'end', officeId: this.requireOfficeId(), bookingId });
+  }
+
+  extendBooking(bookingId: string, end: number): Promise<string> {
+    const officeId = this.requireOfficeId();
+    return this.bookingService.send({ action: 'extend', officeId, bookingId, end });
+  }
+
+  checkIn(bookingId: string): Promise<string> {
+    return this.bookingService.send({
+      action: 'checkIn',
+      officeId: this.requireOfficeId(),
+      bookingId,
+    });
   }
 
   private requireOfficeId(): string {
