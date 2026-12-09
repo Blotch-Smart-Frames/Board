@@ -91,7 +91,9 @@ export class OfficeStore {
   readonly members = computed<OfficeMember[]>(() => {
     const office = this.office();
     if (!office) return [];
-    const users = this.profiles.value() ?? [];
+    // A failed profile read leaves the resource in its error state, where
+    // value() throws; fall back to the placeholder names instead.
+    const users = this.profiles.hasValue() ? this.profiles.value() : [];
     return office.memberIds
       .map((id): OfficeMember => {
         const user = users.find((candidate) => candidate.id === id);

@@ -171,6 +171,17 @@ describe('OfficeStore', () => {
     ]);
   });
 
+  it("still lists members when their profiles can't be read", async () => {
+    userService.getUsersByIds.mockRejectedValue(new Error('offline'));
+    const store = setUp();
+    emitOffice({ ...office, memberIds: ['owner'] });
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(store.members()).toEqual([
+      { id: 'owner', name: 'Unknown user', email: '', photoURL: null, role: 'owner' },
+    ]);
+  });
+
   it('shows members before their profiles load', () => {
     const store = setUp();
     emitOffice({ ...office, memberIds: ['owner'] });
