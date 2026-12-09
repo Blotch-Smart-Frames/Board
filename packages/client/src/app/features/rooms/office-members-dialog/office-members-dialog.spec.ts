@@ -102,6 +102,35 @@ describe('OfficeMembersDialog', () => {
     );
   });
 
+  it('keeps each row busy until its own change finishes', async () => {
+    const user = userEvent.setup();
+    const { removeHandler, setAdminHandler } = await open('owner');
+    let finishRemove!: () => void;
+    let finishPromote!: () => void;
+    removeHandler.mockReturnValue(new Promise<void>((resolve) => (finishRemove = resolve)));
+    setAdminHandler.mockReturnValue(new Promise<void>((resolve) => (finishPromote = resolve)));
+
+    await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
+    await user.click(screen.getByRole('button', { name: 'Remove admin role from Ada' }));
+    expect(within(row('Bea')).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(row('Ada')).queryByRole('button')).not.toBeInTheDocument();
+
+    finishPromote();
+    await waitFor(() =>
+      expect(
+        within(row('Ada')).getByRole('button', { name: 'Remove admin role from Ada' }),
+      ).toBeInTheDocument(),
+    );
+    expect(within(row('Bea')).queryByRole('button')).not.toBeInTheDocument();
+
+    finishRemove();
+    await waitFor(() =>
+      expect(
+        within(row('Bea')).getByRole('button', { name: 'Make admin: Bea' }),
+      ).toBeInTheDocument(),
+    );
+  });
+
   it('reports a failed change', async () => {
     const user = userEvent.setup();
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});

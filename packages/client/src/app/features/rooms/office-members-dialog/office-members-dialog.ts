@@ -88,7 +88,7 @@ const ROLE_LABELS: Record<OfficeRole, string> = {
                   </div>
                   <p class="text-muted-foreground truncate text-xs">{{ member.email }}</p>
                 </div>
-                @if (busyId() === member.id) {
+                @if (busyIds().has(member.id)) {
                   <hlm-spinner class="size-4" />
                 } @else {
                   @if (canChangeRole(member)) {
@@ -146,7 +146,8 @@ export class OfficeMembersDialog {
 
   protected readonly roleLabels = ROLE_LABELS;
   protected readonly canManage = computed(() => this.role() === 'owner' || this.role() === 'admin');
-  protected readonly busyId = signal<string | null>(null);
+  /** Members with a change still running; each row waits only for its own. */
+  protected readonly busyIds = signal<ReadonlySet<string>>(new Set());
   protected readonly error = signal<string | null>(null);
   protected readonly success = signal<string | null>(null);
   private successTimer: ReturnType<typeof setTimeout> | undefined;
@@ -188,14 +189,18 @@ export class OfficeMembersDialog {
 
   private async run(member: OfficeMember, action: () => Promise<void>): Promise<void> {
     this.error.set(null);
-    this.busyId.set(member.id);
+    this.busyIds.update((ids) => new Set(ids).add(member.id));
     try {
       await action();
     } catch (err) {
       console.error('Member change failed:', err);
       this.error.set(`Couldn't update ${member.name}. Please try again.`);
     } finally {
-      this.busyId.set(null);
+      this.busyIds.update((ids) => {
+        const next = new Set(ids);
+        next.delete(member.id);
+        return next;
+      });
     }
   }
 }
