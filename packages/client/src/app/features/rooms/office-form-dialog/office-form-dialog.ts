@@ -1,5 +1,5 @@
 import { Component, computed, input, signal, viewChild } from '@angular/core';
-import { FormField, form, required, submit } from '@angular/forms/signals';
+import { FormField, form, required, submit, validate } from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
@@ -31,6 +31,11 @@ import { browserTimeZone, timeZoneOptions } from '../data/time-zones';
               placeholder="e.g. London office"
               [formField]="officeForm.name"
             />
+            @if (officeForm.name().touched()) {
+              @for (err of officeForm.name().errors(); track err.kind) {
+                <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+              }
+            }
           </div>
           <div hlmField>
             <label hlmFieldLabel for="office-time-zone">Time zone</label>
@@ -77,6 +82,10 @@ export class OfficeFormDialog {
   protected readonly model = signal<CreateOfficeInput>({ name: '', timeZone: browserTimeZone() });
   protected readonly officeForm = form(this.model, (path) => {
     required(path.name, { message: 'A name is required' });
+    // The name is saved trimmed, so spaces alone don't count.
+    validate(path.name, ({ value }) =>
+      value() && !value().trim() ? { kind: 'blank', message: 'A name is required' } : null,
+    );
   });
   protected readonly timeZones = computed(() => timeZoneOptions(this.model().timeZone));
   protected readonly saving = signal(false);

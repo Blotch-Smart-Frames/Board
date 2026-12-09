@@ -1,5 +1,5 @@
 import { Component, input, signal, viewChild } from '@angular/core';
-import { FormField, form, max, min, required, submit } from '@angular/forms/signals';
+import { FormField, form, max, min, required, submit, validate } from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
@@ -44,6 +44,11 @@ const EMPTY_ROOM: RoomFormModel = { name: '', capacity: 4, floor: '', amenities:
               placeholder="e.g. Boardroom"
               [formField]="roomForm.name"
             />
+            @if (roomForm.name().touched()) {
+              @for (err of roomForm.name().errors(); track err.kind) {
+                <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+              }
+            }
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div hlmField>
@@ -111,6 +116,10 @@ export class RoomFormDialog {
   protected readonly model = signal<RoomFormModel>(EMPTY_ROOM);
   protected readonly roomForm = form(this.model, (path) => {
     required(path.name, { message: 'A name is required' });
+    // The name is saved trimmed, so spaces alone don't count.
+    validate(path.name, ({ value }) =>
+      value() && !value().trim() ? { kind: 'blank', message: 'A name is required' } : null,
+    );
     required(path.capacity, { message: 'Enter how many people the room seats' });
     min(path.capacity, 1, { message: 'A room seats at least 1 person' });
     max(path.capacity, 1000, { message: 'A room seats at most 1000 people' });

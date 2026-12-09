@@ -103,6 +103,19 @@ describe('RoomFormDialog', () => {
     expect(saveHandler).not.toHaveBeenCalled();
   });
 
+  it("doesn't take a name of only spaces", async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open();
+
+    await user.type(await screen.findByLabelText('Name'), '   ');
+    await user.tab();
+
+    expect(await screen.findByText('A name is required')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add room' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Name'), '{Enter}');
+    expect(saveHandler).not.toHaveBeenCalled();
+  });
+
   it('stays open with an error when saving fails', async () => {
     const user = userEvent.setup();
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
