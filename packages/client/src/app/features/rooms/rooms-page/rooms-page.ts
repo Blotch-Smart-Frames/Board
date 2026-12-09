@@ -1,4 +1,4 @@
-import { Component, effect, inject } from '@angular/core';
+import { Component, DestroyRef, effect, inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideBuilding2, lucidePlus } from '@ng-icons/lucide';
@@ -78,6 +78,7 @@ export class RoomsPage {
   protected readonly offices = inject(OfficesStore);
   protected readonly officeStore = inject(OfficeStore);
   private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
     effect(() => {
@@ -90,6 +91,7 @@ export class RoomsPage {
 
   protected readonly createOffice = async (office: CreateOfficeInput): Promise<void> => {
     const officeId = await this.offices.createOffice(office);
-    await this.router.navigate(['/rooms', officeId]);
+    // Someone who has moved on while the office was saving stays where they went.
+    if (!this.destroyRef.destroyed) await this.router.navigate(['/rooms', officeId]);
   };
 }

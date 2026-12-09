@@ -103,6 +103,23 @@ describe('RoomsPage', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(['/rooms', 'new-office']));
   });
 
+  it("doesn't open the new office if you left the page while it saved", async () => {
+    const user = userEvent.setup();
+    const officesStore = makeOfficesStore([]);
+    let finish!: (officeId: string) => void;
+    officesStore.createOffice.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { navigate, fixture } = await setUp(null, officesStore);
+
+    await user.click(screen.getByRole('button', { name: 'Create an office' }));
+    await user.type(await screen.findByLabelText('Name'), 'HQ{Enter}');
+    fixture.destroy();
+    finish('new-office');
+    await Promise.resolve();
+
+    await waitFor(() => expect(officesStore.createOffice).toHaveBeenCalled());
+    expect(navigate).not.toHaveBeenCalledWith(['/rooms', 'new-office']);
+  });
+
   it('creates an office from the office list', async () => {
     const user = userEvent.setup();
     await setUp('hq', makeOfficesStore([hq]));
