@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("firebase-admin/firestore", () => import("../testing/fake-firestore"));
 
 import { createFakeFirestore } from "../testing/fake-firestore";
-import { consumeRateLimit, createMemoryRateLimiter } from "./rate-limit";
+import { consumeRateLimit, createMemoryRateLimiter, createRecentKeys } from "./rate-limit";
 
 const LIMIT = { limit: 2, windowMs: 1000 };
 
@@ -48,5 +48,24 @@ describe("createMemoryRateLimiter", () => {
 
     expect(allow("d", 0)).toBe(true);
     expect(allow("a", 0)).toBe(true);
+  });
+});
+
+describe("createRecentKeys", () => {
+  it("remembers keys for a while", () => {
+    const recent = createRecentKeys(1000);
+    expect(recent.has("a", 0)).toBe(false);
+    recent.add("a", 0);
+    expect(recent.has("a", 999)).toBe(true);
+    expect(recent.has("a", 1000)).toBe(false);
+  });
+
+  it("starts over once it holds its fill", () => {
+    const recent = createRecentKeys(1000, 2);
+    recent.add("a", 0);
+    recent.add("b", 0);
+    recent.add("c", 0);
+    expect(recent.has("a", 0)).toBe(false);
+    expect(recent.has("c", 0)).toBe(true);
   });
 });

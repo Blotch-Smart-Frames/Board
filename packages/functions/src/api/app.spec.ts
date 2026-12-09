@@ -8,6 +8,7 @@ vi.mock("firebase-functions/v2", () => ({
 import { logger } from "firebase-functions/v2";
 import type { RoomDisplayPayload } from "@blotch/model";
 import { createDisplayKey } from "../rooms/display-keys";
+import { FRAME_HOOKS, MAX_HOOKS_PER_ROOM } from "../rooms/frame-hooks";
 import { verifyDoorToken } from "../rooms/door-token";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
 import { createApiApp, DISPLAY_PATH, type ApiApp } from "./app";
@@ -186,6 +187,80 @@ describe("GET /api/v1/rooms/display", () => {
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ error: { code: "server_error" } });
     expect(logger.error).toHaveBeenCalledWith("API request failed", expect.objectContaining({ pathname: DISPLAY_PATH }));
+  });
+});
+
+describe("display push addresses", () => {
+  const HOOK = "https://live.blotch.app/hook/frame/device-1/widget/install-1";
+  const withHook = (url: string) => display({ "x-blotch-hook-url": url });
+
+  it("records the push address a display sends, once an hour", async () => {
+    expect((await withHook(HOOK)).status).toBe(200);
+    expect(db.list(FRAME_HOOKS).map((path) => db.read(path))).toEqual([
+      expect.objectContaining({ officeId: "o1", roomId: "r1", url: HOOK }),
+    ]);
+    // Recording runs a transaction; nothing else in a display fetch does.
+    const write = vi.spyOn(db, "runTransaction");
+
+    now = NOW + 59 * MINUTE;
+    await withHook(HOOK);
+    expect(write).not.toHaveBeenCalled();
+
+    now = NOW + HOUR;
+    await withHook(HOOK);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("records it on a 304 too, since displays poll with their ETag", async () => {
+    const etag = (await display()).headers.get("etag") as string;
+    const response = await display({ "if-none-match": etag, "x-blotch-hook-url": HOOK });
+    expect(response.status).toBe(304);
+    expect(db.list(FRAME_HOOKS)).toHaveLength(1);
+  });
+
+  it("ignores addresses Board won't call, and still answers", async () => {
+    for (const url of ["https://evil.example/hook/frame/d/widget/w", "http://live.blotch.app/x"]) {
+      expect((await withHook(url)).status).toBe(200);
+    }
+    expect(db.list(FRAME_HOOKS)).toEqual([]);
+  });
+
+  it("calls only the hosts it's given", async () => {
+    app = createApiApp({
+      db: db.asFirestore(),
+      appUrl: "https://board.test",
+      doorSecret: "door-secret",
+      hookHosts: ["staging.blotch.app"],
+      now: () => now,
+    });
+    await withHook(HOOK);
+    await withHook("https://staging.blotch.app/hook/frame/d/widget/w");
+    expect(db.list(FRAME_HOOKS).map((path) => db.read(path)?.["url"])).toEqual([
+      "https://staging.blotch.app/hook/frame/d/widget/w",
+    ]);
+  });
+
+  it("warns when the room has too many displays, and tries again later", async () => {
+    for (let i = 0; i < MAX_HOOKS_PER_ROOM; i += 1) {
+      db.seed(`${FRAME_HOOKS}/h${i}`, {
+        officeId: "o1",
+        roomId: "r1",
+        url: `https://live.blotch.app/hook/frame/d${i}/widget/w${i}`,
+        lastSeenAt: Timestamp.fromMillis(NOW),
+        expiresAt: Timestamp.fromMillis(NOW + HOUR),
+      });
+    }
+    expect((await withHook(HOOK)).status).toBe(200);
+    expect(logger.warn).toHaveBeenCalledWith("Room has too many displays to push to", {
+      officeId: "o1",
+      roomId: "r1",
+    });
+  });
+
+  it("still answers when the address can't be recorded", async () => {
+    vi.spyOn(db, "runTransaction").mockRejectedValueOnce(new Error("contention"));
+    expect((await withHook(HOOK)).status).toBe(200);
+    expect(logger.warn).toHaveBeenCalledWith("Couldn't record a display's push address", expect.anything());
   });
 });
 

@@ -4,8 +4,10 @@ import { DEMO_DISPLAY_KEY, type RoomApiError } from "@blotch/model";
 import { MAX_BOOKING_MS } from "../rooms/booking-service";
 import { resolveDisplayKey, ROOM_KEYS } from "../rooms/display-keys";
 import { doorToken } from "../rooms/door-token";
+import { registerFrameHook } from "../rooms/frame-hooks";
+import { DEFAULT_FRAME_HOOK_HOSTS, parseHookUrl } from "../rooms/hook-url";
 import { demoDisplayPayload, displayWindow, toDisplayPayload } from "../rooms/projection";
-import { createMemoryRateLimiter } from "../rooms/rate-limit";
+import { createMemoryRateLimiter, createRecentKeys } from "../rooms/rate-limit";
 import {
   bookingsRef,
   officeRef,
@@ -21,6 +23,8 @@ export type ApiAppDeps = {
   appUrl: string;
   /** DOOR_TOKEN_SECRET. */
   doorSecret: string;
+  /** Hosts whose push addresses displays may register (FRAME_HOOK_HOSTS). */
+  hookHosts?: readonly string[];
   now?: () => number;
 };
 
@@ -30,6 +34,8 @@ export const DISPLAY_PATH = "/api/v1/rooms/display";
 const HOUR = 60 * 60_000;
 /** Don't write `lastUsedAt` on every poll. */
 const LAST_USED_RESOLUTION_MS = 5 * 60_000;
+/** A display's push address is recorded again at most this often, per instance. */
+const HOOK_REFRESH_MS = 60 * 60_000;
 /** Per display key, per instance. A display polls every few minutes at most. */
 const DISPLAY_LIMIT = { limit: 60, windowMs: 60_000 };
 
@@ -85,7 +91,30 @@ function bearerKey(request: Request): string | null {
 export function createApiApp(deps: ApiAppDeps): ApiApp {
   const { db } = deps;
   const now = deps.now ?? Date.now;
+  const hookHosts = deps.hookHosts ?? DEFAULT_FRAME_HOOK_HOSTS;
   const allowDisplayRequest = createMemoryRateLimiter(DISPLAY_LIMIT);
+  /** Push addresses recorded lately, so polls don't write each time. */
+  const hooksSeen = createRecentKeys(HOOK_REFRESH_MS);
+
+  /**
+   * Records the push address a display sent in `x-blotch-hook-url`, so the
+   * room's changes reach it straight away. A bad address is ignored: the
+   * display still gets its schedule, and fetches on its own timer.
+   */
+  async function rememberHook(request: Request, room: { officeId: string; roomId: string }, at: number) {
+    const raw = request.headers.get("x-blotch-hook-url");
+    const url = raw ? parseHookUrl(raw, hookHosts) : null;
+    if (!url) return;
+    const seenKey = `${room.officeId}/${room.roomId}|${url}`;
+    if (hooksSeen.has(seenKey, at)) return;
+    try {
+      const registered = await registerFrameHook(db, room, url, at);
+      if (!registered) logger.warn("Room has too many displays to push to", room);
+      hooksSeen.add(seenKey, at);
+    } catch (error) {
+      logger.warn("Couldn't record a display's push address", { ...room, error });
+    }
+  }
 
   async function display(request: Request): Promise<Response> {
     const key = bearerKey(request);
@@ -116,6 +145,8 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
         .update({ lastUsedAt: Timestamp.fromMillis(at) })
         .catch((error: unknown) => logger.warn("Couldn't record display key use", { error }));
     }
+
+    await rememberHook(request, { officeId, roomId }, at);
 
     // Changes whenever a booking, the room or the office does, and each hour as the window moves.
     const etag = `W/"${room.bookingSeq ?? 0}-${room.updatedAt.toMillis()}-${office.updatedAt.toMillis()}-${Math.floor(at / HOUR)}"`;

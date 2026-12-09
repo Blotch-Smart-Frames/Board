@@ -8,13 +8,23 @@ vi.mock("firebase-functions/v2/scheduler", () => ({
   onSchedule: (_opts: unknown, handler: unknown) => handler,
 }));
 vi.mock("../firebase", () => ({ getDb: vi.fn() }));
+const enqueueTask = vi.hoisted(() => vi.fn());
+vi.mock("firebase-admin/functions", () => ({
+  getFunctions: () => ({ taskQueue: () => ({ enqueue: enqueueTask }) }),
+}));
 
 import { logger } from "firebase-functions/v2";
 import { getDb } from "../firebase";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
-import { releaseMissedCheckIns, roomsMinuteTick } from "./rooms-minute-tick";
+import {
+  TICK_MS,
+  pingMeetingBoundaries,
+  releaseMissedCheckIns,
+  roomsMinuteTick,
+} from "./rooms-minute-tick";
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const NOW = Date.UTC(2026, 9, 13, 9, 0, 0);
 
 let db: ReturnType<typeof createFakeFirestore>;
@@ -34,6 +44,7 @@ function seedBooking(path: string, fields: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.mocked(logger.info).mockClear();
   vi.mocked(logger.error).mockClear();
+  enqueueTask.mockReset().mockResolvedValue(undefined);
   db = createFakeFirestore();
   vi.mocked(getDb).mockReturnValue(db.asFirestore());
   db.seed("offices/o1/rooms/r1", { name: "Boardroom", bookingSeq: 3 });
@@ -115,13 +126,53 @@ describe("releaseMissedCheckIns", () => {
   });
 });
 
+describe("pingMeetingBoundaries", () => {
+  const at = (ms: number) => Timestamp.fromMillis(NOW + ms);
+  const boundaryDeps = (enqueue = vi.fn().mockResolvedValue(undefined)) => ({ ...deps(), enqueue });
+
+  it("pings each room where a meeting started or ended in the last tick, once", async () => {
+    // Started this tick, and another ended this tick in the same room.
+    seedBooking("offices/o1/bookings/started", { start: at(-1000), end: at(30 * MINUTE) });
+    seedBooking("offices/o1/bookings/ended", { start: at(-HOUR), end: at(0) });
+    seedBooking("offices/o2/bookings/ended", { start: at(-HOUR), end: at(-TICK_MS + 1) });
+    // Outside the tick, or not confirmed.
+    seedBooking("offices/o1/bookings/earlier", { roomId: "r2", start: at(-TICK_MS), end: at(HOUR) });
+    seedBooking("offices/o1/bookings/later", { roomId: "r3", start: at(1), end: at(HOUR) });
+    seedBooking("offices/o1/bookings/cancelled", { roomId: "r4", status: "cancelled", start: at(-1) });
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+
+    await expect(pingMeetingBoundaries(boundaryDeps(enqueue))).resolves.toBe(2);
+
+    expect(enqueue.mock.calls).toEqual([
+      [{ officeId: "o1", roomId: "r1" }, NOW],
+      [{ officeId: "o2", roomId: "r1" }, NOW],
+    ]);
+  });
+
+  it("logs a ping it couldn't queue, and carries on", async () => {
+    seedBooking("offices/o1/bookings/started", { start: at(-1000) });
+    seedBooking("offices/o2/bookings/started", { start: at(-1000) });
+    const enqueue = vi.fn().mockRejectedValueOnce(new Error("quota")).mockResolvedValue(undefined);
+
+    await expect(pingMeetingBoundaries(boundaryDeps(enqueue))).resolves.toBe(2);
+
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(logger.error).toHaveBeenCalledWith(
+      "Couldn't queue a display ping",
+      expect.objectContaining({ officeId: "o1", roomId: "r1" }),
+    );
+  });
+});
+
 describe("roomsMinuteTick", () => {
-  it("runs against the default Firestore and clock", async () => {
+  it("releases, then pings, against the default Firestore, clock and task queue", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
     seedBooking("offices/o1/bookings/late");
+    seedBooking("offices/o2/bookings/started", { start: Timestamp.fromMillis(NOW - 1000), checkInDeadline: null });
     await (roomsMinuteTick as unknown as () => Promise<void>)();
     expect(db.read("offices/o1/bookings/late")).toMatchObject({ status: "released" });
+    expect(enqueueTask).toHaveBeenCalledWith({ officeId: "o2", roomId: "r1" }, expect.anything());
     vi.useRealTimers();
   });
 });

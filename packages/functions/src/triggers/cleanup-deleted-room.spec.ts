@@ -36,6 +36,8 @@ describe("cleanupDeletedRoom", () => {
     db.seed("roomKeys/k1", { officeId: "o1", roomId: "r1" });
     db.seed("roomKeys/k2", { officeId: "o1", roomId: "r2" });
     db.seed("roomKeys/k3", { officeId: "o2", roomId: "r1" });
+    db.seed("frameHooks/h1", { officeId: "o1", roomId: "r1" });
+    db.seed("frameHooks/h2", { officeId: "o1", roomId: "r2" });
     const commit = vi.spyOn(db, "commit");
 
     await run(event("r1"));
@@ -43,12 +45,14 @@ describe("cleanupDeletedRoom", () => {
     expect(db.list("offices/o1/bookings")).toEqual(["offices/o1/bookings/keep"]);
     expect(db.read("offices/o2/bookings/other-office")).toBeDefined();
     expect(db.list("roomKeys")).toEqual(["roomKeys/k2", "roomKeys/k3"]);
-    expect(commit).toHaveBeenCalledTimes(3);
+    expect(db.list("frameHooks")).toEqual(["frameHooks/h2"]);
+    expect(commit).toHaveBeenCalledTimes(4);
     expect(logger.info).toHaveBeenCalledWith("Room cleanup finished", {
       officeId: "o1",
       roomId: "r1",
       deleted: 405,
       keys: 1,
+      hooks: 1,
     });
   });
 
@@ -59,6 +63,7 @@ describe("cleanupDeletedRoom", () => {
       roomId: "empty",
       deleted: 0,
       keys: 0,
+      hooks: 0,
     });
   });
 });

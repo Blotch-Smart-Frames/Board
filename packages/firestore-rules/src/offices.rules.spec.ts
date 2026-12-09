@@ -333,13 +333,14 @@ describe('rooms', () => {
 });
 
 describe('server-only collections', () => {
-  it("keeps display keys and rate limits out of every client's reach", async () => {
+  it("keeps display keys, push addresses and rate limits out of every client's reach", async () => {
     await env.withSecurityRulesDisabled(async (context) => {
       const admin = context.firestore();
       await setDoc(doc(admin, 'roomKeys', 'hash'), { officeId: OFFICE_ID, roomId: 'boardroom' });
+      await setDoc(doc(admin, 'frameHooks', 'hash'), { officeId: OFFICE_ID, roomId: 'boardroom' });
       await setDoc(doc(admin, 'rateLimits', 'hash'), { count: 1 });
     });
-    for (const path of ['roomKeys', 'rateLimits']) {
+    for (const path of ['roomKeys', 'frameHooks', 'rateLimits']) {
       await assertFails(getDoc(doc(db('owner'), path, 'hash')));
       await assertFails(getDocs(collection(db('owner'), path)));
       await assertFails(setDoc(doc(db('owner'), path, 'mine'), { officeId: OFFICE_ID }));

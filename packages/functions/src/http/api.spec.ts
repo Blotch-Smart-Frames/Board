@@ -5,7 +5,9 @@ vi.mock("firebase-functions/v2", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("firebase-functions/params", () => ({
-  defineString: () => ({ value: () => "https://board.test/" }),
+  defineString: (name: string) => ({
+    value: () => (name === "FRAME_HOOK_HOSTS" ? "live.blotch.app, staging.blotch.app" : "https://board.test/"),
+  }),
   defineSecret: () => ({ value: () => "door-secret" }),
 }));
 // Shim onRequest to return the raw handler so tests can invoke it directly.
@@ -39,7 +41,12 @@ describe("api", () => {
     await handler(get("/api/v1/other"), fakeResponse());
 
     expect(createApiApp).toHaveBeenCalledTimes(1);
-    expect(createApiApp).toHaveBeenCalledWith({ db, appUrl: "https://board.test", doorSecret: "door-secret" });
+    expect(createApiApp).toHaveBeenCalledWith({
+      db,
+      appUrl: "https://board.test",
+      doorSecret: "door-secret",
+      hookHosts: ["live.blotch.app", "staging.blotch.app"],
+    });
     expect(app.mock.calls.map(([request]) => request.url)).toEqual([
       "https://board.test/api/v1/rooms/display",
       "https://board.test/api/v1/other",

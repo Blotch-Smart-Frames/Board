@@ -8,7 +8,7 @@ import {
 } from "@blotch/model";
 import { generateSecret, hashSecret } from "../oauth/store";
 import { RoomsError } from "./errors";
-import { roomRef, type RoomDoc } from "./room-data";
+import { deleteRoomScoped, roomRef, type RoomDoc } from "./room-data";
 
 /**
  * `roomKeys/{sha256(key)}`: which room a display key reads. Only the functions
@@ -93,18 +93,9 @@ export async function resolveDisplayKey(
 }
 
 /** Deletes the keys of a whole office, or of one room in it. */
-export async function deleteDisplayKeys(
+export function deleteDisplayKeys(
   db: Firestore,
   scope: { officeId: string; roomId?: string },
 ): Promise<number> {
-  let query = db.collection(ROOM_KEYS).where("officeId", "==", scope.officeId);
-  if (scope.roomId) query = query.where("roomId", "==", scope.roomId);
-  const snapshot = await query.get();
-  // Rooms hold at most MAX_DISPLAY_KEYS, so even a large office fits a few batches.
-  for (let i = 0; i < snapshot.docs.length; i += 400) {
-    const batch = db.batch();
-    for (const doc of snapshot.docs.slice(i, i + 400)) batch.delete(doc.ref);
-    await batch.commit();
-  }
-  return snapshot.size;
+  return deleteRoomScoped(db, ROOM_KEYS, scope);
 }
