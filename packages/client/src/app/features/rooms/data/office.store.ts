@@ -119,9 +119,11 @@ export class OfficeStore {
   /** Adds the Board user with this email and resolves with a message to show. */
   async inviteByEmail(email: string): Promise<string> {
     const officeId = this.requireOfficeId();
+    // Read before the lookup: by the time it returns, the route may show another office.
+    const memberIds = this.office()?.memberIds ?? [];
     const user = await this.userService.getUserByEmail(email);
     if (!user) throw new Error(`No Board user found with email: ${email}`);
-    if (this.office()?.memberIds.includes(user.id)) return `${email} is already in this office`;
+    if (memberIds.includes(user.id)) return `${email} is already in this office`;
     await this.officeService.addMember(officeId, user.id);
     return `Added ${email} to the office`;
   }

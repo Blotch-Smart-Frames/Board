@@ -223,6 +223,24 @@ describe('OfficeStore', () => {
     expect(officeService.addMember).not.toHaveBeenCalled();
   });
 
+  it('checks the office the invite started in, even if you switch offices meanwhile', async () => {
+    const store = setUp();
+    emitOffice();
+    let resolveLookup!: (user: { id: string }) => void;
+    userService.getUserByEmail.mockReturnValue(new Promise((resolve) => (resolveLookup = resolve)));
+
+    const invite = store.inviteByEmail('new@example.com');
+    paramMap$.next(convertToParamMap({ officeId: 'other' }));
+    TestBed.flushEffects();
+    callbacks.get('offices/other')!(
+      docSnapshot('other', { ...office, memberIds: ['owner', 'new'] }),
+    );
+    resolveLookup({ id: 'new' });
+
+    await expect(invite).resolves.toBe('Added new@example.com to the office');
+    expect(officeService.addMember).toHaveBeenCalledWith('hq', 'new');
+  });
+
   it('adds the person even if the office has not loaded yet', async () => {
     const store = setUp();
     userService.getUserByEmail.mockResolvedValue({ id: 'new' });
