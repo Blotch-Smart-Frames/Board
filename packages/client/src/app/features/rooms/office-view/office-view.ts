@@ -1,0 +1,248 @@
+import { Component, inject, signal, viewChild } from '@angular/core';
+import { Router } from '@angular/router';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import {
+  lucideDoorOpen,
+  lucideLogOut,
+  lucidePlus,
+  lucideSettings,
+  lucideTrash2,
+  lucideUsers,
+} from '@ng-icons/lucide';
+import { toast } from '@spartan-ng/brain/sonner';
+import { HlmButton } from '@spartan-ng/helm/button';
+import { HlmEmptyImports } from '@spartan-ng/helm/empty';
+import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
+import type { CreateOfficeInput, CreateRoomInput, Office, Room } from '../../../shared/types/board';
+import { OfficeStore } from '../data/office.store';
+import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
+import { OfficeMembersDialog } from '../office-members-dialog/office-members-dialog';
+import { RoomCard } from '../room-card/room-card';
+import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
+
+/** One office: its rooms, and (for admins) managing rooms, members and settings. */
+@Component({
+  selector: 'app-office-view',
+  imports: [
+    HlmButton,
+    HlmEmptyImports,
+    HlmSpinner,
+    HoldToConfirm,
+    NgIcon,
+    OfficeFormDialog,
+    OfficeMembersDialog,
+    RoomCard,
+    RoomFormDialog,
+  ],
+  providers: [
+    provideIcons({
+      lucideDoorOpen,
+      lucideLogOut,
+      lucidePlus,
+      lucideSettings,
+      lucideTrash2,
+      lucideUsers,
+    }),
+  ],
+  template: `
+    @if (store.office(); as office) {
+      <header class="flex flex-wrap items-start justify-between gap-4">
+        <div class="min-w-0">
+          <h1 class="truncate text-2xl font-semibold">{{ office.name }}</h1>
+          <p class="text-muted-foreground text-sm">{{ office.timeZone }}</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button hlmBtn variant="outline" type="button" (click)="membersDialog.open()">
+            <ng-icon name="lucideUsers" class="mr-2" />
+            Members ({{ office.memberIds.length }})
+          </button>
+          @if (store.canManage()) {
+            <button hlmBtn variant="outline" type="button" (click)="openSettings(office)">
+              <ng-icon name="lucideSettings" class="mr-2" />
+              Settings
+            </button>
+            <button hlmBtn type="button" (click)="openNewRoom()">
+              <ng-icon name="lucidePlus" class="mr-2" />
+              Add room
+            </button>
+          }
+          @if (store.role() === 'owner') {
+            <button
+              hlmBtn
+              variant="destructive"
+              type="button"
+              class="relative isolate overflow-hidden"
+              appHoldToConfirm
+              (confirmed)="deleteOffice(office)"
+            >
+              <span
+                class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
+                aria-hidden="true"
+              ></span>
+              <ng-icon name="lucideTrash2" class="mr-2" />
+              Hold to delete office
+            </button>
+          } @else {
+            <button
+              hlmBtn
+              variant="outline"
+              type="button"
+              class="relative isolate overflow-hidden"
+              appHoldToConfirm
+              (confirmed)="leaveOffice(office)"
+            >
+              <span
+                class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
+                aria-hidden="true"
+              ></span>
+              <ng-icon name="lucideLogOut" class="mr-2" />
+              Hold to leave
+            </button>
+          }
+        </div>
+      </header>
+
+      @if (store.rooms(); as rooms) {
+        @if (rooms.length === 0) {
+          <hlm-empty class="mt-10">
+            <hlm-empty-header>
+              <hlm-empty-media variant="icon">
+                <ng-icon name="lucideDoorOpen" />
+              </hlm-empty-media>
+              <div hlmEmptyTitle>No rooms yet</div>
+              <div hlmEmptyDescription>
+                @if (store.canManage()) {
+                  Add the meeting rooms in this office so people can see when they're free.
+                } @else {
+                  An admin hasn't added any meeting rooms to this office yet.
+                }
+              </div>
+            </hlm-empty-header>
+          </hlm-empty>
+        } @else {
+          <ul class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Rooms">
+            @for (room of rooms; track room.id) {
+              <li>
+                <app-room-card
+                  [room]="room"
+                  [canManage]="store.canManage()"
+                  (edit)="openEditRoom(room)"
+                  (remove)="deleteRoom(room)"
+                />
+              </li>
+            }
+          </ul>
+        }
+      } @else {
+        <hlm-spinner class="mt-10 size-6" />
+      }
+    } @else if (store.office() === null) {
+      <hlm-empty class="mt-10">
+        <hlm-empty-header>
+          <div hlmEmptyTitle>Office not found</div>
+          <div hlmEmptyDescription>
+            It may have been deleted, or you're no longer one of its members.
+          </div>
+        </hlm-empty-header>
+      </hlm-empty>
+    } @else {
+      <hlm-spinner class="mt-10 size-6" />
+    }
+
+    <app-office-form-dialog
+      #officeDialog
+      heading="Office settings"
+      submitLabel="Save"
+      [saveHandler]="saveOffice"
+    />
+    <app-room-form-dialog
+      #roomDialog
+      [heading]="editingRoom() ? 'Edit room' : 'New room'"
+      [submitLabel]="editingRoom() ? 'Save' : 'Add room'"
+      [saveHandler]="saveRoom"
+    />
+    <app-office-members-dialog
+      #membersDialog
+      [members]="store.members()"
+      [role]="store.role()"
+      [currentUserId]="store.currentUserId()"
+      [inviteHandler]="inviteMember"
+      [removeHandler]="removeMember"
+      [setAdminHandler]="setAdmin"
+    />
+  `,
+})
+export class OfficeView {
+  protected readonly store = inject(OfficeStore);
+  private readonly router = inject(Router);
+
+  private readonly officeDialog = viewChild.required<OfficeFormDialog>('officeDialog');
+  private readonly roomDialog = viewChild.required<RoomFormDialog>('roomDialog');
+
+  protected readonly editingRoom = signal<Room | null>(null);
+
+  protected openSettings(office: Office): void {
+    this.officeDialog().open({ name: office.name, timeZone: office.timeZone });
+  }
+
+  protected openNewRoom(): void {
+    this.editingRoom.set(null);
+    this.roomDialog().open();
+  }
+
+  protected openEditRoom(room: Room): void {
+    this.editingRoom.set(room);
+    this.roomDialog().open({
+      name: room.name,
+      capacity: room.capacity,
+      floor: room.floor,
+      amenities: room.amenities,
+    });
+  }
+
+  protected readonly saveOffice = (office: CreateOfficeInput): Promise<void> =>
+    this.store.updateOffice(office);
+
+  protected readonly saveRoom = (room: CreateRoomInput): Promise<void> => {
+    const editing = this.editingRoom();
+    return editing ? this.store.updateRoom(editing.id, room) : this.store.createRoom(room);
+  };
+
+  protected readonly inviteMember = (email: string): Promise<string> =>
+    this.store.inviteByEmail(email);
+
+  protected readonly removeMember = (userId: string): Promise<void> =>
+    this.store.removeMember(userId);
+
+  protected readonly setAdmin = (userId: string, isAdmin: boolean): Promise<void> =>
+    this.store.setAdmin(userId, isAdmin);
+
+  protected async deleteRoom(room: Room): Promise<void> {
+    try {
+      await this.store.deleteRoom(room.id);
+    } catch {
+      toast.error(`Couldn't delete "${room.name}". Please try again.`);
+    }
+  }
+
+  protected async deleteOffice(office: Office): Promise<void> {
+    try {
+      await this.store.deleteOffice();
+    } catch {
+      toast.error(`Couldn't delete "${office.name}". Please try again.`);
+      return;
+    }
+    await this.router.navigate(['/rooms']);
+  }
+
+  protected async leaveOffice(office: Office): Promise<void> {
+    try {
+      await this.store.leaveOffice();
+    } catch {
+      toast.error(`Couldn't leave "${office.name}". Please try again.`);
+      return;
+    }
+    await this.router.navigate(['/rooms']);
+  }
+}

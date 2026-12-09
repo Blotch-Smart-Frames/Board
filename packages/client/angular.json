@@ -57,7 +57,10 @@
         "serve": {
           "builder": "@angular/build:dev-server",
           "options": {
-            "port": 5173
+            "port": 5173,
+            "prebundle": {
+              "exclude": ["@blotch/model"]
+            }
           },
           "configurations": {
             "production": {

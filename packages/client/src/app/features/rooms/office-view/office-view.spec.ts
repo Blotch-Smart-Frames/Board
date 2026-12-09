@@ -1,0 +1,240 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
+import userEvent from '@testing-library/user-event';
+import { toast } from '@spartan-ng/brain/sonner';
+import type { Office, OfficeRole, Room } from '../../../shared/types/board';
+import { OfficeStore, type OfficeMember } from '../data/office.store';
+import { OfficeView } from './office-view';
+
+vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn() } }));
+
+const office = {
+  id: 'hq',
+  name: 'HQ',
+  timeZone: 'Europe/London',
+  ownerId: 'owner',
+  memberIds: ['owner', 'member'],
+  adminIds: [],
+} as unknown as Office;
+
+const room = {
+  id: 'r1',
+  name: 'Boardroom',
+  capacity: 8,
+  floor: null,
+  amenities: ['display'],
+} as unknown as Room;
+
+const members: OfficeMember[] = [
+  { id: 'owner', name: 'Olive', email: 'olive@example.com', photoURL: null, role: 'owner' },
+  { id: 'member', name: 'Bea', email: 'bea@example.com', photoURL: null, role: 'member' },
+];
+
+function makeStore(role: OfficeRole = 'owner') {
+  return {
+    office: signal<Office | null | undefined>(office),
+    rooms: signal<Room[] | undefined>([room]),
+    role: signal<OfficeRole | null>(role),
+    canManage: signal(role !== 'member'),
+    members: signal(members),
+    currentUserId: signal<string | null>(role),
+    updateOffice: vi.fn().mockResolvedValue(undefined),
+    deleteOffice: vi.fn().mockResolvedValue(undefined),
+    leaveOffice: vi.fn().mockResolvedValue(undefined),
+    inviteByEmail: vi.fn().mockResolvedValue('Added new@example.com to the office'),
+    removeMember: vi.fn().mockResolvedValue(undefined),
+    setAdmin: vi.fn().mockResolvedValue(undefined),
+    createRoom: vi.fn().mockResolvedValue(undefined),
+    updateRoom: vi.fn().mockResolvedValue(undefined),
+    deleteRoom: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+async function setUp(store = makeStore()) {
+  const view = await render(OfficeView, {
+    providers: [provideRouter([]), { provide: OfficeStore, useValue: store }],
+  });
+  const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+  return { ...view, store, navigate };
+}
+
+/** Assistive tech's synthetic click (detail 0) confirms a hold-to-confirm button at once. */
+function confirm(name: string | RegExp) {
+  fireEvent.click(screen.getByRole('button', { name }), { detail: 0 });
+}
+
+describe('OfficeView', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('shows a spinner while the office loads', async () => {
+    const store = makeStore();
+    store.office.set(undefined);
+    await setUp(store);
+
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.queryByText('Office not found')).not.toBeInTheDocument();
+  });
+
+  it("explains when the office doesn't exist or isn't yours", async () => {
+    const store = makeStore();
+    store.office.set(null);
+    await setUp(store);
+
+    expect(screen.getByText('Office not found')).toBeInTheDocument();
+  });
+
+  it('shows the office and its rooms', async () => {
+    await setUp();
+
+    expect(screen.getByRole('heading', { name: 'HQ' })).toBeInTheDocument();
+    expect(screen.getByText('Europe/London')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Members (2)' })).toBeInTheDocument();
+    const rooms = screen.getByRole('list', { name: 'Rooms' });
+    expect(within(rooms).getByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
+  });
+
+  it('shows a spinner while rooms load', async () => {
+    const store = makeStore();
+    store.rooms.set(undefined);
+    await setUp(store);
+
+    expect(screen.queryByRole('list', { name: 'Rooms' })).not.toBeInTheDocument();
+    expect(screen.queryByText('No rooms yet')).not.toBeInTheDocument();
+  });
+
+  it('invites admins to add the first room', async () => {
+    const store = makeStore();
+    store.rooms.set([]);
+    await setUp(store);
+
+    expect(screen.getByText('No rooms yet')).toBeInTheDocument();
+    expect(screen.getByText(/Add the meeting rooms in this office/)).toBeInTheDocument();
+  });
+
+  it("tells members an admin hasn't added rooms yet", async () => {
+    const store = makeStore('member');
+    store.rooms.set([]);
+    await setUp(store);
+
+    expect(screen.getByText(/An admin hasn't added any meeting rooms/)).toBeInTheDocument();
+  });
+
+  it('adds a room', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
+    await user.type(await screen.findByLabelText('Name'), 'Focus{Enter}');
+
+    expect(store.createRoom).toHaveBeenCalledWith(expect.objectContaining({ name: 'Focus' }));
+  });
+
+  it('edits a room', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Edit Boardroom' }));
+    expect(await screen.findByRole('heading', { name: 'Edit room' })).toBeInTheDocument();
+    const name = screen.getByLabelText('Name');
+    expect(name).toHaveValue('Boardroom');
+    await user.type(name, ' A{Enter}');
+
+    expect(store.updateRoom).toHaveBeenCalledWith('r1', {
+      name: 'Boardroom A',
+      capacity: 8,
+      floor: null,
+      amenities: ['display'],
+    });
+  });
+
+  it('deletes a room, reporting a failure', async () => {
+    const { store } = await setUp();
+
+    confirm('Hold to delete Boardroom');
+    expect(store.deleteRoom).toHaveBeenCalledWith('r1');
+
+    store.deleteRoom.mockRejectedValueOnce(new Error('denied'));
+    confirm('Hold to delete Boardroom');
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(`Couldn't delete "Boardroom". Please try again.`),
+    );
+  });
+
+  it('edits the office settings', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    const name = await screen.findByLabelText('Name');
+    expect(name).toHaveValue('HQ');
+    await user.type(name, ' London{Enter}');
+
+    expect(store.updateOffice).toHaveBeenCalledWith({
+      name: 'HQ London',
+      timeZone: 'Europe/London',
+    });
+  });
+
+  it('manages members through the members dialog', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Members (2)' }));
+    await user.click(await screen.findByRole('button', { name: 'Make admin: Bea' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
+    await user.type(screen.getByLabelText('Invite by email'), 'new@example.com{Enter}');
+
+    expect(store.setAdmin).toHaveBeenCalledWith('member', true);
+    expect(store.removeMember).toHaveBeenCalledWith('member');
+    expect(store.inviteByEmail).toHaveBeenCalledWith('new@example.com');
+  });
+
+  it('lets the owner delete the office, then goes back to the office list', async () => {
+    const { store, navigate } = await setUp();
+
+    confirm('Hold to delete office');
+
+    expect(store.deleteOffice).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(['/rooms']));
+  });
+
+  it('stays put when deleting the office fails', async () => {
+    const { store, navigate } = await setUp();
+    store.deleteOffice.mockRejectedValueOnce(new Error('denied'));
+
+    confirm('Hold to delete office');
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(`Couldn't delete "HQ". Please try again.`),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('gives members a read-only view they can leave', async () => {
+    const { store, navigate } = await setUp(makeStore('member'));
+
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add room' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
+
+    confirm('Hold to leave');
+
+    expect(store.leaveOffice).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(['/rooms']));
+  });
+
+  it('stays put when leaving fails', async () => {
+    const store = makeStore('admin');
+    store.leaveOffice.mockRejectedValueOnce(new Error('denied'));
+    const { navigate } = await setUp(store);
+
+    confirm('Hold to leave');
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(`Couldn't leave "HQ". Please try again.`),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});

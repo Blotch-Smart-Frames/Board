@@ -1,0 +1,95 @@
+import { Component, effect, inject } from '@angular/core';
+import { Router } from '@angular/router';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import { lucideBuilding2, lucidePlus } from '@ng-icons/lucide';
+import { HlmButton } from '@spartan-ng/helm/button';
+import { HlmEmptyImports } from '@spartan-ng/helm/empty';
+import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import type { CreateOfficeInput } from '../../../shared/types/board';
+import { OfficeStore } from '../data/office.store';
+import { OfficesStore } from '../data/offices.store';
+import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
+import { OfficeList } from '../office-list/office-list';
+import { OfficeView } from '../office-view/office-view';
+
+/**
+ * Meeting rooms, at `rooms` and `rooms/:officeId`: your offices down the side
+ * and the selected office's rooms beside them. `rooms` on its own opens your
+ * first office.
+ */
+@Component({
+  selector: 'app-rooms-page',
+  imports: [
+    HlmButton,
+    HlmEmptyImports,
+    HlmSpinner,
+    NgIcon,
+    OfficeFormDialog,
+    OfficeList,
+    OfficeView,
+  ],
+  providers: [OfficeStore, provideIcons({ lucideBuilding2, lucidePlus })],
+  template: `
+    <div class="flex h-full min-h-0 flex-col md:flex-row">
+      <aside class="border-b p-4 md:w-64 md:shrink-0 md:border-r md:border-b-0">
+        <app-office-list
+          [offices]="offices.offices()"
+          [loading]="offices.isLoading()"
+          (create)="createDialog.open()"
+        />
+      </aside>
+      <section class="min-w-0 flex-1 overflow-y-auto p-6">
+        @if (officeStore.officeId()) {
+          <app-office-view />
+        } @else if (offices.isLoading() || offices.offices().length > 0) {
+          <hlm-spinner class="mt-10 size-6" />
+        } @else {
+          <hlm-empty class="mt-10">
+            <hlm-empty-header>
+              <hlm-empty-media variant="icon">
+                <ng-icon name="lucideBuilding2" />
+              </hlm-empty-media>
+              <div hlmEmptyTitle>Meeting rooms</div>
+              <div hlmEmptyDescription>
+                Create an office, add its meeting rooms, and everyone in it can see when each room
+                is free.
+              </div>
+            </hlm-empty-header>
+            <div hlmEmptyContent>
+              <button hlmBtn type="button" (click)="createDialog.open()">
+                <ng-icon name="lucidePlus" class="mr-2" />
+                Create an office
+              </button>
+            </div>
+          </hlm-empty>
+        }
+      </section>
+    </div>
+
+    <app-office-form-dialog
+      #createDialog
+      heading="New office"
+      submitLabel="Create"
+      [saveHandler]="createOffice"
+    />
+  `,
+})
+export class RoomsPage {
+  protected readonly offices = inject(OfficesStore);
+  protected readonly officeStore = inject(OfficeStore);
+  private readonly router = inject(Router);
+
+  constructor() {
+    effect(() => {
+      const first = this.offices.offices()[0];
+      if (!this.officeStore.officeId() && first) {
+        void this.router.navigate(['/rooms', first.id], { replaceUrl: true });
+      }
+    });
+  }
+
+  protected readonly createOffice = async (office: CreateOfficeInput): Promise<void> => {
+    const officeId = await this.offices.createOffice(office);
+    await this.router.navigate(['/rooms', officeId]);
+  };
+}

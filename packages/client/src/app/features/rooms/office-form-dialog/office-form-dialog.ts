@@ -1,0 +1,111 @@
+import { Component, computed, input, signal, viewChild } from '@angular/core';
+import { FormField, form, required, submit } from '@angular/forms/signals';
+import { HlmButton } from '@spartan-ng/helm/button';
+import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmFieldImports } from '@spartan-ng/helm/field';
+import { HlmInput } from '@spartan-ng/helm/input';
+import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import type { CreateOfficeInput } from '../../../shared/types/board';
+import { browserTimeZone, timeZoneOptions } from '../data/time-zones';
+
+/**
+ * Create or edit an office's name and time zone. Opened with `open()`; runs
+ * the parent's `saveHandler`, closing on success and showing an error on failure.
+ */
+@Component({
+  selector: 'app-office-form-dialog',
+  imports: [HlmDialogImports, HlmButton, HlmFieldImports, HlmInput, HlmSpinner, FormField],
+  template: `
+    <hlm-dialog #dialog>
+      <hlm-dialog-content *hlmDialogPortal class="sm:max-w-sm">
+        <hlm-dialog-header>
+          <h3 hlmDialogTitle>{{ heading() }}</h3>
+        </hlm-dialog-header>
+
+        <form class="flex flex-col gap-4 py-2" (submit)="$event.preventDefault(); save()">
+          <div hlmField>
+            <label hlmFieldLabel for="office-name">Name</label>
+            <input
+              hlmInput
+              id="office-name"
+              placeholder="e.g. London office"
+              [formField]="officeForm.name"
+            />
+          </div>
+          <div hlmField>
+            <label hlmFieldLabel for="office-time-zone">Time zone</label>
+            <select hlmInput id="office-time-zone" [formField]="officeForm.timeZone">
+              @for (zone of timeZones(); track zone) {
+                <option [value]="zone" [selected]="zone === model().timeZone">{{ zone }}</option>
+              }
+            </select>
+            <p hlmFieldDescription>Room schedules are shown in this time zone.</p>
+          </div>
+          @if (error()) {
+            <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
+          }
+        </form>
+
+        <hlm-dialog-footer>
+          <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="close()">
+            Cancel
+          </button>
+          <button
+            hlmBtn
+            type="button"
+            [disabled]="officeForm().invalid() || saving()"
+            (click)="save()"
+          >
+            @if (saving()) {
+              <hlm-spinner class="size-4" />
+            } @else {
+              {{ submitLabel() }}
+            }
+          </button>
+        </hlm-dialog-footer>
+      </hlm-dialog-content>
+    </hlm-dialog>
+  `,
+})
+export class OfficeFormDialog {
+  readonly heading = input('Office');
+  readonly submitLabel = input('Save');
+  readonly saveHandler = input.required<(office: CreateOfficeInput) => Promise<void>>();
+
+  private readonly dialog = viewChild.required<HlmDialog>('dialog');
+
+  protected readonly model = signal<CreateOfficeInput>({ name: '', timeZone: browserTimeZone() });
+  protected readonly officeForm = form(this.model, (path) => {
+    required(path.name, { message: 'A name is required' });
+  });
+  protected readonly timeZones = computed(() => timeZoneOptions(this.model().timeZone));
+  protected readonly saving = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  open(initial?: CreateOfficeInput): void {
+    this.model.set(initial ?? { name: '', timeZone: browserTimeZone() });
+    this.error.set(null);
+    this.dialog().open();
+  }
+
+  close(): void {
+    this.dialog().close(undefined);
+  }
+
+  protected async save(): Promise<void> {
+    await submit(this.officeForm, async () => {
+      this.error.set(null);
+      this.saving.set(true);
+      try {
+        const { name, timeZone } = this.model();
+        await this.saveHandler()({ name: name.trim(), timeZone });
+        this.dialog().close(undefined);
+      } catch (err) {
+        console.error('Office save failed:', err);
+        this.error.set('Something went wrong. Please try again.');
+      } finally {
+        this.saving.set(false);
+      }
+    });
+  }
+}
