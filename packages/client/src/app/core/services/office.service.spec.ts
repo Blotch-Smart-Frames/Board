@@ -7,6 +7,7 @@ import {
   deleteDoc,
   doc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import { OfficeService } from './office.service';
@@ -20,6 +21,7 @@ vi.mock('firebase/firestore', () => ({
   serverTimestamp: vi.fn(() => 'NOW'),
   arrayUnion: vi.fn((value: string) => ({ union: value })),
   arrayRemove: vi.fn((value: string) => ({ remove: value })),
+  writeBatch: vi.fn(),
 }));
 
 describe('OfficeService', () => {
@@ -52,15 +54,27 @@ describe('OfficeService', () => {
     );
   });
 
-  it('updates and deletes an office', async () => {
+  it('updates an office', async () => {
     await service.updateOffice('office-1', { name: 'Head office' });
-    await service.deleteOffice('office-1');
-
     expect(updateDoc).toHaveBeenCalledWith(
       { path: 'offices/office-1' },
       { name: 'Head office', updatedAt: 'NOW' },
     );
-    expect(deleteDoc).toHaveBeenCalledWith({ path: 'offices/office-1' });
+  });
+
+  it('deletes an office and retires its id in one batch', async () => {
+    const batch = { delete: vi.fn(), set: vi.fn(), commit: vi.fn().mockResolvedValue(undefined) };
+    vi.mocked(writeBatch).mockReturnValue(batch as never);
+
+    await service.deleteOffice('office-1');
+
+    expect(batch.delete).toHaveBeenCalledWith({ path: 'offices/office-1' });
+    expect(batch.set).toHaveBeenCalledWith(
+      { path: 'deletedOffices/office-1' },
+      { deletedAt: 'NOW' },
+    );
+    expect(batch.commit).toHaveBeenCalled();
+    expect(deleteDoc).not.toHaveBeenCalled();
   });
 
   it('adds a member', async () => {

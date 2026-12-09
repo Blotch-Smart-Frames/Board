@@ -14,8 +14,10 @@ import {
   getDocs,
   query,
   setDoc,
+  serverTimestamp,
   updateDoc,
   where,
+  writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -223,9 +225,43 @@ describe('offices: update', () => {
 });
 
 describe('offices: delete', () => {
-  it('lets only the owner delete the office', async () => {
-    await assertFails(deleteDoc(officeRef('admin')));
-    await assertSucceeds(deleteDoc(officeRef('owner')));
+  function deleteWithTombstone(uid: string, tombstone: Record<string, unknown> = {}) {
+    const firestore = db(uid);
+    const batch = writeBatch(firestore);
+    batch.delete(doc(firestore, 'offices', OFFICE_ID));
+    batch.set(doc(firestore, 'deletedOffices', OFFICE_ID), {
+      deletedAt: serverTimestamp(),
+      ...tombstone,
+    });
+    return batch.commit();
+  }
+
+  it('lets only the owner delete the office, retiring its id', async () => {
+    await assertFails(deleteWithTombstone('admin'));
+    await assertSucceeds(deleteWithTombstone('owner'));
+  });
+
+  it('refuses a delete without a tombstone, or a tombstone without a delete', async () => {
+    await assertFails(deleteDoc(officeRef('owner')));
+    await assertFails(
+      setDoc(doc(db('owner'), 'deletedOffices', OFFICE_ID), { deletedAt: serverTimestamp() }),
+    );
+  });
+
+  it('refuses a tombstone with other fields', async () => {
+    await assertFails(deleteWithTombstone('owner', { by: 'owner' }));
+  });
+
+  it("refuses a new office at a deleted office's id, so its rooms stay private", async () => {
+    await deleteWithTombstone('owner');
+    await assertFails(
+      setDoc(officeRef('member'), {
+        ...office,
+        ownerId: 'member',
+        memberIds: ['member'],
+        adminIds: [],
+      }),
+    );
   });
 });
 

@@ -8,6 +8,7 @@ import {
   doc,
   serverTimestamp,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import {
@@ -55,9 +56,17 @@ export class OfficeService {
     await updateDoc(this.officeRef(officeId), { ...updates, updatedAt: serverTimestamp() });
   }
 
-  /** Deletes the office document; the cleanupDeletedOffice function removes its rooms. */
+  /**
+   * Deletes the office document; the cleanupDeletedOffice function removes its
+   * rooms. A tombstone written in the same batch retires the office's id, so a
+   * former member can't create a new office there and read the old rooms
+   * before cleanup has removed them.
+   */
   async deleteOffice(officeId: string): Promise<void> {
-    await deleteDoc(this.officeRef(officeId));
+    const batch = writeBatch(this.db);
+    batch.delete(this.officeRef(officeId));
+    batch.set(doc(this.db, 'deletedOffices', officeId), { deletedAt: serverTimestamp() });
+    await batch.commit();
   }
 
   async addMember(officeId: string, userId: string): Promise<void> {

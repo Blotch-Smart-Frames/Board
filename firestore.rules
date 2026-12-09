@@ -103,6 +103,17 @@ service cloud.firestore {
         && room.walkUp.maxMinutes in [15, 30, 45, 60];
     }
 
+    // Tombstones of deleted offices. Their ids can't be used again: until the
+    // cleanupDeletedOffice function finishes, the old rooms are still there,
+    // and a new office at the same id would let its creator read them.
+    match /deletedOffices/{officeId} {
+      allow create: if isAuthenticated()
+        && get(/databases/$(database)/documents/offices/$(officeId)).data.ownerId == request.auth.uid
+        && !existsAfter(/databases/$(database)/documents/offices/$(officeId))
+        && request.resource.data.keys().hasOnly(['deletedAt'])
+        && request.resource.data.deletedAt == request.time;
+    }
+
     match /offices/{officeId} {
       allow read: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
       allow create: if isAuthenticated()
@@ -111,10 +122,13 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == []
-        && isValidOffice(request.resource.data);
+        && isValidOffice(request.resource.data)
+        && !exists(/databases/$(database)/documents/deletedOffices/$(officeId));
       allow update: if isAuthenticated() && (isManagingOffice() || isLeavingOffice());
-      // Rooms and everything under them are removed by the cleanupDeletedOffice function.
-      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      // Rooms and everything under them are removed by the cleanupDeletedOffice
+      // function. The owner retires the id with a tombstone in the same batch.
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/deletedOffices/$(officeId));
 
       match /rooms/{roomId} {
         allow read: if isAuthenticated() && isOfficeMember(officeId);
