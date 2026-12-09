@@ -60,6 +60,7 @@ export type RoomWalkUpPolicy = {
   maxMinutes: WalkUpMinutes;
 };
 
+/** Firestore rules (`isValidRoom`) accept only these, so keep the two lists in step. */
 export const ROOM_AMENITIES = [
   'display',
   'video-call',

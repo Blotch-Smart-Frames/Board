@@ -265,6 +265,8 @@ describe('rooms', () => {
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, capacity: 2.5 }));
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, name: '' }));
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, privacy: 'public' }));
+    await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, amenities: ['hot-tub'] }));
+    await assertFails(updateDoc(roomRef('admin'), { amenities: ['display', 'hot-tub'] }));
     await assertFails(
       setDoc(roomRef('admin', 'bad'), { ...room, walkUp: { ...room.walkUp, maxMinutes: 120 } }),
     );
