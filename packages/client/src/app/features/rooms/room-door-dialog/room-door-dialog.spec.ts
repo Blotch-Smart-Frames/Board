@@ -220,6 +220,28 @@ describe('RoomDoorDialog', () => {
       consoleError.mockRestore();
     });
 
+    it('holds Create key until the earlier key is made, then creates the new one', async () => {
+      const user = userEvent.setup();
+      let resolveKey!: (value: { keyId: string; key: string }) => void;
+      const admin = adminService();
+      admin.createDisplayKey.mockReturnValueOnce(new Promise((resolve) => (resolveKey = resolve)));
+      const view = await open([], admin);
+      await user.type(screen.getByLabelText('New key for'), 'Lobby');
+      await user.click(screen.getByRole('button', { name: 'Create key' }));
+
+      await reopen(view);
+      await user.type(screen.getByLabelText('New key for'), 'Kitchen');
+      // A second key can't be made while the first is still being made.
+      expect(screen.getByRole('button', { name: 'Create key' })).toBeDisabled();
+
+      resolveKey({ keyId: 'k2', key: 'bdk_late' });
+      await view.fixture.whenStable();
+      await user.click(await screen.findByRole('button', { name: 'Create key' }));
+
+      expect(admin.createDisplayKey).toHaveBeenLastCalledWith(ref, 'Kitchen');
+      expect(await screen.findByText(/Copy the key for Kitchen now/)).toBeInTheDocument();
+    });
+
     it("drops the earlier opening's replaced QR code", async () => {
       const user = userEvent.setup();
       let resolveRotate!: (url: string) => void;

@@ -198,7 +198,11 @@ export class RoomDoorDialog {
 
   protected readonly newKey = signal<{ label: string; key: string } | null>(null);
   protected readonly copied = signal(false);
-  protected readonly creating = signal(false);
+  /**
+   * The form's own submitting state, not one reset on reopening: while an earlier
+   * key is still being made, `submit()` ignores another, so Create key waits for it.
+   */
+  protected readonly creating = computed(() => this.keyForm().submitting());
   protected readonly busyKeyIds = signal<ReadonlySet<string>>(new Set());
   protected readonly doorLink = signal<string | null>(null);
   protected readonly loadingLink = signal(false);
@@ -226,7 +230,6 @@ export class RoomDoorDialog {
     this.keyForm().reset({ label: '' });
     this.newKey.set(null);
     this.copied.set(false);
-    this.creating.set(false);
     this.busyKeyIds.set(new Set());
     this.doorLink.set(null);
     this.loadingLink.set(false);
@@ -259,17 +262,12 @@ export class RoomDoorDialog {
   protected async createKey(): Promise<void> {
     await submit(this.keyForm, async () => {
       const label = this.keyModel().label.trim();
-      this.creating.set(true);
       await this.run(async (current) => {
-        try {
-          const { key } = await this.admin.createDisplayKey(this.roomRef(), label);
-          if (!current()) return;
-          this.newKey.set({ label, key });
-          this.copied.set(false);
-          this.keyForm().reset({ label: '' });
-        } finally {
-          if (current()) this.creating.set(false);
-        }
+        const { key } = await this.admin.createDisplayKey(this.roomRef(), label);
+        if (!current()) return;
+        this.newKey.set({ label, key });
+        this.copied.set(false);
+        this.keyForm().reset({ label: '' });
       });
     });
   }
