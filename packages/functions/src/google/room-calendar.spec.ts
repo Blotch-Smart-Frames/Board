@@ -43,6 +43,7 @@ beforeEach(() => {
     email: "rooms@example.com",
     refreshToken: encryptToken("rt", KEY, `${GOOGLE_CONNECTIONS}/o1`),
   });
+  db.seed("offices/o1", { name: "HQ", google: { email: "rooms@example.com", status: "connected" } });
   db.seed("offices/o1/rooms/r1", { name: "Boardroom" });
   db.seed("offices/o1/rooms/r2", { name: "Huddle" });
 });
@@ -77,6 +78,35 @@ describe("linkRoomCalendar", () => {
       code: "failed-precondition",
       message: expect.stringContaining("only see when that calendar is busy"),
     });
+    expect(db.read("offices/o1/rooms/r1")?.["calendar"]).toBeUndefined();
+  });
+
+  it("checks again, with the write, what changed while Google was asked", async () => {
+    /** Runs `change` while Google is listing the calendars. */
+    const meanwhile = (change: () => void) =>
+      fetch
+        .mockImplementationOnce(async () => new Response(JSON.stringify({ access_token: "at" })))
+        .mockImplementationOnce(async () => {
+          change();
+          return new Response(JSON.stringify({ items: CALENDARS }));
+        });
+
+    // Another admin linked the calendar to another room.
+    meanwhile(() => db.seed("offices/o1/rooms/r2", { name: "Huddle", calendar: { id: "team@example.com" } }));
+    await expect(link("r1", "team@example.com")).rejects.toEqual(
+      new RoomsError("failed-precondition", '"Huddle" already uses that calendar.'),
+    );
+    // The room was deleted.
+    meanwhile(() => void db.asFirestore().doc("offices/o1/rooms/r1").delete());
+    await expect(link("r1", "c_1@resource.calendar.google.com")).rejects.toEqual(
+      new RoomsError("not-found", "Room not found."),
+    );
+    // The office disconnected Google.
+    db.seed("offices/o1/rooms/r1", { name: "Boardroom" });
+    meanwhile(() => db.seed("offices/o1", { name: "HQ", google: null }));
+    await expect(link("r1", "c_1@resource.calendar.google.com")).rejects.toEqual(
+      new RoomsError("failed-precondition", "Connect a Google account first."),
+    );
     expect(db.read("offices/o1/rooms/r1")?.["calendar"]).toBeUndefined();
   });
 
