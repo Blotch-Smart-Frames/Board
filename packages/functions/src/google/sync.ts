@@ -1,5 +1,11 @@
 import { logger } from "firebase-functions/v2";
-import { FieldValue, Timestamp, type DocumentReference, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  Timestamp,
+  type DocumentReference,
+  type DocumentSnapshot,
+  type Firestore,
+} from "firebase-admin/firestore";
 import {
   dayKeyBounds,
   parseDayKey,
@@ -153,7 +159,8 @@ export function closeFields(booking: BookingDoc, now: number): Record<string, un
  * Given the calendar the writes came from, or null for none, each batch
  * first checks that the room still uses it: once the room is unlinked, and
  * its Google bookings cleared, a sync still under way writes nothing more,
- * and this returns null.
+ * and this returns null. With no writes it still checks, as the sync's
+ * calls to Google wait on the answer.
  */
 export async function commitWrites(
   db: Firestore,
@@ -162,14 +169,13 @@ export async function commitWrites(
   calendarId?: string | null,
 ): Promise<number | null> {
   const roomDoc = roomRef(db, room.officeId, room.roomId);
+  const uses = (snap: DocumentSnapshot) => ((snap.data() as RoomDoc | undefined)?.calendar?.id ?? null) === calendarId;
+  if (writes.length === 0) return calendarId === undefined || uses(await roomDoc.get()) ? 0 : null;
   let stale = 0;
   for (let i = 0; i < writes.length; i += BATCH_SIZE) {
     const batch = writes.slice(i, i + BATCH_SIZE);
     const left = await db.runTransaction(async (tx) => {
-      if (calendarId !== undefined) {
-        const current = (await tx.get(roomDoc)).data() as RoomDoc | undefined;
-        if ((current?.calendar?.id ?? null) !== calendarId) return null;
-      }
+      if (calendarId !== undefined && !uses(await tx.get(roomDoc))) return null;
       const changed = new Set<Write>();
       for (const write of batch) {
         if ("remove" in write || !write.readAt) continue;
