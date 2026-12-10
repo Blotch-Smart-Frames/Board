@@ -68,7 +68,7 @@ Times are milliseconds since 1970 (UTC); show them in `room.timeZone`.
   - `check-in`: the check-in deadline. If nobody checks in by then, Board gives the room back.
 - **Privacy is already applied.** Show what comes back, and don't ask for more.
 - **The QR code:** draw `actionUrl` as it is. It changes every day, so a photo of an old code stops working; fetch it fresh rather than printing it. Never put the display key in a URL or a QR code.
-- **Polling:** fetch again after `refreshAfterSeconds`. Send the last `ETag` in `If-None-Match` to get a `304 Not Modified` when nothing changed. Keep to well under 60 requests a minute per key.
+- **Polling:** fetch every 30 to 60 seconds, so a meeting booked just after a fetch shows within a minute. Send the last `ETag` in `If-None-Match` to get a `304 Not Modified` when nothing changed. `refreshAfterSeconds` is only the longest wait when nothing is booked (up to 6 hours), not a polling interval. Keep to well under 60 requests a minute per key.
 - **CORS:** any origin can call it from a browser.
 - **Errors** carry the reason in the body as well as the status, for clients that can't see the status:
 
