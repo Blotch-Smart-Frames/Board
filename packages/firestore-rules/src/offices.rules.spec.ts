@@ -190,6 +190,17 @@ describe('offices: update', () => {
     await assertFails(updateDoc(officeRef('owner'), { google: { email: 'x@example.com' } }));
   });
 
+  it('lets admins edit an office connected to Google, but not its connection', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'offices', OFFICE_ID), {
+        google: { email: 'rooms@example.com', status: 'connected', connectedBy: 'owner' },
+      });
+    });
+    await assertSucceeds(updateDoc(officeRef('admin'), { name: 'Renamed' }));
+    await assertFails(updateDoc(officeRef('owner'), { 'google.email': 'someone@example.com' }));
+    await assertFails(updateDoc(officeRef('owner'), { google: null }));
+  });
+
   it('lets a member leave the office', async () => {
     await assertSucceeds(updateDoc(officeRef('member'), { memberIds: ['owner', 'admin'] }));
   });
@@ -318,6 +329,9 @@ describe('rooms', () => {
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, bookingSeq: 0 }));
     await assertFails(updateDoc(roomRef('admin'), { displayKeys: [] }));
     await assertFails(updateDoc(roomRef('owner'), { doorTokenVersion: 0 }));
+    await assertFails(
+      updateDoc(roomRef('owner'), { calendar: { id: 'c', name: 'C', access: 'owner' } }),
+    );
   });
 
   it('lets admins edit a room that has display keys and rotated door links', async () => {
@@ -326,6 +340,7 @@ describe('rooms', () => {
         displayKeys: [{ id: 'k1', label: 'Door', last4: 'abcd', createdAt: new Date(0) }],
         doorTokenVersion: 2,
         bookingSeq: 5,
+        calendar: { id: 'c', name: 'C', access: 'owner' },
       });
     });
     await assertSucceeds(updateDoc(roomRef('admin'), { capacity: 10 }));
@@ -333,14 +348,22 @@ describe('rooms', () => {
 });
 
 describe('server-only collections', () => {
-  it("keeps display keys, push addresses and rate limits out of every client's reach", async () => {
+  it("keeps keys, push addresses, rate limits and Google tokens out of every client's reach", async () => {
     await env.withSecurityRulesDisabled(async (context) => {
       const admin = context.firestore();
       await setDoc(doc(admin, 'roomKeys', 'hash'), { officeId: OFFICE_ID, roomId: 'boardroom' });
       await setDoc(doc(admin, 'frameHooks', 'hash'), { officeId: OFFICE_ID, roomId: 'boardroom' });
       await setDoc(doc(admin, 'rateLimits', 'hash'), { count: 1 });
+      await setDoc(doc(admin, 'googleConnections', 'hash'), { officeId: OFFICE_ID });
+      await setDoc(doc(admin, 'googleOAuthStates', 'hash'), { officeId: OFFICE_ID });
     });
-    for (const path of ['roomKeys', 'frameHooks', 'rateLimits']) {
+    for (const path of [
+      'roomKeys',
+      'frameHooks',
+      'rateLimits',
+      'googleConnections',
+      'googleOAuthStates',
+    ]) {
       await assertFails(getDoc(doc(db('owner'), path, 'hash')));
       await assertFails(getDocs(collection(db('owner'), path)));
       await assertFails(setDoc(doc(db('owner'), path, 'mine'), { officeId: OFFICE_ID }));

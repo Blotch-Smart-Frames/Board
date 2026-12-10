@@ -6,11 +6,16 @@ import {
 } from "firebase-functions/v2/firestore";
 import type { Firestore } from "firebase-admin/firestore";
 import { getDb } from "../firebase";
+import { ROOMS_TOKEN_KEY } from "../google/config";
+import { forgetGoogleConnection } from "../google/oauth";
 import { deleteDisplayKeys } from "../rooms/display-keys";
 import { deleteFrameHooks } from "../rooms/frame-hooks";
 
 export type CleanupOfficeDeps = {
   db: Firestore;
+  fetch: typeof fetch;
+  /** ROOMS_TOKEN_KEY, to read the Google token being revoked. */
+  tokenKey: () => string;
 };
 
 /**
@@ -24,6 +29,7 @@ export async function runCleanupDeletedOffice(
   deps?: Partial<CleanupOfficeDeps>,
 ): Promise<void> {
   const db = deps?.db ?? getDb();
+  const tokenKey = deps?.tokenKey ?? (() => ROOMS_TOKEN_KEY.value());
   const { officeId } = event.params;
 
   logger.info("Office cleanup started", { officeId });
@@ -31,10 +37,15 @@ export async function runCleanupDeletedOffice(
   // Display keys and push addresses sit outside the office, keyed by hashes.
   await deleteDisplayKeys(db, { officeId });
   await deleteFrameHooks(db, { officeId });
-  logger.info("Office cleanup finished", { officeId });
+  // Revokes Board's access to the Google account, unless another office uses it.
+  const google = await forgetGoogleConnection(
+    { db, fetch: deps?.fetch ?? fetch, tokenKey: tokenKey() },
+    officeId,
+  );
+  logger.info("Office cleanup finished", { officeId, google });
 }
 
 export const cleanupDeletedOffice = onDocumentDeleted(
-  { document: "offices/{officeId}", region: "us-central1", retry: true },
+  { document: "offices/{officeId}", region: "us-central1", retry: true, secrets: [ROOMS_TOKEN_KEY] },
   runCleanupDeletedOffice,
 );

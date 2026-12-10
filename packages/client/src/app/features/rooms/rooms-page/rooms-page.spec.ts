@@ -63,7 +63,10 @@ async function setUp(
   const view = await render(RoomsPage, {
     providers: [
       provideRouter([]),
-      { provide: ActivatedRoute, useValue: { paramMap } },
+      {
+        provide: ActivatedRoute,
+        useValue: { paramMap, snapshot: { queryParamMap: convertToParamMap({}) } },
+      },
       { provide: FIRESTORE_DB, useValue: {} },
       { provide: AuthStore, useValue: { user: signal({ uid: 'u1' }) } },
       { provide: OfficeService, useValue: {} },

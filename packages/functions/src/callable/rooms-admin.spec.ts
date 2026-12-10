@@ -27,6 +27,10 @@ import { MAX_DISPLAY_KEYS } from "@blotch/model";
 import { resolveDisplayKey } from "../rooms/display-keys";
 import { verifyDoorToken } from "../rooms/door-token";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { randomBytes } from "node:crypto";
+import { logger } from "firebase-functions/v2";
+import { GOOGLE_AUTH_URL, GOOGLE_CONNECTIONS, GOOGLE_TOKEN_URL } from "../google/oauth";
+import { encryptToken } from "../google/token-crypto";
 import { roomsAdmin, runRoomsAdmin } from "./rooms-admin";
 
 const NOW = Date.UTC(2026, 9, 13, 9, 0);
@@ -164,6 +168,69 @@ describe("roomsAdmin", () => {
       const gone = { officeId: "o1", roomId: "gone" };
       await expect(call(as("admin", { action: "getDoorLink", ...gone }))).rejects.toMatchObject({ code: "not-found" });
       await expect(call(as("admin", { action: "rotateDoorLinks", ...gone }))).rejects.toMatchObject({ code: "not-found" });
+    });
+  });
+
+  describe("Google", () => {
+    const KEY = randomBytes(32).toString("base64");
+    const google = { clientId: "client", clientSecret: "secret", tokenKey: KEY, appUrl: "https://board.test" };
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === GOOGLE_TOKEN_URL) return new Response(JSON.stringify({ access_token: "at" }));
+      if (url.includes("calendarList")) {
+        return new Response(JSON.stringify({ items: [{ id: "cal@example.com", summary: "Cal", accessRole: "owner" }] }));
+      }
+      return new Response(null);
+    });
+    const admin = (data: Record<string, unknown>) =>
+      runRoomsAdmin(as("admin", data), { db: db.asFirestore(), now: () => NOW, fetch, google: () => google });
+
+    beforeEach(() => {
+      db.seed(`${GOOGLE_CONNECTIONS}/o1`, {
+        officeId: "o1",
+        email: "rooms@example.com",
+        refreshToken: encryptToken("rt", KEY, `${GOOGLE_CONNECTIONS}/o1`),
+      });
+      db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "rooms@example.com", status: "connected" } });
+    });
+
+    it("starts connecting an account", async () => {
+      const { url } = (await admin({ action: "startGoogleConnect", officeId: "o1" })) as { url: string };
+      expect(url.startsWith(GOOGLE_AUTH_URL)).toBe(true);
+      expect(logger.info).toHaveBeenCalledWith("Room admin action", {
+        action: "startGoogleConnect",
+        officeId: "o1",
+        roomId: undefined,
+      });
+    });
+
+    it("lists calendars, and links and unlinks a room's", async () => {
+      await expect(admin({ action: "listGoogleCalendars", officeId: "o1" })).resolves.toEqual({
+        calendars: [{ id: "cal@example.com", name: "Cal", access: "owner", primary: false, isResource: false }],
+      });
+      await expect(admin({ action: "linkCalendar", ...room, calendarId: "cal@example.com" })).resolves.toEqual({});
+      expect(db.read(ROOM)?.["calendar"]).toEqual({ id: "cal@example.com", name: "Cal", access: "owner" });
+      await expect(admin({ action: "unlinkCalendar", ...room })).resolves.toEqual({});
+      expect(db.read(ROOM)?.["calendar"]).toBeNull();
+    });
+
+    it("disconnects the account", async () => {
+      await expect(admin({ action: "disconnectGoogle", officeId: "o1" })).resolves.toEqual({});
+      expect(db.read("offices/o1")?.["google"]).toBeNull();
+      expect(db.list(GOOGLE_CONNECTIONS)).toEqual([]);
+    });
+
+    it("turns Google's refusals into errors for the admin", async () => {
+      await expect(admin({ action: "linkCalendar", ...room, calendarId: "other@example.com" })).rejects.toMatchObject({
+        code: "not-found",
+        message: "The connected Google account can't see that calendar.",
+      });
+      await expect(admin({ action: "linkCalendar", ...room })).rejects.toMatchObject({ code: "invalid-argument" });
+    });
+
+    it("reads the OAuth client from the function's params by default", async () => {
+      const { url } = await call(as("admin", { action: "startGoogleConnect", officeId: "o1" }));
+      expect(new URL(url as string).searchParams.get("client_id")).toBe("https://board.test/");
     });
   });
 

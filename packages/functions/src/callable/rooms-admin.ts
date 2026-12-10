@@ -10,9 +10,19 @@ import {
   canManageOffice,
   type CreateDisplayKeyResult,
   type DoorLinkResult,
+  type GoogleCalendarsResult,
+  type GoogleConnectResult,
   type RoomsAdminRequest,
 } from "@blotch/model";
 import { getDb } from "../firebase";
+import {
+  GOOGLE_OAUTH_CLIENT_SECRET,
+  ROOMS_TOKEN_KEY,
+  googleOAuthConfig,
+  type GoogleOAuthConfig,
+} from "../google/config";
+import { disconnectGoogle, officeCalendars, startGoogleConnect, type GoogleDeps } from "../google/oauth";
+import { linkRoomCalendar, unlinkRoomCalendar } from "../google/room-calendar";
 import { APP_URL, createMcpConfig } from "../mcp/config";
 import { createDisplayKey, revokeDisplayKey } from "../rooms/display-keys";
 import { doorToken } from "../rooms/door-token";
@@ -25,26 +35,45 @@ export type RoomsAdminDeps = {
   now: () => number;
   appUrl: string;
   doorSecret: string;
+  fetch: typeof fetch;
+  /** Read only for Google actions. */
+  google: () => GoogleOAuthConfig;
 };
 
 const id = z.string().min(1).max(128);
 const room = { officeId: id, roomId: id };
+const office = { officeId: id };
 
 const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("createDisplayKey"), ...room, label: z.string().trim().min(1).max(60) }),
   z.object({ action: z.literal("revokeDisplayKey"), ...room, keyId: id }),
   z.object({ action: z.literal("getDoorLink"), ...room }),
   z.object({ action: z.literal("rotateDoorLinks"), ...room }),
+  z.object({ action: z.literal("startGoogleConnect"), ...office }),
+  z.object({ action: z.literal("disconnectGoogle"), ...office }),
+  z.object({ action: z.literal("listGoogleCalendars"), ...office }),
+  z.object({ action: z.literal("linkCalendar"), ...room, calendarId: z.string().min(1).max(320) }),
+  z.object({ action: z.literal("unlinkCalendar"), ...room }),
 ]);
 
 function resolveDeps(deps?: Partial<RoomsAdminDeps>): RoomsAdminDeps {
+  const appUrl = deps?.appUrl ?? createMcpConfig(APP_URL.value()).appUrl;
   return {
     db: deps?.db ?? getDb(),
     now: deps?.now ?? Date.now,
-    appUrl: deps?.appUrl ?? createMcpConfig(APP_URL.value()).appUrl,
+    appUrl,
     doorSecret: deps?.doorSecret ?? DOOR_TOKEN_SECRET.value(),
+    fetch: deps?.fetch ?? fetch,
+    google: deps?.google ?? (() => googleOAuthConfig(appUrl)),
   };
 }
+
+const googleDeps = (deps: RoomsAdminDeps): GoogleDeps => ({
+  db: deps.db,
+  fetch: deps.fetch,
+  now: deps.now,
+  config: deps.google(),
+});
 
 /** The printed (non-expiring) door link for a room, for a QR code on the door. */
 async function printedDoorLink(
@@ -62,13 +91,20 @@ async function printedDoorLink(
 }
 
 /**
- * Room settings only the functions can change: door display keys, and the
- * room's door links. Office admins only.
+ * Office and room settings only the functions can change: door display keys,
+ * the room's door links, and the office's Google account and the calendars
+ * rooms are linked to. Office admins only.
  */
 export async function runRoomsAdmin(
   request: CallableRequest<unknown>,
   deps?: Partial<RoomsAdminDeps>,
-): Promise<CreateDisplayKeyResult | DoorLinkResult | Record<string, never>> {
+): Promise<
+  | CreateDisplayKeyResult
+  | DoorLinkResult
+  | GoogleConnectResult
+  | GoogleCalendarsResult
+  | Record<string, never>
+> {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError("unauthenticated", "Sign in required.");
   const parsed = requestSchema.safeParse(request.data);
@@ -81,7 +117,11 @@ export async function runRoomsAdmin(
     if (!canManageOffice(office, uid)) {
       throw new RoomsError("permission-denied", "Only office admins can do that.");
     }
-    logger.info("Room admin action", { action: input.action, officeId: input.officeId, roomId: input.roomId });
+    logger.info("Room admin action", {
+      action: input.action,
+      officeId: input.officeId,
+      roomId: "roomId" in input ? input.roomId : undefined,
+    });
     switch (input.action) {
       case "createDisplayKey":
         return await createDisplayKey(resolved.db, input, resolved.now());
@@ -97,6 +137,19 @@ export async function runRoomsAdmin(
         await ref.update({ doorTokenVersion: FieldValue.increment(1) });
         return await printedDoorLink(resolved, input);
       }
+      case "startGoogleConnect":
+        return { url: await startGoogleConnect(googleDeps(resolved), { officeId: input.officeId, uid }) };
+      case "disconnectGoogle":
+        await disconnectGoogle(googleDeps(resolved), input.officeId);
+        return {};
+      case "listGoogleCalendars":
+        return { calendars: await officeCalendars(googleDeps(resolved), input.officeId) };
+      case "linkCalendar":
+        await linkRoomCalendar(googleDeps(resolved), input);
+        return {};
+      case "unlinkCalendar":
+        await unlinkRoomCalendar(resolved, input);
+        return {};
     }
   } catch (error) {
     if (error instanceof RoomsError) throw new HttpsError(error.code, error.message);
@@ -105,6 +158,6 @@ export async function runRoomsAdmin(
 }
 
 export const roomsAdmin = onCall(
-  { region: "us-central1", secrets: [DOOR_TOKEN_SECRET] },
+  { region: "us-central1", secrets: [DOOR_TOKEN_SECRET, GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY] },
   (request) => runRoomsAdmin(request),
 );
