@@ -41,7 +41,18 @@ describe("createMemoryRateLimiter", () => {
     expect(allow("live", 1200)).toBe(false);
   });
 
-  it("starts over rather than hold a flood of keys in one window", () => {
+  it("drops a flood of new keys in one window, but keeps the keys that are spent", () => {
+    const allow = createMemoryRateLimiter({ limit: 2, windowMs: 1000 }, 3);
+    allow("spent", 0);
+    allow("spent", 0);
+    expect(allow("spent", 0)).toBe(false);
+    for (const key of ["b", "c"]) allow(key, 0);
+
+    expect(allow("d", 0)).toBe(true);
+    expect(allow("spent", 0)).toBe(false);
+  });
+
+  it("starts over when every key in the window is spent", () => {
     const allow = createMemoryRateLimiter({ limit: 1, windowMs: 1000 }, 3);
     for (const key of ["a", "b", "c"]) allow(key, 0);
     expect(allow("a", 0)).toBe(false);
