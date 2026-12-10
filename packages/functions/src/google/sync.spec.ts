@@ -443,7 +443,7 @@ describe("runCalendarSync", () => {
 
     const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
 
-    expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1, inserted: 2, failed: 1 }) });
+    expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1, inserted: 1, failed: 1 }) });
     expect(logger.warn).toHaveBeenCalledWith("Google refused a change to a room's calendar", expect.objectContaining(ROOM));
     expect(fromEvent("standup")).toHaveLength(1);
   });

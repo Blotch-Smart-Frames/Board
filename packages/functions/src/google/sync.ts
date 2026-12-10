@@ -186,7 +186,8 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
 
   const counts: SyncCounts = { created: 0, updated: 0, closed: 0, inserted: 0, patched: 0, deleted: 0, failed: 0 };
   const writes: Write[] = [];
-  const calls: (() => Promise<unknown>)[] = [];
+  /** Changes to send Google, each counted once Google takes it. */
+  const calls: { count: "inserted" | "patched" | "deleted"; send: () => Promise<unknown> }[] = [];
   const deadline = (start: number, end: number, whole: boolean) =>
     roomDoc.checkIn.required && whole
       ? Timestamp.fromMillis(Math.min(start + roomDoc.checkIn.releaseAfterMinutes * MINUTE, end))
@@ -218,15 +219,13 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     const start = booking.start.toMillis();
     const end = booking.end.toMillis();
     if (booking.status === "cancelled" || booking.status === "released") {
-      calls.push(() => client.deleteEvent(calendarId, eventId));
-      counts.deleted += 1;
+      calls.push({ count: "deleted", send: () => client.deleteEvent(calendarId, eventId) });
       return;
     }
     const span = eventSpan(event, timeZone);
     if (booking.status === "ended") {
       if (span?.end !== end) {
-        calls.push(() => client.patchEvent(calendarId, eventId, { end }));
-        counts.patched += 1;
+        calls.push({ count: "patched", send: () => client.patchEvent(calendarId, eventId, { end }) });
       }
       return;
     }
@@ -237,8 +236,10 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
       span.end - span.start <= MAX_BOOKING_MS &&
       Date.parse(event.updated ?? "") > booking.updatedAt.toMillis();
     if (!googleWins) {
-      calls.push(() => client.patchEvent(calendarId, eventId, { summary: summaryFor(booking), start, end }));
-      counts.patched += 1;
+      calls.push({
+        count: "patched",
+        send: () => client.patchEvent(calendarId, eventId, { summary: summaryFor(booking), start, end }),
+      });
       return;
     }
     const moved = span.start !== start || span.end !== end;
@@ -330,17 +331,19 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
   if (WRITABLE_CALENDAR_ACCESS.includes(calendar.access)) {
     for (const { id, booking } of unlinked) {
       if (booking.status !== "confirmed" || booking.end.toMillis() <= now) continue;
-      calls.push(() =>
-        insertBoardEvent(db, client, { officeId: room.officeId, calendarId: calendar.id, bookingId: id }, booking),
-      );
-      counts.inserted += 1;
+      calls.push({
+        count: "inserted",
+        send: () =>
+          insertBoardEvent(db, client, { officeId: room.officeId, calendarId: calendar.id, bookingId: id }, booking),
+      });
     }
   }
 
   await commitWrites(db, room, writes);
-  for (const call of calls) {
+  for (const { count, send } of calls) {
     try {
-      await call();
+      await send();
+      counts[count] += 1;
     } catch (error) {
       // One refused change shouldn't hold up the rest. The next sync tries it again.
       logger.warn("Google refused a change to a room's calendar", { ...room, error });
