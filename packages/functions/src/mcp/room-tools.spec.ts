@@ -320,3 +320,66 @@ describe("cancel_booking", () => {
     );
   });
 });
+
+describe("meetings and Board tasks", () => {
+  const slot = { officeId: "hq", room: "Huddle", start: "2026-10-13T14:00", end: "2026-10-13T15:00" };
+
+  it("books a room with an agenda from a board", async () => {
+    const { booking } = await result(ALICE, "book_room", {
+      ...slot,
+      title: "Bug bash",
+      boardId: "b1",
+      taskIds: ["t-login", "t-docs"],
+      showAgendaOnDisplay: true,
+    });
+
+    expect(booking.agenda).toEqual({
+      boardId: "b1",
+      tasks: [
+        { taskId: "t-login", title: "Fix login bug" },
+        { taskId: "t-docs", title: "Write docs" },
+      ],
+      showOnDisplay: true,
+    });
+    expect(errorText(await call(ALICE, "book_room", { ...slot, start: "2026-10-13T16:00", end: "2026-10-13T17:00", taskIds: ["t-login"] }))).toBe(
+      "taskIds need a boardId: the board the tasks are on.",
+    );
+  });
+
+  it("sets and clears a meeting's agenda", async () => {
+    const { booking } = await result(BOB, "set_meeting_agenda", { officeId: "hq", bookingId: "standup", boardId: "b1", taskIds: ["t-api"] });
+    expect(booking).toMatchObject({
+      id: "standup",
+      room: "Huddle",
+      agenda: { boardId: "b1", tasks: [{ taskId: "t-api", title: "Build API" }], showOnDisplay: false },
+    });
+
+    const cleared = await result(BOB, "set_meeting_agenda", { officeId: "hq", bookingId: "standup" });
+    expect(cleared.booking).not.toHaveProperty("agenda");
+    expect(errorText(await call(DAN, "set_meeting_agenda", { bookingId: "standup" }))).toBe(
+      "Only the person who booked the room, or an office admin, can change this booking.",
+    );
+  });
+
+  it("adds action items to the agenda's board, and shows them on the schedule", async () => {
+    await result(BOB, "set_meeting_agenda", { officeId: "hq", bookingId: "standup", boardId: "b1" });
+    const added = await result(BOB, "add_meeting_action_items", {
+      officeId: "hq",
+      bookingId: "standup",
+      items: ["Write release notes"],
+      list: "In Progress",
+    });
+
+    expect(added).toEqual({
+      added: [{ boardId: "b1", taskId: expect.any(String), title: "Write release notes" }],
+      boardId: "b1",
+      url: "https://board.test/board/b1",
+    });
+    expect(db.read(`boards/b1/tasks/${added.added[0].taskId}`)).toMatchObject({ listId: "l-doing", createdBy: BOB });
+    const { bookings } = await result(BOB, "get_room_schedule", { officeId: "hq", room: "Huddle" });
+    expect(bookings[0].actionItems).toEqual(added.added);
+    expect(errorText(await call(DAN, "add_meeting_action_items", { bookingId: "standup", items: ["Ship it"] }))).toBe(
+      "Board not found, or you're not one of its members.",
+    );
+  });
+});

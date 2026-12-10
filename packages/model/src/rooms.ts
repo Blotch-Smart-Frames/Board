@@ -278,9 +278,47 @@ export type Booking = {
    * the event a `google` booking came from, or the one Board wrote for its own.
    */
   google?: BookingGoogleLink | null;
+  /** Board tasks the meeting is about. */
+  agenda?: BookingAgenda | null;
+  /** Tasks created from the meeting, oldest first. */
+  actionItems?: MeetingActionItem[];
   createdBy: string;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
+};
+
+/**
+ * A Board task a meeting links to. The title is copied when the link is made,
+ * so door displays and office members who can't open the board see it without
+ * reading the task.
+ */
+export type MeetingTask = { taskId: string; title: string };
+
+export type BookingAgenda = {
+  boardId: string;
+  /** In the order they'll be discussed. */
+  items: MeetingTask[];
+  /** Show the items on the room's door displays, if its privacy setting shows titles. */
+  showOnDisplay: boolean;
+};
+
+export type MeetingActionItem = MeetingTask & { boardId: string };
+
+/** Enough for a meeting, and short enough for a door display. */
+export const MAX_AGENDA_TASKS = 10;
+/** The most action items one meeting can collect. */
+export const MAX_ACTION_ITEMS = 30;
+
+/** What someone picks for a meeting's agenda. */
+export type AgendaInput = { boardId: string; taskIds: string[]; showOnDisplay: boolean };
+
+/** New tasks to add to a board for a meeting's action items. */
+export type ActionItemsInput = {
+  /** Null for the board of the meeting's agenda. */
+  boardId: string | null;
+  /** A list's id or name; null for the board's first list. */
+  list: string | null;
+  titles: string[];
 };
 
 export type BookingGoogleLink = {
@@ -310,7 +348,9 @@ export type RoomsBookingRequest =
   | { action: 'cancel'; officeId: string; bookingId: string }
   | { action: 'extend'; officeId: string; bookingId: string; end: number }
   | { action: 'end'; officeId: string; bookingId: string }
-  | { action: 'checkIn'; officeId: string; bookingId: string };
+  | { action: 'checkIn'; officeId: string; bookingId: string }
+  | { action: 'setAgenda'; officeId: string; bookingId: string; agenda: AgendaInput | null }
+  | ({ action: 'captureActionItems'; officeId: string; bookingId: string } & ActionItemsInput);
 
 export type RoomsBookingResult = { bookingId: string };
 
@@ -376,6 +416,11 @@ export type PublicBooking = {
   organizer: string | null;
   checkedIn: boolean;
   checkInDeadline: number | null;
+  /**
+   * The titles of the meeting's agenda. Empty unless the room's privacy is
+   * `full` and the organizer chose to show the agenda on the door.
+   */
+  agenda: string[];
 };
 
 /**

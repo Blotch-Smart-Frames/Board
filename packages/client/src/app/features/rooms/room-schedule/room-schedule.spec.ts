@@ -4,12 +4,21 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/ang
 import userEvent from '@testing-library/user-event';
 import { onSnapshot } from 'firebase/firestore';
 import { toast } from '@spartan-ng/brain/sonner';
+import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import type { Booking, BookingStatus, Room } from '../../../shared/types/board';
+import { UserBoardsStore } from '../../boards/data/user-boards.store';
 import { OfficeStore } from '../data/office.store';
 import { timeFormatter, type RoomStatus } from '../data/room-time';
 import { RoomSchedule } from './room-schedule';
 
-vi.mock('firebase/firestore', () => ({ onSnapshot: vi.fn() }));
+vi.mock('firebase/firestore', () => ({
+  onSnapshot: vi.fn(),
+  // The agenda and action item dialogs' board queries, left unanswered here.
+  collection: vi.fn(() => ({ board: true })),
+  query: vi.fn(() => ({ board: true })),
+  orderBy: vi.fn(),
+  where: vi.fn(),
+}));
 vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn() } }));
 
 const MINUTE = 60_000;
@@ -38,6 +47,8 @@ function booking(
     deadlineMinutes?: number;
     checkedIn?: boolean;
     source?: Booking['source'];
+    agenda?: Booking['agenda'];
+    actionItems?: Booking['actionItems'];
   } = {},
 ) {
   return {
@@ -52,6 +63,8 @@ function booking(
     checkInDeadline:
       fields.deadlineMinutes === undefined ? null : ts(NOW + fields.deadlineMinutes * MINUTE),
     checkedInAt: fields.checkedIn ? ts(NOW) : null,
+    agenda: fields.agenda ?? null,
+    actionItems: fields.actionItems,
   } as unknown as Booking;
 }
 
@@ -75,13 +88,16 @@ function makeStore() {
     endBooking: vi.fn().mockResolvedValue('b1'),
     extendBooking: vi.fn().mockResolvedValue('b1'),
     checkIn: vi.fn().mockResolvedValue('b1'),
+    setAgenda: vi.fn().mockResolvedValue('b1'),
+    captureActionItems: vi.fn().mockResolvedValue('b1'),
   };
 }
 
 let emit: (bookings: Booking[]) => void;
 
 async function setUp(store = makeStore(), bookings?: Booking[]) {
-  vi.mocked(onSnapshot).mockImplementation((_query: unknown, next: unknown) => {
+  vi.mocked(onSnapshot).mockImplementation((query: unknown, next: unknown) => {
+    if ((query as { board?: boolean }).board) return vi.fn();
     emit = (list) =>
       (next as (snapshot: unknown) => void)({
         docs: list.map(({ id, ...data }) => ({ id, data: () => data })),
@@ -90,7 +106,12 @@ async function setUp(store = makeStore(), bookings?: Booking[]) {
     return vi.fn();
   });
   const view = await render(RoomSchedule, {
-    providers: [provideRouter([]), { provide: OfficeStore, useValue: store }],
+    providers: [
+      provideRouter([]),
+      { provide: OfficeStore, useValue: store },
+      { provide: FIRESTORE_DB, useValue: {} },
+      { provide: UserBoardsStore, useValue: { boards: signal([]) } },
+    ],
   });
   return { ...view, store };
 }
@@ -210,7 +231,11 @@ describe('RoomSchedule', () => {
     expect(store.checkIn).toHaveBeenCalledWith('open');
 
     expect(within(bookingItem('Meeting not-yet')).queryAllByRole('button')).toHaveLength(0);
-    expect(within(bookingItem('Meeting missed')).queryAllByRole('button')).toHaveLength(0);
+    expect(
+      within(bookingItem('Meeting missed'))
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['Action items']);
   });
 
   it('leaves moving and cancelling Google meetings to Google Calendar', async () => {
@@ -223,12 +248,17 @@ describe('RoomSchedule', () => {
 
     const later = bookingItem('Meeting later');
     expect(within(later).getByText('Booked by Alice in Google Calendar')).toBeInTheDocument();
-    expect(within(later).queryAllByRole('button')).toHaveLength(0);
+    // Board keeps the agenda, so it can still be set on a meeting from Google.
+    expect(
+      within(later)
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['Agenda']);
     expect(
       within(bookingItem('Meeting now'))
         .getAllByRole('button')
         .map((button) => button.textContent?.trim()),
-    ).toEqual(['End now']);
+    ).toEqual(['End now', 'Agenda', 'Action items']);
   });
 
   it("lets admins change anyone's bookings", async () => {
@@ -253,6 +283,45 @@ describe('RoomSchedule', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This meeting is already over.'));
     expect(screen.getByRole('button', { name: 'End now' })).toBeEnabled();
+  });
+
+  it("shows a meeting's agenda and action items, and opens their dialogs", async () => {
+    const user = userEvent.setup();
+    const { store, fixture } = await setUp(makeStore(), [
+      booking('now', -10, 50, {
+        agenda: {
+          boardId: 'board1',
+          items: [{ taskId: 't1', title: 'Roadmap' }],
+          showOnDisplay: false,
+        },
+        actionItems: [{ boardId: 'board1', taskId: 't9', title: 'Send the notes' }],
+      }),
+      booking('released', -30, -5, { status: 'released' }),
+    ]);
+
+    const now = bookingItem('Meeting now');
+    expect(within(now).getByRole('list', { name: 'Agenda' })).toHaveTextContent('Roadmap');
+    expect(within(now).getByRole('link', { name: 'Send the notes' })).toHaveAttribute(
+      'href',
+      '/board/board1',
+    );
+    expect(within(bookingItem('Meeting released')).queryAllByRole('button')).toHaveLength(0);
+
+    await user.click(within(now).getByRole('button', { name: 'Agenda' }));
+    expect(await screen.findByRole('heading', { name: 'Agenda' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(within(now).getByRole('button', { name: 'Action items' }));
+    expect(await screen.findByRole('heading', { name: 'Action items' })).toBeInTheDocument();
+
+    const schedule = fixture.componentInstance as unknown as {
+      saveAgenda: (id: string, agenda: null) => Promise<string>;
+      addActionItems: (id: string, items: unknown) => Promise<string>;
+    };
+    await schedule.saveAgenda('now', null);
+    expect(store.setAgenda).toHaveBeenCalledWith('now', null);
+    const items = { boardId: null, list: null, titles: ['Ship it'] };
+    await schedule.addActionItems('now', items);
+    expect(store.captureActionItems).toHaveBeenCalledWith('now', items);
   });
 
   it('books the room and shows the day it was booked for', async () => {

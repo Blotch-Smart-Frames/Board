@@ -24,10 +24,20 @@ import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { collectionSignal } from '../../../core/interop/signal-interop';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
-import { addDays, dayKeyAt, dayKeyBounds, type Booking } from '../../../shared/types/board';
+import {
+  addDays,
+  dayKeyAt,
+  dayKeyBounds,
+  type ActionItemsInput,
+  type AgendaInput,
+  type Booking,
+} from '../../../shared/types/board';
 import { OfficeStore } from '../data/office.store';
 import { formatDay, suggestedSlot } from '../data/room-time';
+import { ActionItemsDialog } from '../action-items-dialog/action-items-dialog';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
+import { MeetingAgendaDialog } from '../meeting-agenda-dialog/meeting-agenda-dialog';
+import { MeetingTasks } from '../meeting-tasks/meeting-tasks';
 import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
 
 const MINUTE = 60_000;
@@ -42,6 +52,8 @@ type ScheduleItem = {
   canCancel: boolean;
   canEnd: boolean;
   canExtend: boolean;
+  canEditAgenda: boolean;
+  canAddActionItems: boolean;
 };
 
 function noteFor(booking: Booking): string | null {
@@ -56,12 +68,15 @@ function noteFor(booking: Booking): string | null {
 @Component({
   selector: 'app-room-schedule',
   imports: [
+    ActionItemsDialog,
     BookingDialog,
     HlmBadge,
     HlmButton,
     HlmEmptyImports,
     HlmSpinner,
     HoldToConfirm,
+    MeetingAgendaDialog,
+    MeetingTasks,
     NgIcon,
     RoomStatusBadge,
     RouterLink,
@@ -159,6 +174,7 @@ function noteFor(booking: Booking): string | null {
                   @if (item.note) {
                     <span hlmBadge variant="outline" class="mt-1">{{ item.note }}</span>
                   }
+                  <app-meeting-tasks [booking]="item.booking" />
                 </div>
                 <div class="flex flex-wrap gap-2">
                   @if (item.canCheckIn) {
@@ -194,6 +210,28 @@ function noteFor(booking: Booking): string | null {
                       (click)="end(item.booking)"
                     >
                       End now
+                    </button>
+                  }
+                  @if (item.canEditAgenda) {
+                    <button
+                      hlmBtn
+                      variant="outline"
+                      size="sm"
+                      type="button"
+                      (click)="openAgenda(item.booking)"
+                    >
+                      Agenda
+                    </button>
+                  }
+                  @if (item.canAddActionItems) {
+                    <button
+                      hlmBtn
+                      variant="outline"
+                      size="sm"
+                      type="button"
+                      (click)="openActionItems(item.booking)"
+                    >
+                      Action items
                     </button>
                   }
                   @if (item.canCancel) {
@@ -239,12 +277,16 @@ function noteFor(booking: Booking): string | null {
       [timeZone]="store.timeZone()"
       [saveHandler]="book"
     />
+    <app-meeting-agenda-dialog #agendaDialog [saveHandler]="saveAgenda" />
+    <app-action-items-dialog #actionItemsDialog [saveHandler]="addActionItems" />
   `,
 })
 export class RoomSchedule {
   protected readonly store = inject(OfficeStore);
   private readonly locale = inject(LOCALE_ID);
   private readonly bookingDialog = viewChild.required<BookingDialog>('bookingDialog');
+  private readonly agendaDialog = viewChild.required<MeetingAgendaDialog>('agendaDialog');
+  private readonly actionItemsDialog = viewChild.required<ActionItemsDialog>('actionItemsDialog');
 
   protected readonly extendMinutes = EXTEND_MINUTES;
 
@@ -297,6 +339,9 @@ export class RoomSchedule {
           canCancel: canChange && live && fromBoard && start > now,
           canEnd: canChange && live && start <= now && now < end,
           canExtend: canChange && live && fromBoard && end > now,
+          canEditAgenda: canChange && live && end > now,
+          // During or after, since notes are often written up later.
+          canAddActionItems: start <= now && booking.status !== 'released',
         };
       });
   });
@@ -315,6 +360,20 @@ export class RoomSchedule {
     await this.store.bookRoom(this.room()!.id, title, start, end);
     this.day.set(dayKeyAt(this.store.timeZone(), start));
   };
+
+  protected openAgenda(booking: Booking): void {
+    this.agendaDialog().open(booking, this.room()!.privacy);
+  }
+
+  protected openActionItems(booking: Booking): void {
+    this.actionItemsDialog().open(booking);
+  }
+
+  protected readonly saveAgenda = (bookingId: string, agenda: AgendaInput | null) =>
+    this.store.setAgenda(bookingId, agenda);
+
+  protected readonly addActionItems = (bookingId: string, items: ActionItemsInput) =>
+    this.store.captureActionItems(bookingId, items);
 
   protected checkIn(booking: Booking): Promise<void> {
     return this.run(booking, () => this.store.checkIn(booking.id));

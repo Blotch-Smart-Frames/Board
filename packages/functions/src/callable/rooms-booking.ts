@@ -5,21 +5,29 @@ import {
   type CallableRequest,
 } from "firebase-functions/v2/https";
 import { z } from "zod";
-import type { RoomsBookingResult } from "@blotch/model";
+import { MAX_ACTION_ITEMS, MAX_AGENDA_TASKS, type RoomsBookingResult } from "@blotch/model";
 import { getDb } from "../firebase";
 import { RoomsError } from "../rooms/errors";
 import {
   cancelBooking,
+  captureActionItems,
   checkInBooking,
   createBooking,
   endBooking,
   extendBooking,
+  setAgenda,
   type BookingDeps,
   type UserActor,
 } from "../rooms/booking-service";
 
 const id = z.string().min(1).max(128);
 const time = z.number().int();
+const agenda = z.object({
+  boardId: id,
+  // The service gives a friendlier message past the real limit.
+  taskIds: z.array(id).max(MAX_AGENDA_TASKS * 5),
+  showOnDisplay: z.boolean(),
+});
 
 const requestSchema = z.discriminatedUnion("action", [
   z.object({
@@ -34,6 +42,20 @@ const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("extend"), officeId: id, bookingId: id, end: time }),
   z.object({ action: z.literal("end"), officeId: id, bookingId: id }),
   z.object({ action: z.literal("checkIn"), officeId: id, bookingId: id }),
+  z.object({
+    action: z.literal("setAgenda"),
+    officeId: id,
+    bookingId: id,
+    agenda: agenda.nullable(),
+  }),
+  z.object({
+    action: z.literal("captureActionItems"),
+    officeId: id,
+    bookingId: id,
+    boardId: id.nullable(),
+    list: z.string().min(1).max(500).nullable(),
+    titles: z.array(z.string().max(2000)).min(1).max(MAX_ACTION_ITEMS),
+  }),
 ]);
 
 function resolveDeps(deps?: Partial<BookingDeps>): BookingDeps {
@@ -50,7 +72,8 @@ function actorOf(request: CallableRequest<unknown>): UserActor {
 }
 
 /**
- * Books, cancels, extends, ends early and checks in to meeting rooms. Every
+ * Books, cancels, extends, ends early and checks in to meeting rooms, and
+ * links meetings to Board tasks: an agenda, and action items. Every
  * booking change goes through here, never straight to Firestore, so clashes
  * are checked in a transaction.
  */
@@ -83,6 +106,13 @@ export async function runRoomsBooking(
         break;
       case "checkIn":
         bookingId = await checkInBooking(resolved, actor, input);
+        break;
+      case "setAgenda":
+        bookingId = await setAgenda(resolved, actor, input);
+        break;
+      case "captureActionItems":
+        await captureActionItems(resolved, actor, input);
+        bookingId = input.bookingId;
         break;
     }
     logger.info("Room booking changed", {

@@ -110,6 +110,14 @@ as the web app, so clash checks, check-in and Google Calendar sync apply. Times
 without an offset are read in the office's time zone. Office membership isn't
 exposed, for the same reason as board sharing.
 
+**Meetings and tasks.** A booking can have an agenda of tasks from one board
+(`book_room`'s `boardId` and `taskIds`, or `set_meeting_agenda`), and
+`add_meeting_action_items` adds a meeting's action items to a board as new
+tasks, through the same `createTasksInList` as `create_task`. Both check the
+user can open the board. Task titles are copied onto the booking, so door
+displays, which show the agenda when the room's privacy is "full" and the
+organizer chose to, need no extra reads.
+
 **Authorization server.** Firebase Auth can't act as an OAuth server for third
 parties, so `src/oauth` implements a small one: PKCE (S256) required, Dynamic
 Client Registration and Client ID Metadata Documents (what ChatGPT and Claude

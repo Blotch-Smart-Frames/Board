@@ -357,4 +357,234 @@ describe("roomsBooking", () => {
       expect(millis(booking("b1")["checkedInAt"])).toBe(NOW);
     });
   });
+
+  describe("meetings and Board tasks", () => {
+    const tasksOf = (boardId: string): Record<string, unknown>[] =>
+      db
+        .list(`boards/${boardId}/tasks`)
+        .map((path) => ({ id: path.split("/").pop(), ...(db.read(path) as Record<string, unknown>) }));
+
+    beforeEach(() => {
+      seedBooking("b1");
+      db.seed("boards/board1", {
+        title: "Product",
+        ownerId: "u-alice",
+        collaborators: ["u-bob"],
+        archivalListIds: ["done"],
+      });
+      db.seed("boards/board1/lists/done", { title: "Done", order: "a0" });
+      db.seed("boards/board1/lists/todo", { title: "To do", order: "a1" });
+      db.seed("boards/board1/lists/later", { title: "Later", order: "a2" });
+      db.seed("boards/board1/tasks/t1", { title: "Roadmap", listId: "todo", order: "a0", archive: false });
+      db.seed("boards/board1/tasks/t2", { title: "Hiring", listId: "todo", order: "a1", archive: false });
+      db.seed("boards/secret", { title: "Secret", ownerId: "u-owner", collaborators: [] });
+      db.seed("boards/bare", { title: "Bare", ownerId: "u-alice", collaborators: [] });
+    });
+
+    describe("setAgenda", () => {
+      const setAgenda = (agenda: unknown, bookingId = "b1") => ({
+        action: "setAgenda",
+        officeId: "o1",
+        bookingId,
+        agenda,
+      });
+      const agenda = (fields: Record<string, unknown> = {}) => ({
+        boardId: "board1",
+        taskIds: ["t2", "t1", "t2"],
+        showOnDisplay: true,
+        ...fields,
+      });
+
+      it("copies the tasks' titles onto the booking, and clears them", async () => {
+        await call(as("u-alice", setAgenda(agenda())));
+
+        expect(booking("b1")["agenda"]).toEqual({
+          boardId: "board1",
+          items: [
+            { taskId: "t2", title: "Hiring" },
+            { taskId: "t1", title: "Roadmap" },
+          ],
+          showOnDisplay: true,
+        });
+        expect(db.read(`${OFFICE}/rooms/r1`)?.["bookingSeq"]).toBe(1);
+
+        await call(as("u-alice", setAgenda(agenda({ taskIds: [], showOnDisplay: false }))));
+        expect(booking("b1")["agenda"]).toEqual({ boardId: "board1", items: [], showOnDisplay: false });
+        // An admin who can't open the board can still take it off the meeting.
+        await call(as("u-admin", setAgenda(null)));
+        expect(booking("b1")["agenda"]).toBeNull();
+      });
+
+      it("needs the organizer or an admin, and a meeting that isn't over", async () => {
+        await expectError(
+          call(as("u-bob", setAgenda(agenda()))),
+          "permission-denied",
+          "Only the person who booked the room, or an office admin, can change this booking.",
+        );
+        seedBooking("past", { start: Timestamp.fromMillis(NOW - 60 * MINUTE), end: Timestamp.fromMillis(NOW) });
+        await expectError(
+          call(as("u-alice", setAgenda(null, "past"))),
+          "failed-precondition",
+          "This meeting is already over.",
+        );
+        await expectError(
+          call(as("u-stranger", setAgenda(agenda()))),
+          "not-found",
+          "Office not found, or you're not one of its members.",
+        );
+      });
+
+      it("only takes tasks from a board the organizer can open", async () => {
+        const noBoard = "Board not found, or you're not one of its members.";
+        await expectError(call(as("u-alice", setAgenda(agenda({ boardId: "secret" })))), "not-found", noBoard);
+        await expectError(call(as("u-alice", setAgenda(agenda({ boardId: "missing" })))), "not-found", noBoard);
+        await expectError(
+          call(as("u-alice", setAgenda(agenda({ taskIds: ["t1", "gone"] })))),
+          "not-found",
+          "Some of those tasks aren't on the board any more.",
+        );
+        const many = Array.from({ length: 11 }, (_, index) => `t${index}`);
+        await expectError(
+          call(as("u-alice", setAgenda(agenda({ taskIds: many })))),
+          "invalid-argument",
+          "An agenda can have at most 10 tasks.",
+        );
+      });
+    });
+
+    describe("captureActionItems", () => {
+      const capture = (fields: Record<string, unknown> = {}) => ({
+        action: "captureActionItems",
+        officeId: "o1",
+        bookingId: "b1",
+        boardId: null,
+        list: null,
+        titles: ["  Send the notes ", "", "Book the venue"],
+        ...fields,
+      });
+
+      it("adds them to the agenda's board, at the bottom of its first list", async () => {
+        seedBooking("b1", {
+          agenda: { boardId: "board1", items: [], showOnDisplay: false },
+          status: "ended",
+        });
+        await call(as("u-bob", capture()));
+
+        const created = tasksOf("board1").filter((task) => task.id !== "t1" && task.id !== "t2");
+        expect(created).toHaveLength(2);
+        const [first, second] = created.sort((a, b) => String(a["order"]).localeCompare(String(b["order"])));
+        expect(first).toMatchObject({
+          title: "Send the notes",
+          listId: "todo",
+          archive: false,
+          createdBy: "u-bob",
+          description: "<p>An action item from “Planning” in Boardroom.</p>",
+        });
+        expect(String(first!["order"]) > "a1").toBe(true);
+        expect(second).toMatchObject({ title: "Book the venue", listId: "todo" });
+        expect(booking("b1")["actionItems"]).toEqual([
+          { boardId: "board1", taskId: first!.id, title: "Send the notes" },
+          { boardId: "board1", taskId: second!.id, title: "Book the venue" },
+        ]);
+
+        await call(as("u-alice", capture({ list: "later", titles: ["Follow up"] })));
+        expect(booking("b1")["actionItems"]).toHaveLength(3);
+        expect(tasksOf("board1").find((task) => task["title"] === "Follow up")).toMatchObject({ listId: "later" });
+      });
+
+      it("takes a board and a list by name, and names the meeting in each task", async () => {
+        seedBooking("b1", { title: "" });
+        await call(as("u-alice", capture({ boardId: "board1", list: "LATER", titles: ["<Ship it>"] })));
+        expect(tasksOf("board1").find((task) => task["title"] === "<Ship it>")).toMatchObject({
+          listId: "later",
+          description: "<p>An action item from “Untitled meeting” in Boardroom.</p>",
+        });
+      });
+
+      it("explains what it can't do", async () => {
+        await expectError(call(as("u-alice", capture())), "invalid-argument", "Pick a board to add the action items to.");
+        await expectError(call(as("u-alice", capture({ titles: [" "] }))), "invalid-argument", "Add at least one action item.");
+        await expectError(
+          call(as("u-alice", capture({ titles: ["x".repeat(501)] }))),
+          "invalid-argument",
+          "Keep each action item under 500 characters.",
+        );
+        await expectError(
+          call(as("u-alice", capture({ boardId: "board1", list: "Someday" }))),
+          "not-found",
+          'No list called "Someday" on that board.',
+        );
+        await expectError(
+          call(as("u-alice", capture({ boardId: "bare" }))),
+          "not-found",
+          "That board has no lists to add tasks to yet.",
+        );
+        await expectError(
+          call(as("u-alice", capture({ boardId: "secret" }))),
+          "not-found",
+          "Board not found, or you're not one of its members.",
+        );
+        await expectError(call(as("u-alice", capture({ bookingId: "gone" }))), "not-found", "Booking not found.");
+        seedBooking("cancelled", { status: "cancelled" });
+        await expectError(
+          call(as("u-alice", capture({ bookingId: "cancelled" }))),
+          "failed-precondition",
+          "This booking was cancelled.",
+        );
+        seedBooking("orphan", { roomId: "gone" });
+        await expectError(call(as("u-alice", capture({ bookingId: "orphan" }))), "not-found", "Room not found.");
+      });
+
+      it("keeps to the meeting's and the list's limits", async () => {
+        const items = Array.from({ length: 29 }, (_, index) => ({ boardId: "board1", taskId: `x${index}`, title: "x" }));
+        seedBooking("b1", { actionItems: items });
+        await expectError(
+          call(as("u-alice", capture({ boardId: "board1" }))),
+          "invalid-argument",
+          "A meeting can have at most 30 action items, and this one has 29.",
+        );
+
+        seedBooking("b1");
+        for (let index = 0; index < 17; index += 1) {
+          db.seed(`boards/board1/tasks/full${index}`, { title: "Busy", listId: "todo", order: `b${index}`, archive: false });
+        }
+        // 19 active tasks: room for one more.
+        await expectError(
+          call(as("u-alice", capture({ boardId: "board1" }))),
+          "failed-precondition",
+          'The list "To do" only has room for 1 more task (max 20 active tasks). Add fewer, or finish, archive or move some tasks first.',
+        );
+        db.seed("boards/board1/tasks/full17", { title: "Busy", listId: "todo", order: "c", archive: false });
+        await expectError(
+          call(as("u-alice", capture({ boardId: "board1" }))),
+          "failed-precondition",
+          'The list "To do" is full (max 20 active tasks). Finish, archive or move some tasks first.',
+        );
+        await call(as("u-alice", capture({ boardId: "board1", list: "Done" })));
+        expect(tasksOf("board1").filter((task) => task["listId"] === "done")).toEqual([
+          expect.objectContaining({ archive: true }),
+          expect.objectContaining({ archive: true }),
+        ]);
+      });
+
+      it("says how many fit when there's room for some", async () => {
+        for (let index = 0; index < 16; index += 1) {
+          db.seed(`boards/board1/tasks/full${index}`, { title: "Busy", listId: "todo", order: `b${index}`, archive: false });
+        }
+        await expectError(
+          call(as("u-alice", capture({ boardId: "board1", titles: ["a", "b", "c"] }))),
+          "failed-precondition",
+          'The list "To do" only has room for 2 more tasks (max 20 active tasks). Add fewer, or finish, archive or move some tasks first.',
+        );
+      });
+
+      it("rethrows failures that aren't about the list", async () => {
+        const failure = new Error("Firestore is down");
+        vi.spyOn(db, "batch").mockImplementationOnce(() => {
+          throw failure;
+        });
+        await expect(call(as("u-alice", capture({ boardId: "board1" })))).rejects.toBe(failure);
+      });
+    });
+  });
 });

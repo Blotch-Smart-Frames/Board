@@ -12,7 +12,6 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDropdownMenuImports } from '@spartan-ng/helm/dropdown-menu';
 import { HlmNavigationMenuImports } from '@spartan-ng/helm/navigation-menu';
 import { AuthStore } from '../../core/auth/auth.store';
-import { FEATURES } from '../../core/config/features';
 import { UserAvatar } from '../../shared/components/user-avatar/user-avatar';
 import { ThemeToggle } from '../theme-toggle/theme-toggle';
 
@@ -73,18 +72,16 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               Board
             </a>
           </li>
-          @if (features.rooms) {
-            <li hlmNavigationMenuItem>
-              <a
-                hlmNavigationMenuLink
-                routerLink="/rooms"
-                routerLinkActive="bg-accent text-accent-foreground"
-              >
-                <ng-icon name="lucideDoorOpen" />
-                Rooms
-              </a>
-            </li>
-          }
+          <li hlmNavigationMenuItem>
+            <a
+              hlmNavigationMenuLink
+              routerLink="/rooms"
+              routerLinkActive="bg-accent text-accent-foreground"
+            >
+              <ng-icon name="lucideDoorOpen" />
+              Rooms
+            </a>
+          </li>
         </ul>
       </nav>
 
@@ -128,7 +125,6 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
 })
 export class MainNav {
   protected readonly authStore = inject(AuthStore);
-  protected readonly features = inject(FEATURES);
 
   protected readonly isLoggingOut = signal(false);
 

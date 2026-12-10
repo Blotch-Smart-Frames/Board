@@ -445,6 +445,8 @@ describe('OfficeStore', () => {
       await store.endBooking('b1');
       await store.extendBooking('b1', NOW + 2 * HOUR);
       await store.checkIn('b1');
+      await store.setAgenda('b1', { boardId: 'board1', taskIds: ['t1'], showOnDisplay: true });
+      await store.captureActionItems('b1', { boardId: null, list: 'l1', titles: ['Ship it'] });
 
       expect(bookingService.send.mock.calls.map(([request]) => request)).toEqual([
         {
@@ -459,6 +461,20 @@ describe('OfficeStore', () => {
         { action: 'end', officeId: 'hq', bookingId: 'b1' },
         { action: 'extend', officeId: 'hq', bookingId: 'b1', end: NOW + 2 * HOUR },
         { action: 'checkIn', officeId: 'hq', bookingId: 'b1' },
+        {
+          action: 'setAgenda',
+          officeId: 'hq',
+          bookingId: 'b1',
+          agenda: { boardId: 'board1', taskIds: ['t1'], showOnDisplay: true },
+        },
+        {
+          action: 'captureActionItems',
+          officeId: 'hq',
+          bookingId: 'b1',
+          boardId: null,
+          list: 'l1',
+          titles: ['Ship it'],
+        },
       ]);
     });
 

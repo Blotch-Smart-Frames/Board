@@ -5,8 +5,16 @@ import {
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
-import { MAX_BOOKING_MINUTES, type OfficeRole } from "@blotch/model";
+import {
+  MAX_ACTION_ITEMS,
+  MAX_BOOKING_MINUTES,
+  type ActionItemsInput,
+  type AgendaInput,
+  type MeetingActionItem,
+  type OfficeRole,
+} from "@blotch/model";
 import { RoomsError } from "./errors";
+import { createActionItemTasks, resolveAgenda } from "./meeting-tasks";
 import {
   bookingsRef,
   requireMembership,
@@ -34,6 +42,7 @@ export const MAX_BOOKING_MS = MAX_BOOKING_MINUTES * MINUTE;
 const START_GRACE_MS = 5 * MINUTE;
 const MAX_ADVANCE_MS = 366 * 24 * 60 * MINUTE;
 const MAX_TITLE_LENGTH = 120;
+const MAX_ACTION_ITEM_LENGTH = 500;
 
 export type CreateBookingInput = {
   officeId: string;
@@ -41,6 +50,7 @@ export type CreateBookingInput = {
   title: string;
   start: number;
   end: number;
+  agenda?: AgendaInput | null;
 };
 
 export type BookingRef = { officeId: string; bookingId: string };
@@ -124,6 +134,7 @@ export async function createBooking(
     );
   }
   await requireMembership(db, input.officeId, actor.uid);
+  const agenda = input.agenda ? await resolveAgenda(db, actor.uid, input.agenda) : null;
 
   const room = roomRef(db, input.officeId, input.roomId);
   const booking = bookingsRef(db, input.officeId).doc();
@@ -145,6 +156,7 @@ export async function createBooking(
       checkInDeadline: checkIn.required ? Timestamp.fromMillis(deadline) : null,
       checkedInAt: null,
       endedAt: null,
+      ...(agenda && { agenda }),
       createdBy: actor.uid,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
@@ -298,4 +310,80 @@ export function checkInBooking(deps: BookingDeps, actor: UserActor, ref: Booking
     }
     return { checkedInAt: Timestamp.fromMillis(now), checkInDeadline: null };
   });
+}
+
+/**
+ * Sets the Board tasks a meeting is about, or clears them with null. Board
+ * keeps the agenda for meetings from Google Calendar too: it never goes there.
+ */
+export async function setAgenda(
+  deps: BookingDeps,
+  actor: UserActor,
+  ref: BookingRef & { agenda: AgendaInput | null },
+): Promise<string> {
+  await requireMembership(deps.db, ref.officeId, actor.uid);
+  const agenda = ref.agenda ? await resolveAgenda(deps.db, actor.uid, ref.agenda) : null;
+  return changeBooking(deps, actor, ref, (change) => {
+    requireOrganizerOrAdmin(actor, change);
+    if (change.booking.end.toMillis() <= change.now) {
+      throw new RoomsError("failed-precondition", "This meeting is already over.");
+    }
+    return { agenda };
+  });
+}
+
+/**
+ * Adds a meeting's action items to a board as new tasks, and lists them on
+ * the booking. Anyone in the office who can open the board can, during or
+ * after the meeting as well as before.
+ */
+export async function captureActionItems(
+  deps: BookingDeps,
+  actor: UserActor,
+  ref: BookingRef & ActionItemsInput,
+): Promise<MeetingActionItem[]> {
+  const { db } = deps;
+  const titles = ref.titles.map((title) => title.trim()).filter(Boolean);
+  if (titles.length === 0) {
+    throw new RoomsError("invalid-argument", "Add at least one action item.");
+  }
+  if (titles.some((title) => title.length > MAX_ACTION_ITEM_LENGTH)) {
+    throw new RoomsError(
+      "invalid-argument",
+      `Keep each action item under ${MAX_ACTION_ITEM_LENGTH} characters.`,
+    );
+  }
+  await requireMembership(db, ref.officeId, actor.uid);
+
+  const bookingRef = bookingsRef(db, ref.officeId).doc(ref.bookingId);
+  const booking = (await bookingRef.get()).data() as BookingDoc | undefined;
+  if (!booking) throw new RoomsError("not-found", "Booking not found.");
+  if (booking.status === "cancelled" || booking.status === "released") {
+    throw new RoomsError("failed-precondition", `This booking was ${booking.status}.`);
+  }
+  const room = (await roomRef(db, ref.officeId, booking.roomId).get()).data() as RoomDoc | undefined;
+  if (!room) throw new RoomsError("not-found", "Room not found.");
+  const existing = booking.actionItems?.length ?? 0;
+  if (existing + titles.length > MAX_ACTION_ITEMS) {
+    throw new RoomsError(
+      "invalid-argument",
+      `A meeting can have at most ${MAX_ACTION_ITEMS} action items, and this one has ${existing}.`,
+    );
+  }
+  const boardId = ref.boardId ?? booking.agenda?.boardId;
+  if (!boardId) {
+    throw new RoomsError("invalid-argument", "Pick a board to add the action items to.");
+  }
+
+  const items = await createActionItemTasks(db, actor.uid, {
+    boardId,
+    list: ref.list,
+    titles,
+    meeting: { title: booking.title, roomName: room.name },
+  });
+  await bookingRef.update({
+    actionItems: FieldValue.arrayUnion(...items),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return items;
 }

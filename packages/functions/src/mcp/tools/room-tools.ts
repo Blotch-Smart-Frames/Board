@@ -3,20 +3,25 @@ import { Timestamp } from "firebase-admin/firestore";
 import {
   dayKeyAt,
   dayKeyBounds,
+  MAX_ACTION_ITEMS,
+  MAX_AGENDA_TASKS,
   officeRoleOf,
   parseDayKey,
   ROOM_AMENITIES,
   roomStateAt,
   zonedParts,
   zonedTimeToUtc,
+  type AgendaInput,
   type User,
 } from "@blotch/model";
 import { z } from "zod";
 import { compareOrder } from "../../util/ordering";
 import {
   cancelBooking,
+  captureActionItems,
   createBooking,
   MAX_BOOKING_MS,
+  setAgenda,
   type UserActor,
 } from "../../rooms/booking-service";
 import {
@@ -28,6 +33,7 @@ import {
   type RoomDoc,
 } from "../../rooms/room-data";
 import { ToolError } from "../board-data";
+import { boardUrl } from "../format";
 import { READ_ONLY, WRITE, runTool, type ToolContext } from "./shared";
 
 type OfficeEntry = { id: string; office: OfficeDoc };
@@ -43,6 +49,19 @@ const officeIdField = z
   .min(1)
   .describe("Office id, from list_offices. Optional when you belong to one office.");
 const roomField = z.string().min(1).describe("Room name or id, from list_rooms or find_free_room.");
+const bookingIdField = z
+  .string()
+  .min(1)
+  .describe("Booking id, from get_room_schedule or book_room.");
+const taskIdsField = z
+  .array(z.string().min(1))
+  .max(MAX_AGENDA_TASKS)
+  .describe(`Task ids from the board, in the order to discuss them. At most ${MAX_AGENDA_TASKS}.`);
+const showOnDisplayField = z
+  .boolean()
+  .describe(
+    "Show the agenda's task titles on the room's door displays, if the room shows meeting titles. Defaults to false.",
+  );
 const timeField = z
   .string()
   .min(1)
@@ -111,7 +130,24 @@ function summarizeBooking(booking: BookingEntry, timeZone: string, rooms?: RoomE
     status: booking.status,
     ...(booking.source === "google" && { fromGoogleCalendar: true }),
     ...(booking.checkedInAt && { checkedIn: true }),
+    ...(booking.agenda && {
+      agenda: {
+        boardId: booking.agenda.boardId,
+        tasks: booking.agenda.items,
+        showOnDisplay: booking.agenda.showOnDisplay,
+      },
+    }),
+    ...(booking.actionItems && booking.actionItems.length > 0 && { actionItems: booking.actionItems }),
   };
+}
+
+/** The agenda a tool's arguments ask for, or null for none. */
+function agendaFrom(args: { boardId?: string; taskIds?: string[]; showOnDisplay?: boolean }): AgendaInput | null {
+  if (!args.boardId) {
+    if (args.taskIds?.length) throw new ToolError("taskIds need a boardId: the board the tasks are on.");
+    return null;
+  }
+  return { boardId: args.boardId, taskIds: args.taskIds ?? [], showOnDisplay: args.showOnDisplay ?? false };
 }
 
 export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
@@ -349,13 +385,20 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Book a meeting room",
       description:
-        "Book a meeting room for the signed-in user. Fails if the room is taken for any of the time. Bookings are up to 12 hours, up to a year ahead.",
+        "Book a meeting room for the signed-in user. Fails if the room is taken for any of the time. Bookings are up to 12 hours, up to a year ahead. Optionally give the meeting an agenda of tasks from one board.",
       inputSchema: z.object({
         officeId: officeIdField.optional(),
         room: roomField,
         start: timeField,
         end: timeField,
         title: z.string().max(120).optional().describe("What the meeting is, shown to the office."),
+        boardId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("A board whose tasks the meeting is about. Action items go there by default."),
+        taskIds: taskIdsField.optional(),
+        showAgendaOnDisplay: showOnDisplayField.optional(),
       }),
       annotations: WRITE,
     },
@@ -366,12 +409,14 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
         const room = findRoom(rooms, args.room);
         const start = parseTime(args.start, "start", office.timeZone);
         const end = parseTime(args.end, "end", office.timeZone);
+        const agenda = agendaFrom({ ...args, showOnDisplay: args.showAgendaOnDisplay });
         const bookingId = await createBooking({ db, now: ctx.now }, await actor(), {
           officeId,
           roomId: room.id,
           title: args.title ?? "",
           start,
           end,
+          agenda,
         });
         const booking = (await bookingsRef(db, officeId).doc(bookingId).get()).data() as BookingDoc;
         return {
@@ -390,7 +435,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
         "Cancel a meeting room booking that hasn't started. Only the person who booked it, or an office admin, can. Meetings from Google Calendar are cancelled there.",
       inputSchema: z.object({
         officeId: officeIdField.optional(),
-        bookingId: z.string().min(1).describe("Booking id, from get_room_schedule or book_room."),
+        bookingId: bookingIdField,
       }),
       annotations: { ...WRITE, destructiveHint: true },
     },
@@ -409,6 +454,77 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
             rooms,
           ),
         };
+      }),
+  );
+
+  /** A booking after a change, as tools report it. */
+  async function bookingAfter(officeId: string, bookingId: string, timeZone: string) {
+    const [booking, rooms] = await Promise.all([
+      bookingsRef(db, officeId).doc(bookingId).get(),
+      loadRooms(officeId),
+    ]);
+    return summarizeBooking({ id: bookingId, ...(booking.data() as BookingDoc) }, timeZone, rooms);
+  }
+
+  server.registerTool(
+    "set_meeting_agenda",
+    {
+      title: "Set a meeting's agenda",
+      description:
+        "Set the Board tasks a booked meeting is about, replacing any agenda it has, or clear it by leaving out boardId. Only the person who booked it, or an office admin, can, before the meeting ends. Everyone in the office can see the agenda's task titles.",
+      inputSchema: z.object({
+        officeId: officeIdField.optional(),
+        bookingId: bookingIdField,
+        boardId: z.string().min(1).optional().describe("The board the tasks are on. Leave out to clear the agenda."),
+        taskIds: taskIdsField.optional(),
+        showOnDisplay: showOnDisplayField.optional(),
+      }),
+      annotations: WRITE,
+    },
+    (args) =>
+      runTool("set_meeting_agenda", async () => {
+        const { id: officeId, office } = await oneOffice(args.officeId);
+        const agenda = agendaFrom(args);
+        await setAgenda({ db, now: ctx.now }, await actor(), { officeId, bookingId: args.bookingId, agenda });
+        return { booking: await bookingAfter(officeId, args.bookingId, office.timeZone) };
+      }),
+  );
+
+  server.registerTool(
+    "add_meeting_action_items",
+    {
+      title: "Add a meeting's action items",
+      description:
+        "Add action items from a meeting to a board as new tasks, at the bottom of a list, and list them on the booking. Works before, during and after the meeting. Non-archival lists hold at most 20 active tasks.",
+      inputSchema: z.object({
+        officeId: officeIdField.optional(),
+        bookingId: bookingIdField,
+        items: z
+          .array(z.string().trim().min(1).max(500))
+          .min(1)
+          .max(MAX_ACTION_ITEMS)
+          .describe("One task title per action item."),
+        boardId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Board to add them to. Defaults to the board of the meeting's agenda."),
+        list: z.string().min(1).optional().describe("List name or id. Defaults to the board's first list."),
+      }),
+      annotations: WRITE,
+    },
+    (args) =>
+      runTool("add_meeting_action_items", async () => {
+        const { id: officeId } = await oneOffice(args.officeId);
+        const added = await captureActionItems({ db, now: ctx.now }, await actor(), {
+          officeId,
+          bookingId: args.bookingId,
+          boardId: args.boardId ?? null,
+          list: args.list ?? null,
+          titles: args.items,
+        });
+        const boardId = added[0]!.boardId;
+        return { added, boardId, url: boardUrl(appUrl, boardId) };
       }),
   );
 }

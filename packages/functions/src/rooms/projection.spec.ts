@@ -38,6 +38,7 @@ const publicBooking = (start: number, end: number, extra: Partial<PublicBooking>
   organizer: null,
   checkedIn: false,
   checkInDeadline: null,
+  agenda: [],
   ...extra,
 });
 
@@ -51,9 +52,24 @@ describe("toPublicBooking", () => {
       organizer: "Alice",
       checkedIn: true,
       checkInDeadline: NOW + 10 * MINUTE,
+      agenda: [],
     });
     expect(toPublicBooking(held, "organizer")).toMatchObject({ title: null, organizer: "Alice" });
     expect(toPublicBooking(held, "busy")).toMatchObject({ title: null, organizer: null });
+  });
+
+  it("shows the agenda only where titles show and the organizer chose to", () => {
+    const items = [
+      { taskId: "t1", title: "Roadmap" },
+      { taskId: "t2", title: "Hiring" },
+    ];
+    const shown = booking(NOW, NOW + HOUR, { agenda: { boardId: "b1", items, showOnDisplay: true } });
+    const kept = booking(NOW, NOW + HOUR, { agenda: { boardId: "b1", items, showOnDisplay: false } });
+
+    expect(toPublicBooking(shown, "full").agenda).toEqual(["Roadmap", "Hiring"]);
+    expect(toPublicBooking(shown, "organizer").agenda).toEqual([]);
+    expect(toPublicBooking(kept, "full").agenda).toEqual([]);
+    expect(toPublicBooking(booking(NOW, NOW + HOUR, { agenda: null }), "full").agenda).toEqual([]);
   });
 
   it("never shows the organizer's email, and shows an empty title as none", () => {

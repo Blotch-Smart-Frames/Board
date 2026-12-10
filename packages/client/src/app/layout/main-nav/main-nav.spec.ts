@@ -3,7 +3,6 @@ import { provideRouter } from '@angular/router';
 import { render, screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { AuthStore } from '../../core/auth/auth.store';
-import { FEATURES } from '../../core/config/features';
 import { MainNav } from './main-nav';
 
 function setup(
@@ -33,15 +32,6 @@ describe('MainNav', () => {
     expect(screen.getByRole('link', { name: /agenda/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^board$/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /rooms/i })).toHaveAttribute('href', '/rooms');
-  });
-
-  it('hides Rooms while the feature is switched off', async () => {
-    const { providers } = setup(null);
-    await render(MainNav, {
-      providers: [...providers, { provide: FEATURES, useValue: { rooms: false } }],
-    });
-
-    expect(screen.queryByRole('link', { name: /rooms/i })).not.toBeInTheDocument();
   });
 
   it('does not render the account menu when the user is signed out', async () => {
