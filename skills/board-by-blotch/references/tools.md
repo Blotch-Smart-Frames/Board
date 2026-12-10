@@ -218,7 +218,7 @@ Sets the tasks a meeting is about, replacing its agenda, or clears it when `boar
 Adds a meeting's action items to a board as new tasks, at the bottom of a list, and lists them on the booking. Works before, during and after the meeting.
 
 - `bookingId`
-- `items`: one task title for each action item, up to 30.
+- `items`: one task title for each action item. A meeting has at most 30 action items in all, counting ones added before.
 - `boardId` _optional_: default the board of the meeting's agenda.
 - `list` _optional_: default the board's first list that isn't archival.
 - `officeId` _optional_

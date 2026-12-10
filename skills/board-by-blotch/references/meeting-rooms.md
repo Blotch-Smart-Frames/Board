@@ -49,6 +49,6 @@ An office admin connects a Google account to the office in the app, and links ea
 ## Agendas and action items
 
 - **An agenda** is up to 10 tasks from one board, in the order to discuss them. Only the person who booked the meeting, or an office admin, can set it, until the meeting ends. Everyone in the office can see the tasks' titles, and the door display shows them only if the organizer turned that on (`showOnDisplay`) and the room shows meeting titles.
-- **Action items** become new tasks on a board, up to 30 at a time: by default on the agenda's board, at the bottom of its first list that isn't archival. The 20-task limit of a list applies. They're also listed on the booking, so the meeting keeps a record of what came out of it.
+- **Action items** become new tasks on a board, up to 30 for each meeting: by default on the agenda's board, at the bottom of its first list that isn't archival. The 20-task limit of a list applies. They're also listed on the booking, so the meeting keeps a record of what came out of it.
 
 Both check that the user can open the board.
