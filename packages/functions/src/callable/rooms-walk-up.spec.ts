@@ -315,6 +315,15 @@ describe("roomsWalkUp", () => {
       });
     });
 
+    it("won't extend a walk-up meeting past the longest a booking can be", async () => {
+      seedBooking("b1", -(12 * 60 - 10), 5, { source: "walk-up" });
+      await expect(call(request({ action: "extend", bookingId: "b1" }))).rejects.toMatchObject({
+        code: "invalid-argument",
+        message: "A booking can be at most 12 hours long.",
+      });
+      expect(millis(booking("b1")["end"])).toBe(NOW + 5 * MINUTE);
+    });
+
     it("won't extend into the next meeting", async () => {
       seedBooking("b1", -10, 20, { source: "walk-up" });
       seedBooking("next", 25, 60);

@@ -5,6 +5,7 @@ import {
   type Transaction,
 } from "firebase-admin/firestore";
 import {
+  MAX_BOOKING_MINUTES,
   WALK_UP_MINUTES,
   officeRoleOf,
   roomStateAt,
@@ -286,6 +287,14 @@ export function walkUpExtend(deps: WalkUpDeps, link: DoorLink & { bookingId: str
       throw new RoomsError(
         "failed-precondition",
         `At the door, a booking can run at most ${room.walkUp.maxMinutes} minutes from now.`,
+      );
+    }
+    // The door's limit counts from now, so extending again and again could pass the longest a
+    // booking can be, after which the room's queries no longer see it and the room looks free.
+    if (newEnd - booking.start.toMillis() > MAX_BOOKING_MS) {
+      throw new RoomsError(
+        "invalid-argument",
+        `A booking can be at most ${MAX_BOOKING_MINUTES / 60} hours long.`,
       );
     }
     if (await hasClash(tx, deps.db, link.officeId, link.roomId, end, newEnd, link.bookingId)) {
