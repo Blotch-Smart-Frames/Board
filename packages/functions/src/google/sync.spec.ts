@@ -537,19 +537,23 @@ describe("removeGoogleBookings", () => {
 });
 
 describe("commitWrites", () => {
-  it("writes in batches Firestore accepts, and counts the change on the room once", async () => {
-    const firestore = db.asFirestore();
-    const writes = Array.from({ length: 401 }, (_, i) => ({
-      ref: firestore.doc(`offices/o1/bookings/x${i}`),
+  const firestore = () => db.asFirestore();
+  const creates = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ref: firestore().doc(`offices/o1/bookings/x${i}`),
       data: { title: `T${i}` },
       create: true,
     }));
-    const batch = vi.spyOn(firestore, "batch");
 
-    await commitWrites(firestore, ROOM, writes);
-
-    expect(batch).toHaveBeenCalledTimes(2);
+  it("writes in batches Firestore accepts", async () => {
+    await commitWrites(firestore(), ROOM, creates(401));
     expect(bookings()).toHaveLength(401);
+  });
+
+  it("counts the change on the room in every batch, so displays refresh even if a later one fails", async () => {
+    const missing = { ref: firestore().doc("offices/o1/bookings/missing"), data: { title: "T" } };
+    await expect(commitWrites(firestore(), ROOM, [...creates(400), missing])).rejects.toThrow("No document");
+    expect(bookings()).toHaveLength(400);
     expect(db.read("offices/o1/rooms/r1")?.["bookingSeq"]).toBe(1);
   });
 });

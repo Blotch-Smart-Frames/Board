@@ -129,7 +129,10 @@ export function closeFields(booking: BookingDoc, now: number): Record<string, un
     : { status: "ended", end: at, endedAt: at, checkInDeadline: null };
 }
 
-/** Writes in batches, and counts the change on the room so its displays refresh. */
+/**
+ * Writes in batches, each counting the change on the room so its displays
+ * refresh, even if a later batch fails.
+ */
 export async function commitWrites(db: Firestore, room: RoomRef, writes: Write[]): Promise<void> {
   if (writes.length === 0) return;
   for (let i = 0; i < writes.length; i += BATCH_SIZE) {
@@ -143,9 +146,7 @@ export async function commitWrites(db: Firestore, room: RoomRef, writes: Write[]
       if (write.create) batch.set(write.ref, stamped);
       else batch.update(write.ref, stamped);
     }
-    if (i + BATCH_SIZE >= writes.length) {
-      batch.update(roomRef(db, room.officeId, room.roomId), { bookingSeq: FieldValue.increment(1) });
-    }
+    batch.update(roomRef(db, room.officeId, room.roomId), { bookingSeq: FieldValue.increment(1) });
     await batch.commit();
   }
 }
