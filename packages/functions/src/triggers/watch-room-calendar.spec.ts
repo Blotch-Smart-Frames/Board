@@ -103,6 +103,41 @@ describe("watchRoomCalendar", () => {
     expect(logger.info).toHaveBeenLastCalledWith("Room calendar linked", { ...ROOM, removed: 1, released: 1 });
   });
 
+  it("takes bookings off every calendar the room left, even one whose change it skipped as out of date", async () => {
+    const THIRD: RoomCalendarLink = { id: "third@example.com", name: "Third", access: "writer" };
+    const kept = { calendarId: THIRD.id, eventId: "kept" };
+    const linked = () => {
+      google.addEvent(CALENDAR_ID, { id: "board-event" });
+      db.seed("offices/o1/bookings/b1", bookingDoc({ google: { calendarId: CALENDAR_ID, eventId: "board-event" } }));
+      db.seed("offices/o1/bookings/g1", bookingDoc({ source: "google", google: { calendarId: CALENDAR_ID, eventId: "e" } }));
+      db.seed("offices/o1/bookings/b3", bookingDoc({ google: kept }));
+      db.seed("offices/o1/bookings/g3", bookingDoc({ source: "google", google: kept }));
+    };
+    const leftOnlyThird = () => {
+      expect(google.event(CALENDAR_ID, "board-event")?.status).toBe("cancelled");
+      expect(db.read("offices/o1/bookings/b1")?.["google"]).toBeNull();
+      expect(db.read("offices/o1/bookings/g1")).toBeUndefined();
+      expect(db.read("offices/o1/bookings/b3")?.["google"]).toEqual(kept);
+      expect(db.read("offices/o1/bookings/g3")).toBeDefined();
+    };
+    await change(room(null), room(writableCalendar));
+
+    // Moved to OTHER, then to THIRD, before the move to OTHER was handled: that change does nothing.
+    linked();
+    db.seed(ROOM_PATH, room(THIRD));
+    await runWatchRoomCalendar(ROOM, room(writableCalendar), room(OTHER), { enqueueSync });
+    expect(db.read("offices/o1/bookings/b1")?.["google"]).toEqual({ calendarId: CALENDAR_ID, eventId: "board-event" });
+    await change(room(OTHER), room(THIRD));
+    leftOnlyThird();
+
+    // The same when the skipped change unlinked the room.
+    linked();
+    db.seed(ROOM_PATH, room(THIRD));
+    await runWatchRoomCalendar(ROOM, room(writableCalendar), room(null), { enqueueSync });
+    await change(room(null), room(THIRD));
+    leftOnlyThird();
+  });
+
   it("moves a Board booking off the old calendar even when Google won't remove its event", async () => {
     await change(room(null), room(writableCalendar));
     db.seed("offices/o1/bookings/b1", bookingDoc({ google: { calendarId: CALENDAR_ID, eventId: "board-event" } }));

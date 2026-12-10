@@ -41,9 +41,10 @@ export async function runWatchRoomCalendar(
 
   const state = (await ref.get()).data() as CalendarSyncDoc | undefined;
   if (state?.channel) await stopWatch(google, room.officeId, state.channel);
+  // Whatever calendar they came from, even one a skipped change left: the room uses only this one now.
   // A deleted room's bookings go with it (see cleanupDeletedRoom).
-  const removed = was && after ? await removeGoogleBookings(google.db, room, now) : 0;
-  const released = was && after ? await releaseBoardEvents(google, room, was, now) : 0;
+  const removed = after ? await removeGoogleBookings(google.db, room, now, calendarId) : 0;
+  const released = after ? await releaseBoardEvents(google, room, calendarId, now) : 0;
   const settled = await google.db.runTransaction(async (tx) => {
     if (!stillLinked(await tx.get(current))) return false;
     if (!calendarId) tx.delete(ref);

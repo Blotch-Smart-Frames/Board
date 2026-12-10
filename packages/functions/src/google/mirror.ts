@@ -112,15 +112,17 @@ export async function mirrorBooking(
 }
 
 /**
- * Takes a room's Board bookings off a calendar it no longer uses. Ones still
- * to come or under way leave that calendar and lose their link, so the
- * room's next sync puts them on its new calendar, if it has one. Returns how
- * many it took off.
+ * Takes a room's Board bookings off every calendar but `keep`, the one it
+ * uses now. Ones still to come or under way leave the calendar they're on
+ * and lose their link, so the room's next sync puts them on its calendar, if
+ * it has one. Every calendar, not just the last one: when changes arrive out
+ * of order, one the room moved on from skips its share (see
+ * runWatchRoomCalendar). Returns how many it took off.
  */
 export async function releaseBoardEvents(
   deps: GoogleDeps,
   room: RoomRef,
-  calendarId: string,
+  keep: string | null,
   now: number,
 ): Promise<number> {
   const stored = await bookingsRef(deps.db, room.officeId)
@@ -129,13 +131,20 @@ export async function releaseBoardEvents(
     .get();
   const linked = stored.docs.filter((doc) => {
     const booking = doc.data() as BookingDoc;
-    return booking.status === "confirmed" && booking.end.toMillis() > now && booking.google?.calendarId === calendarId;
+    return (
+      booking.source !== "google" &&
+      booking.status === "confirmed" &&
+      booking.end.toMillis() > now &&
+      !!booking.google &&
+      booking.google.calendarId !== keep
+    );
   });
   let client: Promise<CalendarClient> | undefined;
   for (const doc of linked) {
+    const { calendarId, eventId } = (doc.data() as BookingDoc).google!;
     try {
       client ??= googleAccessToken(deps, room.officeId).then((token) => createCalendarClient(deps.fetch, token));
-      await (await client).deleteEvent(calendarId, (doc.data() as BookingDoc).google!.eventId);
+      await (await client).deleteEvent(calendarId, eventId);
     } catch (error) {
       // It stays on the old calendar, but the booking still moves to the new one.
       logger.warn("Couldn't take a booking off a room's old calendar", { ...room, bookingId: doc.id, error });

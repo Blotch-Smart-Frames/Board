@@ -507,9 +507,17 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
 
 /**
  * Takes a room's `google` bookings away once it stops using a calendar:
- * ones still to come are deleted, and one under way ends now.
+ * ones still to come are deleted, and one under way ends now. Given `keep`,
+ * the calendar the room uses now, it leaves that calendar's alone and takes
+ * every other one's, including those of a calendar whose change was skipped
+ * as out of date (see runWatchRoomCalendar).
  */
-export async function removeGoogleBookings(db: Firestore, room: RoomRef, now: number): Promise<number> {
+export async function removeGoogleBookings(
+  db: Firestore,
+  room: RoomRef,
+  now: number,
+  keep?: string | null,
+): Promise<number> {
   const stored = await bookingsRef(db, room.officeId)
     .where("roomId", "==", room.roomId)
     .where("start", ">=", Timestamp.fromMillis(now - MAX_BOOKING_MS))
@@ -518,6 +526,7 @@ export async function removeGoogleBookings(db: Firestore, room: RoomRef, now: nu
   for (const doc of stored.docs) {
     const booking = doc.data() as BookingDoc;
     if (booking.source !== "google" || booking.end.toMillis() <= now) continue;
+    if (keep !== undefined && booking.google?.calendarId === keep) continue;
     if (booking.start.toMillis() > now) writes.push({ ref: doc.ref, remove: true });
     else if (booking.status === "confirmed") writes.push({ ref: doc.ref, data: closeFields(booking, now)! });
   }
