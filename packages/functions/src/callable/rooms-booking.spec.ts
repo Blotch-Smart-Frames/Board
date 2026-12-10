@@ -622,6 +622,16 @@ describe("roomsBooking", () => {
         expect(tasksOf("board1").find((task) => task["title"] === "One more")).toBeUndefined();
       });
 
+      it("takes back the tasks of a capture it couldn't record", async () => {
+        seedBooking("b1");
+        const failure = new Error("Firestore is down");
+        vi.spyOn(db, "runTransaction").mockRejectedValueOnce(failure);
+
+        await expect(call(as("u-alice", capture({ boardId: "board1", titles: ["Lost"] })))).rejects.toBe(failure);
+        expect(booking("b1")["actionItems"] ?? []).toHaveLength(0);
+        expect(tasksOf("board1").find((task) => task["title"] === "Lost")).toBeUndefined();
+      });
+
       it("says how many fit when there's room for some", async () => {
         for (let index = 0; index < 16; index += 1) {
           db.seed(`boards/board1/tasks/full${index}`, { title: "Busy", listId: "todo", order: `b${index}`, archive: false });

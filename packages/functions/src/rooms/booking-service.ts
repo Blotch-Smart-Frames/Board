@@ -385,18 +385,25 @@ export async function captureActionItems(
     meeting: { title: booking.title, roomName: room.name },
   });
   // Checked again as the items are recorded: two captures that both read the
-  // meeting with room for one more would otherwise both fit. The one that
-  // loses takes its new tasks away again.
-  const full = await db.runTransaction(async (tx) => {
-    const latest = (await tx.get(bookingRef)).data() as BookingDoc | undefined;
-    const count = latest?.actionItems?.length ?? 0;
-    if (count + items.length > MAX_ACTION_ITEMS) return count;
-    tx.update(bookingRef, {
-      actionItems: FieldValue.arrayUnion(...items),
-      updatedAt: FieldValue.serverTimestamp(),
+  // meeting with room for one more would otherwise both fit. A capture that
+  // can't be recorded, because it lost that race or for any other reason,
+  // takes its new tasks away again.
+  let full: number | null;
+  try {
+    full = await db.runTransaction(async (tx) => {
+      const latest = (await tx.get(bookingRef)).data() as BookingDoc | undefined;
+      const count = latest?.actionItems?.length ?? 0;
+      if (count + items.length > MAX_ACTION_ITEMS) return count;
+      tx.update(bookingRef, {
+        actionItems: FieldValue.arrayUnion(...items),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return null;
     });
-    return null;
-  });
+  } catch (error) {
+    await removeActionItemTasks(db, items);
+    throw error;
+  }
   if (full !== null) {
     await removeActionItemTasks(db, items);
     throw tooManyActionItems(full);
