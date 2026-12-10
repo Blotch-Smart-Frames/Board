@@ -14,6 +14,9 @@
       "dependsOn": [],
       "outputs": ["coverage/**"]
     },
+    "test:rules": {
+      "cache": false
+    },
     "lint": {
       "outputs": []
     },

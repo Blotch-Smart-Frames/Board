@@ -1,0 +1,154 @@
+import { TestBed } from '@angular/core/testing';
+import {
+  addDoc,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import { FIRESTORE_DB } from '../firebase/firebase.config';
+import { OfficeService } from './office.service';
+
+vi.mock('firebase/firestore', () => ({
+  collection: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
+  doc: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
+  addDoc: vi.fn(),
+  updateDoc: vi.fn(),
+  deleteDoc: vi.fn(),
+  serverTimestamp: vi.fn(() => 'NOW'),
+  arrayUnion: vi.fn((value: string) => ({ union: value })),
+  arrayRemove: vi.fn((value: string) => ({ remove: value })),
+  writeBatch: vi.fn(),
+}));
+
+describe('OfficeService', () => {
+  let service: OfficeService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    TestBed.configureTestingModule({ providers: [{ provide: FIRESTORE_DB, useValue: {} }] });
+    service = TestBed.inject(OfficeService);
+  });
+
+  it('creates an office with the creator as its only member', async () => {
+    vi.mocked(addDoc).mockResolvedValue({ id: 'office-1' } as never);
+
+    const id = await service.createOffice({ name: 'HQ', timeZone: 'Europe/London' }, 'u1');
+
+    expect(id).toBe('office-1');
+    expect(collection).toHaveBeenCalledWith(expect.anything(), 'offices');
+    expect(addDoc).toHaveBeenCalledWith(
+      { path: 'offices' },
+      {
+        name: 'HQ',
+        timeZone: 'Europe/London',
+        ownerId: 'u1',
+        memberIds: ['u1'],
+        adminIds: [],
+        createdAt: 'NOW',
+        updatedAt: 'NOW',
+      },
+    );
+  });
+
+  it('updates an office', async () => {
+    await service.updateOffice('office-1', { name: 'Head office' });
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: 'offices/office-1' },
+      { name: 'Head office', updatedAt: 'NOW' },
+    );
+  });
+
+  it('deletes an office and retires its id in one batch', async () => {
+    const batch = { delete: vi.fn(), set: vi.fn(), commit: vi.fn().mockResolvedValue(undefined) };
+    vi.mocked(writeBatch).mockReturnValue(batch as never);
+
+    await service.deleteOffice('office-1');
+
+    expect(batch.delete).toHaveBeenCalledWith({ path: 'offices/office-1' });
+    expect(batch.set).toHaveBeenCalledWith(
+      { path: 'deletedOffices/office-1' },
+      { deletedAt: 'NOW' },
+    );
+    expect(batch.commit).toHaveBeenCalled();
+    expect(deleteDoc).not.toHaveBeenCalled();
+  });
+
+  it('adds a member', async () => {
+    await service.addMember('office-1', 'u2');
+
+    expect(arrayUnion).toHaveBeenCalledWith('u2');
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: 'offices/office-1' },
+      { memberIds: { union: 'u2' }, updatedAt: 'NOW' },
+    );
+  });
+
+  it('removes a member along with any admin role', async () => {
+    await service.removeMember('office-1', 'u2');
+
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: 'offices/office-1' },
+      { memberIds: { remove: 'u2' }, adminIds: { remove: 'u2' }, updatedAt: 'NOW' },
+    );
+  });
+
+  it('grants and revokes the admin role', async () => {
+    await service.setAdmin('office-1', 'u2', true);
+    await service.setAdmin('office-1', 'u2', false);
+
+    expect(updateDoc).toHaveBeenNthCalledWith(
+      1,
+      { path: 'offices/office-1' },
+      { adminIds: { union: 'u2' }, updatedAt: 'NOW' },
+    );
+    expect(updateDoc).toHaveBeenNthCalledWith(
+      2,
+      { path: 'offices/office-1' },
+      { adminIds: { remove: 'u2' }, updatedAt: 'NOW' },
+    );
+    expect(arrayRemove).toHaveBeenCalledWith('u2');
+  });
+
+  it('creates a room with the default privacy, check-in and walk-up policies', async () => {
+    vi.mocked(addDoc).mockResolvedValue({ id: 'room-1' } as never);
+
+    const id = await service.createRoom(
+      'office-1',
+      { name: 'Boardroom', capacity: 8, floor: null, amenities: ['display'] },
+      'a0',
+    );
+
+    expect(id).toBe('room-1');
+    expect(addDoc).toHaveBeenCalledWith(
+      { path: 'offices/office-1/rooms' },
+      {
+        name: 'Boardroom',
+        capacity: 8,
+        floor: null,
+        amenities: ['display'],
+        order: 'a0',
+        privacy: 'organizer',
+        checkIn: { required: false, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
+        walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },
+        createdAt: 'NOW',
+        updatedAt: 'NOW',
+      },
+    );
+  });
+
+  it('updates and deletes a room', async () => {
+    await service.updateRoom('office-1', 'room-1', { capacity: 4 });
+    await service.deleteRoom('office-1', 'room-1');
+
+    expect(doc).toHaveBeenCalledWith(expect.anything(), 'offices', 'office-1', 'rooms', 'room-1');
+    expect(updateDoc).toHaveBeenCalledWith(
+      { path: 'offices/office-1/rooms/room-1' },
+      { capacity: 4, updatedAt: 'NOW' },
+    );
+    expect(deleteDoc).toHaveBeenCalledWith({ path: 'offices/office-1/rooms/room-1' });
+  });
+});

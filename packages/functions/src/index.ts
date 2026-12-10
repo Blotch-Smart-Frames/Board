@@ -9,3 +9,4 @@ export {
 export { mcp } from "./http/mcp";
 export { escalatePastDue } from "./scheduled/escalate-past-due";
 export { cleanupDeletedBoard } from "./triggers/cleanup-deleted-board";
+export { cleanupDeletedOffice } from "./triggers/cleanup-deleted-office";

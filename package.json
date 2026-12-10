@@ -15,6 +15,7 @@
     "test:ci:coverage": "turbo run test:ci:coverage",
     "build:functions": "turbo run build --filter=@blotch/board-functions",
     "test:functions": "turbo run test --filter=@blotch/board-functions",
+    "test:rules": "turbo run test:rules",
     "deploy:functions": "npm run build:functions && firebase deploy --only functions",
     "lint": "turbo run lint",
     "format": "turbo run format",

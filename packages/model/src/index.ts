@@ -295,3 +295,5 @@ export type DecideMcpConnectRequestResult = {
   /** Where to send the browser next: the MCP client's redirect URI with a code or an error. */
   redirectUrl: string;
 };
+
+export * from './rooms';

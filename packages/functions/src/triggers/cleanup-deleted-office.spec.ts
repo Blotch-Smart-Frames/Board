@@ -1,0 +1,95 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import type {
+  FirestoreEvent,
+  QueryDocumentSnapshot,
+} from "firebase-functions/v2/firestore";
+import type { Firestore } from "firebase-admin/firestore";
+
+vi.mock("firebase-functions/v2", () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock("firebase-functions/v2/firestore", () => ({
+  onDocumentDeleted: (
+    _opts: unknown,
+    handler: (
+      event: FirestoreEvent<
+        QueryDocumentSnapshot | undefined,
+        { officeId: string }
+      >,
+    ) => Promise<void>,
+  ) => handler,
+}));
+
+vi.mock("../firebase", () => ({ getDb: vi.fn() }));
+
+import { logger } from "firebase-functions/v2";
+import { getDb } from "../firebase";
+import {
+  cleanupDeletedOffice,
+  runCleanupDeletedOffice,
+} from "./cleanup-deleted-office";
+
+function makeEvent(officeId: string) {
+  return { params: { officeId } } as FirestoreEvent<
+    QueryDocumentSnapshot | undefined,
+    { officeId: string }
+  >;
+}
+
+function makeDb() {
+  const doc = vi.fn((id: string) => ({ path: `offices/${id}` }));
+  const collection = vi.fn((_name: string) => ({ doc }));
+  const recursiveDelete = vi.fn(async () => undefined);
+  const db = { collection, recursiveDelete } as unknown as Firestore;
+  return { db, collection, doc, recursiveDelete };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("runCleanupDeletedOffice", () => {
+  it("recursively deletes everything under the office", async () => {
+    const { db, collection, doc, recursiveDelete } = makeDb();
+
+    await runCleanupDeletedOffice(makeEvent("office-1"), { db });
+
+    expect(collection).toHaveBeenCalledWith("offices");
+    expect(doc).toHaveBeenCalledWith("office-1");
+    expect(recursiveDelete).toHaveBeenCalledWith({ path: "offices/office-1" });
+    expect(logger.info).toHaveBeenCalledWith("Office cleanup started", {
+      officeId: "office-1",
+    });
+    expect(logger.info).toHaveBeenCalledWith("Office cleanup finished", {
+      officeId: "office-1",
+    });
+  });
+
+  it("propagates errors so the trigger retries", async () => {
+    const { db, recursiveDelete } = makeDb();
+    recursiveDelete.mockRejectedValueOnce(new Error("boom"));
+
+    await expect(
+      runCleanupDeletedOffice(makeEvent("office-1"), { db }),
+    ).rejects.toThrow("boom");
+  });
+
+  it("falls back to the Admin Firestore when no deps are given", async () => {
+    const { db, recursiveDelete } = makeDb();
+    vi.mocked(getDb).mockReturnValue(db);
+
+    await runCleanupDeletedOffice(makeEvent("office-default"));
+
+    expect(getDb).toHaveBeenCalledTimes(1);
+    expect(recursiveDelete).toHaveBeenCalledWith({
+      path: "offices/office-default",
+    });
+  });
+});
+
+describe("cleanupDeletedOffice", () => {
+  it("is a deployable trigger handler", () => {
+    expect(typeof cleanupDeletedOffice).toBe("function");
+  });
+});
