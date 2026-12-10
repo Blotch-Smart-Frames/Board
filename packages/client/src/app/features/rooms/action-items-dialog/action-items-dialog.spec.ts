@@ -195,7 +195,7 @@ describe('ActionItemsDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeEnabled();
   });
 
-  it("doesn't let a save from before it was reopened close it or show its error", async () => {
+  it("doesn't send the items again, or let an earlier save close or fail it, once reopened", async () => {
     const user = userEvent.setup();
     const pending: { resolve: () => void; reject: (reason: unknown) => void }[] = [];
     const saveHandler = vi.fn(
@@ -203,20 +203,34 @@ describe('ActionItemsDialog', () => {
     );
     const { open } = await setUp(saveHandler);
     const target = booking({ agenda: { boardId: 'board1', items: [], showOnDisplay: false } });
+    const submit = (dialog: HTMLElement) =>
+      dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const dialog = await open(target);
-      emitLists('board1', BOARD1_LISTS);
-      await user.type(await within(dialog).findByLabelText('Action items'), 'Send the notes');
-      await user.click(within(dialog).getByRole('button', { name: 'Add task' }));
-    }
-    await open(target);
+    let dialog = await open(target);
+    emitLists('board1', BOARD1_LISTS);
+    await user.type(await within(dialog).findByLabelText('Action items'), 'Send the notes');
+    await user.click(within(dialog).getByRole('button', { name: 'Add task' }));
+
+    // Closed and opened again while the first save is on its way.
+    dialog = await open(target);
+    await user.type(await within(dialog).findByLabelText('Action items'), 'Send the notes');
+    expect(submit(dialog)).toBeDisabled();
+    await user.click(submit(dialog));
+    expect(saveHandler).toHaveBeenCalledTimes(1);
+
     pending[0]!.resolve();
-    pending[1]!.reject({ code: 'functions/not-found', message: 'Booking not found.' });
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeEnabled(),
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
 
-    await waitFor(() => expect(saveHandler).toHaveBeenCalledTimes(2));
+    await user.click(within(dialog).getByRole('button', { name: 'Add task' }));
+    dialog = await open(target);
+    pending[1]!.reject({ code: 'functions/not-found', message: 'Booking not found.' });
+    // The spinner gives way to the label once the earlier save has settled.
+    expect(await within(dialog).findByRole('button', { name: 'Add tasks' })).toBe(submit(dialog));
+    expect(saveHandler).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add tasks' })).toBeDisabled();
   });
 });

@@ -123,6 +123,10 @@ export class ActionItemsDialog {
   private readonly existing = signal(0);
   protected readonly boardId = signal<string | null>(null);
   protected readonly text = signal('');
+  /**
+   * A save still on its way. It outlasts closing and reopening the dialog, so
+   * the same items can't be sent twice while the first request is pending.
+   */
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
   /** Counts openings, so a save from an earlier one can't close or fail this one. */
@@ -178,7 +182,6 @@ export class ActionItemsDialog {
     this.boardId.set(booking.agenda?.boardId ?? null);
     this.text.set('');
     this.error.set(null);
-    this.saving.set(false);
     this.session += 1;
     this.dialog().open();
   }
@@ -212,7 +215,7 @@ export class ActionItemsDialog {
     } catch (err) {
       if (current()) this.error.set(bookingErrorMessage(err));
     } finally {
-      if (current()) this.saving.set(false);
+      this.saving.set(false);
     }
   }
 }
