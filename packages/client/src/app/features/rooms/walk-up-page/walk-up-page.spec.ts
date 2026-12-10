@@ -227,6 +227,17 @@ describe('WalkUpPage', () => {
       expect(service.status).toHaveBeenCalledTimes(2);
     });
 
+    it("tells someone signed in who isn't in the office that only its members may book", async () => {
+      await setup({ signedIn: true, statuses: [roomStatus({ signInToBook: true })] });
+
+      expect(
+        await screen.findByText(
+          'Only members of this office can book this room here. Ask one of its admins to add you.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
+    });
+
     it('stays usable when signing in is abandoned', async () => {
       const user = userEvent.setup();
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

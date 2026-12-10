@@ -140,10 +140,17 @@ const doorTokenKey = (officeId: string, roomId: string) => `board.doorToken:${of
             </div>
           </section>
         } @else if (room.signInToBook) {
-          <section class="flex flex-col gap-3">
-            <p class="text-sm">Sign in with your Board account to book this room.</p>
-            <button hlmBtn variant="outline" type="button" (click)="signIn()">Sign in</button>
-          </section>
+          @if (authStore.isAuthenticated()) {
+            <!-- Signed in, but not to an account in the office: signing in again won't help. -->
+            <p class="text-sm">
+              Only members of this office can book this room here. Ask one of its admins to add you.
+            </p>
+          } @else {
+            <section class="flex flex-col gap-3">
+              <p class="text-sm">Sign in with your Board account to book this room.</p>
+              <button hlmBtn variant="outline" type="button" (click)="signIn()">Sign in</button>
+            </section>
+          }
         }
 
         <section class="flex flex-col gap-2" aria-labelledby="later-heading">
