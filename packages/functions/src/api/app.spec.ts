@@ -107,6 +107,18 @@ describe("GET /api/v1/rooms/display", () => {
     expect((await display({ "if-none-match": etag })).status).toBe(200);
   });
 
+  it("finds the ETag in a list, compares it weakly, and treats * as a match", async () => {
+    const etag = (await display()).headers.get("etag") as string;
+    const strong = etag.slice(2);
+
+    for (const header of [`"older", ${etag}`, strong, `W/"a,b" , ${strong}`, "*"]) {
+      expect((await display({ "if-none-match": header })).status).toBe(304);
+    }
+    for (const header of [`"older", W/"a,${strong.slice(1, -1)}"`, "not-a-tag"]) {
+      expect((await display({ "if-none-match": header })).status).toBe(200);
+    }
+  });
+
   it("sends a fresh QR code link once the room's door links are replaced", async () => {
     const etag = (await display()).headers.get("etag") as string;
     db.seed(ROOM, { ...db.read(ROOM), doorTokenVersion: 1 });
