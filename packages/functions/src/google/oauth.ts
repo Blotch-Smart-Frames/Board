@@ -9,7 +9,7 @@ import {
 } from "@blotch/model";
 import { hashSecret } from "../oauth/store";
 import { RoomsError } from "../rooms/errors";
-import { officeRef, type OfficeDoc, type RoomDoc } from "../rooms/room-data";
+import { officeRef, type OfficeDoc } from "../rooms/room-data";
 import { createCalendarClient, GoogleApiError } from "./calendar-client";
 import type { GoogleOAuthConfig } from "./config";
 import { decryptToken, encryptToken } from "./token-crypto";
@@ -331,20 +331,4 @@ export async function forgetGoogleConnection(deps: RevokeDeps, officeId: string)
   await ref.delete();
   await revokeUnlessShared(deps, connection);
   return true;
-}
-
-/**
- * Disconnects the office's Google account: unlinks every room's calendar,
- * clears the office's connection, and revokes Board's access.
- */
-export async function disconnectGoogle(deps: GoogleDeps, officeId: string): Promise<void> {
-  const rooms = await officeRef(deps.db, officeId).collection("rooms").get();
-  const linked = rooms.docs.filter((doc) => (doc.data() as RoomDoc).calendar);
-  // An office has tens of rooms, well inside one batch.
-  const batch = deps.db.batch();
-  for (const room of linked) batch.update(room.ref, { calendar: null });
-  batch.update(officeRef(deps.db, officeId), { google: null });
-  await batch.commit();
-  await forgetGoogleConnection({ ...deps, tokenKey: deps.config.tokenKey }, officeId);
-  logger.info("Google account disconnected", { officeId, unlinked: linked.length });
 }

@@ -2,7 +2,7 @@ import { onTaskDispatched, type Request } from "firebase-functions/v2/tasks";
 import type { Firestore } from "firebase-admin/firestore";
 import { getDb } from "../firebase";
 import { pingRoomHooks } from "../rooms/frame-hooks";
-import type { RoomRef } from "../rooms/ping-queue";
+import type { RoomRef } from "../rooms/room-task-queue";
 
 export type PingDeps = { db: Firestore; fetch: typeof fetch; now: () => number };
 
@@ -19,7 +19,7 @@ export async function runPingFrameHooks(request: Request<RoomRef>, deps?: Partia
 
 /**
  * Tells the displays showing a room to fetch again. Queued by
- * `pingOnRoomUpdate` and `roomsMinuteTick` (see rooms/ping-queue.ts).
+ * `pingOnRoomUpdate` and `roomsMinuteTick` (see `createEnqueuePing`).
  */
 export const pingFrameHooks = onTaskDispatched<RoomRef>(
   {

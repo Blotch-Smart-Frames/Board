@@ -20,7 +20,6 @@ import {
   OAUTH_STATE_TTL_MS,
   REQUIRED_GOOGLE_SCOPES,
   completeGoogleConnect,
-  disconnectGoogle,
   forgetGoogleConnection,
   googleAccessToken,
   officeCalendars,
@@ -358,30 +357,6 @@ describe("officeCalendars", () => {
   it("passes on other failures", async () => {
     google.calendarList.mockReturnValueOnce(json({}, 500));
     await expect(officeCalendars(deps(), "o1")).rejects.toMatchObject({ status: 500 });
-  });
-});
-
-describe("disconnectGoogle", () => {
-  it("unlinks the rooms, clears the office's account and revokes it", async () => {
-    seedConnection("o1", "rooms@example.com", "rt-1");
-    db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "rooms@example.com" } });
-    db.seed("offices/o1/rooms/r1", { name: "Boardroom", calendar: { id: "c1", name: "C1", access: "writer" } });
-    db.seed("offices/o1/rooms/r2", { name: "Huddle", calendar: null });
-
-    await disconnectGoogle(deps(), "o1");
-
-    expect(db.read("offices/o1")?.["google"]).toBeNull();
-    expect(db.read("offices/o1/rooms/r1")?.["calendar"]).toBeNull();
-    expect(db.read("offices/o1/rooms/r2")).toEqual({ name: "Huddle", calendar: null });
-    expect(db.list(GOOGLE_CONNECTIONS)).toEqual([]);
-    expect(google.revoked).toEqual(["rt-1"]);
-    expect(logger.info).toHaveBeenCalledWith("Google account disconnected", { officeId: "o1", unlinked: 1 });
-  });
-
-  it("tidies up even with no connection left to revoke", async () => {
-    await disconnectGoogle(deps(), "o1");
-    expect(db.read("offices/o1")?.["google"]).toBeNull();
-    expect(google.fetch).not.toHaveBeenCalled();
   });
 });
 

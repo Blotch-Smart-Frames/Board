@@ -2,7 +2,7 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import type { Firestore } from "firebase-admin/firestore";
 import { getDb } from "../firebase";
 import { hasFrameHooks } from "../rooms/frame-hooks";
-import { createEnqueuePing, type EnqueuePing } from "../rooms/ping-queue";
+import { createEnqueuePing, type EnqueuePing } from "../rooms/room-task-queue";
 
 export type PingOnRoomUpdateDeps = { db: Firestore; enqueue: EnqueuePing; now: () => number };
 

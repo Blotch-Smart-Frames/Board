@@ -37,6 +37,7 @@ function booking(
     organizer?: string;
     deadlineMinutes?: number;
     checkedIn?: boolean;
+    source?: Booking['source'];
   } = {},
 ) {
   return {
@@ -47,6 +48,7 @@ function booking(
     start: ts(NOW + startMinutes * MINUTE),
     end: ts(NOW + endMinutes * MINUTE),
     status: fields.status ?? 'confirmed',
+    source: fields.source ?? 'board',
     checkInDeadline:
       fields.deadlineMinutes === undefined ? null : ts(NOW + fields.deadlineMinutes * MINUTE),
     checkedInAt: fields.checkedIn ? ts(NOW) : null,
@@ -209,6 +211,24 @@ describe('RoomSchedule', () => {
 
     expect(within(bookingItem('Meeting not-yet')).queryAllByRole('button')).toHaveLength(0);
     expect(within(bookingItem('Meeting missed')).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('leaves moving and cancelling Google meetings to Google Calendar', async () => {
+    const store = makeStore();
+    store.canManage.set(true);
+    await setUp(store, [
+      booking('later', 60, 90, { source: 'google' }),
+      booking('now', -10, 20, { source: 'google' }),
+    ]);
+
+    const later = bookingItem('Meeting later');
+    expect(within(later).getByText('Booked by Alice in Google Calendar')).toBeInTheDocument();
+    expect(within(later).queryAllByRole('button')).toHaveLength(0);
+    expect(
+      within(bookingItem('Meeting now'))
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['End now']);
   });
 
   it("lets admins change anyone's bookings", async () => {

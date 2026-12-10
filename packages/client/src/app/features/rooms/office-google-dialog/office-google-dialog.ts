@@ -32,6 +32,7 @@ function choiceFor(calendar: GoogleCalendarOption): CalendarChoice {
     calendar.isResource && 'room',
     calendar.primary && 'main calendar',
     !linkable && 'busy times only',
+    calendar.access === 'reader' && 'read only',
   ].filter(Boolean);
   return {
     id: calendar.id,
@@ -155,7 +156,8 @@ function choiceFor(calendar: GoogleCalendarOption): CalendarChoice {
                 </ul>
                 <p class="text-muted-foreground text-xs">
                   Calendars shared as busy times only can't be linked: Board needs to see their
-                  events.
+                  events. Bookings made in Board are added to the room's calendar, unless the
+                  account can only read it.
                 </p>
               }
             } @else {

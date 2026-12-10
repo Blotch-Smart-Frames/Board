@@ -3,6 +3,8 @@ import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { DEMO_DISPLAY_KEY, type RoomApiError } from "@blotch/model";
 import type { GoogleOAuthConfig } from "../google/config";
 import { completeGoogleConnect, GOOGLE_CALLBACK_PATH } from "../google/oauth";
+import { channelRef, GOOGLE_NOTIFY_PATH, type CalendarChannelDoc } from "../google/watch";
+import { secretMatches } from "../oauth/store";
 import { MAX_BOOKING_MS } from "../rooms/booking-service";
 import { resolveDisplayKey, ROOM_KEYS } from "../rooms/display-keys";
 import { doorToken } from "../rooms/door-token";
@@ -10,6 +12,7 @@ import { registerFrameHook } from "../rooms/frame-hooks";
 import { DEFAULT_FRAME_HOOK_HOSTS, parseHookUrl } from "../rooms/hook-url";
 import { demoDisplayPayload, displayWindow, toDisplayPayload } from "../rooms/projection";
 import { createMemoryRateLimiter, createRecentKeys } from "../rooms/rate-limit";
+import type { EnqueueSync } from "../rooms/room-task-queue";
 import {
   bookingsRef,
   officeRef,
@@ -29,6 +32,8 @@ export type ApiAppDeps = {
   hookHosts?: readonly string[];
   /** For finishing Google sign-ins. Without it, the callback isn't served. */
   google?: GoogleOAuthConfig;
+  /** For Google's calendar change notifications. Without it, they aren't served. */
+  enqueueSync?: EnqueueSync;
   fetch?: typeof fetch;
   now?: () => number;
 };
@@ -41,6 +46,8 @@ const HOUR = 60 * 60_000;
 const LAST_USED_RESOLUTION_MS = 5 * 60_000;
 /** A display's push address is recorded again at most this often, per instance. */
 const HOOK_REFRESH_MS = 60 * 60_000;
+/** Board's channel ids are UUIDs. */
+const CHANNEL_ID = /^[0-9a-f-]{36}$/;
 /** Per display key, per instance. A display polls every few minutes at most. */
 const DISPLAY_LIMIT = { limit: 60, windowMs: 60_000 };
 
@@ -211,6 +218,31 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
     });
   }
 
+  /**
+   * Google saying a watched calendar changed. The notification only names
+   * the channel, so it's checked against the channel's token and resource,
+   * then a sync of the room is queued; repeats within seconds share one.
+   */
+  async function calendarNotify(request: Request, enqueueSync: EnqueueSync): Promise<Response> {
+    const channelId = request.headers.get("x-goog-channel-id") ?? "";
+    const channel = CHANNEL_ID.test(channelId)
+      ? ((await channelRef(db, channelId).get()).data() as CalendarChannelDoc | undefined)
+      : undefined;
+    const token = request.headers.get("x-goog-channel-token") ?? "";
+    if (
+      !channel ||
+      channel.resourceId !== request.headers.get("x-goog-resource-id") ||
+      !secretMatches(token, channel.tokenHash)
+    ) {
+      return new Response(null, { status: 404 });
+    }
+    // The first message only says the channel is open.
+    if (request.headers.get("x-goog-resource-state") !== "sync") {
+      await enqueueSync({ officeId: channel.officeId, roomId: channel.roomId }, now());
+    }
+    return new Response(null, { status: 204 });
+  }
+
   return async (request) => {
     const { pathname } = new URL(request.url);
     if (request.method === "OPTIONS") {
@@ -220,6 +252,9 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
       if (pathname === DISPLAY_PATH && request.method === "GET") return await display(request);
       if (pathname === GOOGLE_CALLBACK_PATH && request.method === "GET" && deps.google) {
         return await googleCallback(request, deps.google);
+      }
+      if (pathname === GOOGLE_NOTIFY_PATH && request.method === "POST" && deps.enqueueSync) {
+        return await calendarNotify(request, deps.enqueueSync);
       }
       return apiError(404, "not_found", "No such endpoint.");
     } catch (error) {

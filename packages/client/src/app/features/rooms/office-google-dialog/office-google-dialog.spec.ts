@@ -133,7 +133,7 @@ describe('OfficeGoogleDialog', () => {
         'Boardroom (8) (room)',
         'Rooms (main calendar)',
         'Busy (busy times only)',
-        'Team',
+        'Team (read only)',
       ]);
       expect(
         within(boardroom).getByRole('option', { name: 'Busy (busy times only)' }),

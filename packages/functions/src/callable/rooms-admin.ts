@@ -21,8 +21,8 @@ import {
   googleOAuthConfig,
   type GoogleOAuthConfig,
 } from "../google/config";
-import { disconnectGoogle, officeCalendars, startGoogleConnect, type GoogleDeps } from "../google/oauth";
-import { linkRoomCalendar, unlinkRoomCalendar } from "../google/room-calendar";
+import { officeCalendars, startGoogleConnect, type GoogleDeps } from "../google/oauth";
+import { disconnectGoogle, linkRoomCalendar, unlinkRoomCalendar } from "../google/room-calendar";
 import { APP_URL, createMcpConfig } from "../mcp/config";
 import { createDisplayKey, revokeDisplayKey } from "../rooms/display-keys";
 import { doorToken } from "../rooms/door-token";

@@ -153,7 +153,8 @@ function noteFor(booking: Booking): string | null {
                   <p class="font-medium">{{ item.time }}</p>
                   <p class="truncate">{{ item.booking.title || 'Untitled meeting' }}</p>
                   <p class="text-muted-foreground text-sm">
-                    Booked by {{ item.booking.organizer.name }}
+                    Booked by {{ item.booking.organizer.name
+                    }}{{ item.booking.source === 'google' ? ' in Google Calendar' : '' }}
                   </p>
                   @if (item.note) {
                     <span hlmBadge variant="outline" class="mt-1">{{ item.note }}</span>
@@ -279,6 +280,8 @@ export class RoomSchedule {
         const end = booking.end.toMillis();
         const live = booking.status === 'confirmed';
         const canChange = canManage || booking.organizer.uid === userId;
+        // A meeting from Google Calendar is moved or called off there.
+        const fromBoard = booking.source !== 'google';
         const deadline = booking.checkInDeadline?.toMillis();
         const checkInOpens = start - room.checkIn.opensMinutesBefore * MINUTE;
         return {
@@ -291,9 +294,9 @@ export class RoomSchedule {
             !booking.checkedInAt &&
             now >= checkInOpens &&
             now < deadline,
-          canCancel: canChange && live && start > now,
+          canCancel: canChange && live && fromBoard && start > now,
           canEnd: canChange && live && start <= now && now < end,
-          canExtend: canChange && live && end > now,
+          canExtend: canChange && live && fromBoard && end > now,
         };
       });
   });

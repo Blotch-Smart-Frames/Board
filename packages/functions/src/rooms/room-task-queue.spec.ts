@@ -3,13 +3,19 @@ import { describe, expect, it, vi } from "vitest";
 const taskQueue = vi.hoisted(() => vi.fn());
 vi.mock("firebase-admin/functions", () => ({ getFunctions: () => ({ taskQueue }) }));
 
-import { PING_TASK_FUNCTION, PING_WINDOW_MS, createEnqueuePing } from "./ping-queue";
+import {
+  PING_TASK_FUNCTION,
+  ROOM_TASK_WINDOW_MS,
+  SYNC_TASK_FUNCTION,
+  createEnqueuePing,
+  createEnqueueSync,
+} from "./room-task-queue";
 
 const room = { officeId: "o1", roomId: "r1" };
 /** 3 seconds into a window. */
-const NOW = 177_000 * PING_WINDOW_MS + 3000;
+const NOW = 177_000 * ROOM_TASK_WINDOW_MS + 3000;
 
-describe("createEnqueuePing", () => {
+describe("room task queues", () => {
   it("queues one ping per room and window, sent just after the window ends", async () => {
     const queue = { enqueue: vi.fn().mockResolvedValue(undefined) };
     const enqueue = createEnqueuePing(queue as never);
@@ -22,7 +28,7 @@ describe("createEnqueuePing", () => {
     const [, other] = second!;
     expect(data).toEqual(room);
     expect(options.id).toMatch(/^ping-[0-9a-f]{32}-177000$/);
-    expect(options.scheduleTime).toEqual(new Date(177_001 * PING_WINDOW_MS + 2000));
+    expect(options.scheduleTime).toEqual(new Date(177_001 * ROOM_TASK_WINDOW_MS + 2000));
     expect(other.id).not.toBe(options.id);
   });
 
@@ -46,5 +52,18 @@ describe("createEnqueuePing", () => {
 
     expect(taskQueue).toHaveBeenCalledWith(PING_TASK_FUNCTION);
     expect(queue.enqueue).toHaveBeenCalled();
+  });
+
+  it("queues calendar syncs on their own queue, apart from pings", async () => {
+    const queue = { enqueue: vi.fn().mockResolvedValue(undefined) };
+    taskQueue.mockReturnValue(queue);
+
+    await createEnqueueSync()(room, NOW);
+    await createEnqueuePing(queue as never)(room, NOW);
+
+    expect(taskQueue).toHaveBeenCalledWith(SYNC_TASK_FUNCTION);
+    const [sync, ping] = (queue.enqueue.mock.calls as [unknown, { id: string }][]).map(([, options]) => options);
+    expect(sync!.id).toMatch(/^sync-[0-9a-f]{32}-177000$/);
+    expect(ping!.id).toBe(sync!.id.replace("sync-", "ping-"));
   });
 });

@@ -273,10 +273,29 @@ export type Booking = {
   checkedInAt: FirestoreTimestamp | null;
   /** When it was ended early, released or cancelled. */
   endedAt: FirestoreTimestamp | null;
+  /**
+   * The Google Calendar event it mirrors, for a room linked to a calendar:
+   * the event a `google` booking came from, or the one Board wrote for its own.
+   */
+  google?: BookingGoogleLink | null;
   createdBy: string;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
 };
+
+export type BookingGoogleLink = {
+  calendarId: string;
+  eventId: string;
+  /**
+   * When the sync last copied a change made in Google onto the booking, in
+   * epoch milliseconds. A write that changes it came from Google, so Board
+   * doesn't send it back.
+   */
+  syncedAt?: number;
+};
+
+/** Calendars Board can add its own bookings to. */
+export const WRITABLE_CALENDAR_ACCESS: readonly GoogleCalendarAccess[] = ['owner', 'writer'];
 
 /** Requests to the `roomsBooking` callable. Times are epoch milliseconds. */
 export type RoomsBookingRequest =

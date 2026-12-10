@@ -13,6 +13,8 @@ import { verifyDoorToken } from "../rooms/door-token";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
 import { randomBytes } from "node:crypto";
 import { GOOGLE_CALLBACK_PATH, GOOGLE_CONNECTIONS, GOOGLE_TOKEN_URL, REQUIRED_GOOGLE_SCOPES, startGoogleConnect } from "../google/oauth";
+import { CALENDAR_CHANNELS, GOOGLE_NOTIFY_PATH } from "../google/watch";
+import { hashSecret } from "../oauth/store";
 import { createApiApp, DISPLAY_PATH, type ApiApp } from "./app";
 
 const MINUTE = 60_000;
@@ -265,6 +267,63 @@ describe("GET /api/google/oauth/callback", () => {
     expect((await callback("state=x", "POST")).status).toBe(404);
     app = createApiApp({ db: db.asFirestore(), appUrl: "https://board.test", doorSecret: "s" });
     expect((await callback("state=x")).status).toBe(404);
+  });
+});
+
+describe("POST /api/google/calendar/notify", () => {
+  const CHANNEL = "0b6c3f7e-1d2a-4c5b-8e9f-0a1b2c3d4e5f";
+  const enqueueSync = vi.fn(async () => undefined);
+  const notify = (headers: Record<string, string>, method = "POST") =>
+    app(new Request(`https://board.test${GOOGLE_NOTIFY_PATH}`, { method, headers }));
+  const fromGoogle = (fields: Record<string, string> = {}) => ({
+    "x-goog-channel-id": CHANNEL,
+    "x-goog-channel-token": "channel-token",
+    "x-goog-resource-id": "res-1",
+    "x-goog-resource-state": "exists",
+    ...fields,
+  });
+
+  beforeEach(() => {
+    enqueueSync.mockClear();
+    db.seed(`${CALENDAR_CHANNELS}/${CHANNEL}`, {
+      officeId: "o1",
+      roomId: "r1",
+      calendarId: "c1",
+      tokenHash: hashSecret("channel-token"),
+      resourceId: "res-1",
+      expiresAt: Timestamp.fromMillis(NOW + HOUR),
+    });
+    app = createApiApp({ db: db.asFirestore(), appUrl: "https://board.test", doorSecret: "s", enqueueSync, now: () => now });
+  });
+
+  it("queues a sync of the room whose calendar changed", async () => {
+    const response = await notify(fromGoogle());
+    expect(response.status).toBe(204);
+    expect(enqueueSync).toHaveBeenCalledWith({ officeId: "o1", roomId: "r1" }, now);
+  });
+
+  it("only acknowledges the message that opens a channel", async () => {
+    expect((await notify(fromGoogle({ "x-goog-resource-state": "sync" }))).status).toBe(204);
+    expect(enqueueSync).not.toHaveBeenCalled();
+  });
+
+  it("turns away notifications it can't trace to a channel Board opened", async () => {
+    for (const headers of [
+      fromGoogle({ "x-goog-channel-token": "guess" }),
+      fromGoogle({ "x-goog-resource-id": "res-2" }),
+      fromGoogle({ "x-goog-channel-id": "1b6c3f7e-1d2a-4c5b-8e9f-0a1b2c3d4e5f" }),
+      fromGoogle({ "x-goog-channel-id": "../oauthTokens/x" }),
+      {},
+    ]) {
+      expect((await notify(headers)).status).toBe(404);
+    }
+    expect(enqueueSync).not.toHaveBeenCalled();
+  });
+
+  it("isn't served for other methods, or without a sync queue", async () => {
+    expect((await notify(fromGoogle(), "GET")).status).toBe(404);
+    app = createApiApp({ db: db.asFirestore(), appUrl: "https://board.test", doorSecret: "s" });
+    expect((await notify(fromGoogle())).status).toBe(404);
   });
 });
 

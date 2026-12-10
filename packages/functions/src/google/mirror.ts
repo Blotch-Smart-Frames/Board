@@ -1,0 +1,104 @@
+import type { Firestore } from "firebase-admin/firestore";
+import { WRITABLE_CALENDAR_ACCESS } from "@blotch/model";
+import { hashSecret } from "../oauth/store";
+import { bookingsRef, roomRef, type BookingDoc, type RoomDoc } from "../rooms/room-data";
+import { createCalendarClient, type CalendarClient, type EventInput } from "./calendar-client";
+import { googleAccessToken, type GoogleDeps } from "./oauth";
+
+/** What a Board booking without a title is called in Google. */
+export const BOARD_EVENT_SUMMARY = "Booked in Board";
+
+export const summaryFor = (booking: Pick<BookingDoc, "title">) => booking.title || BOARD_EVENT_SUMMARY;
+
+/**
+ * The Google event id for a Board booking. It's fixed by the booking, so a
+ * retried write finds the event already there instead of making another;
+ * hex digits are valid in Google's base32hex event ids.
+ */
+export const boardEventId = (bookingId: string) => hashSecret(`board:${bookingId}`);
+
+function eventFor(bookingId: string, booking: BookingDoc): EventInput {
+  return {
+    summary: summaryFor(booking),
+    description: `Booked by ${booking.organizer.name} in Board.`,
+    start: booking.start.toMillis(),
+    end: booking.end.toMillis(),
+    boardBookingId: bookingId,
+  };
+}
+
+/** Adds a Board booking to a calendar, and links the booking to the event. */
+export async function insertBoardEvent(
+  db: Firestore,
+  client: CalendarClient,
+  { officeId, calendarId, bookingId }: { officeId: string; calendarId: string; bookingId: string },
+  booking: BookingDoc,
+): Promise<void> {
+  const eventId = boardEventId(bookingId);
+  await client.insertEvent(calendarId, { id: eventId, ...eventFor(bookingId, booking) });
+  await bookingsRef(db, officeId).doc(bookingId).update({ google: { calendarId, eventId } });
+}
+
+export type MirrorOutcome = "inserted" | "patched" | "ended" | "deleted" | null;
+
+const sameDetails = (a: BookingDoc, b: BookingDoc) =>
+  a.title === b.title &&
+  a.start.toMillis() === b.start.toMillis() &&
+  a.end.toMillis() === b.end.toMillis();
+
+/**
+ * Carries a change to a booking made in Board (or at the door) over to the
+ * room's Google calendar: a new booking becomes an event, a moved one moves
+ * it, an ended one shortens it, and a cancelled, released or deleted one
+ * removes it, so the room is free in Google too. Bookings that came from
+ * Google are left alone, as are rooms whose calendar Board can't write to.
+ * A missed change is put right by the next sync of the room.
+ */
+export async function mirrorBooking(
+  deps: GoogleDeps,
+  { officeId, bookingId }: { officeId: string; bookingId: string },
+  before: BookingDoc | undefined,
+  after: BookingDoc | undefined,
+): Promise<MirrorOutcome> {
+  const booking = (after ?? before) as BookingDoc;
+  if (booking.source === "google") return null;
+  // The sync copied this change from Google. Sending it back could undo a later edit there.
+  if ((after?.google?.syncedAt ?? null) !== (before?.google?.syncedAt ?? null)) return null;
+  const link = after?.google ?? before?.google ?? null;
+  const client = async () => createCalendarClient(deps.fetch, await googleAccessToken(deps, officeId));
+
+  if (!after) {
+    // Deleted with its room. Past meetings stay in Google as a record.
+    const current = before?.status === "confirmed" && before.end.toMillis() > deps.now();
+    if (!link || !current) return null;
+    await (await client()).deleteEvent(link.calendarId, link.eventId);
+    return "deleted";
+  }
+
+  if (after.status !== "confirmed") {
+    // Act once: as it stops being confirmed, or if its event was linked after that.
+    const stopped = before?.status === "confirmed" || (!before?.google && !!after.google);
+    if (!link || !stopped) return null;
+    const calendar = await client();
+    if (after.status === "ended") {
+      await calendar.patchEvent(link.calendarId, link.eventId, { end: after.end.toMillis() });
+      return "ended";
+    }
+    await calendar.deleteEvent(link.calendarId, link.eventId);
+    return "deleted";
+  }
+
+  if (link) {
+    // Just linked, the event already has these details; otherwise only real changes go over.
+    if (!before?.google || sameDetails(before, after)) return null;
+    const { summary, start, end } = eventFor(bookingId, after);
+    await (await client()).patchEvent(link.calendarId, link.eventId, { summary, start, end });
+    return "patched";
+  }
+
+  const room = (await roomRef(deps.db, officeId, after.roomId).get()).data() as RoomDoc | undefined;
+  const calendar = room?.calendar;
+  if (!calendar || !WRITABLE_CALENDAR_ACCESS.includes(calendar.access)) return null;
+  await insertBoardEvent(deps.db, await client(), { officeId, calendarId: calendar.id, bookingId }, after);
+  return "inserted";
+}

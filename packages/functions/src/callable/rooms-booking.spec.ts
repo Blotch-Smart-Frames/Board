@@ -242,6 +242,26 @@ describe("roomsBooking", () => {
     });
   });
 
+  describe("meetings from Google Calendar", () => {
+    beforeEach(() => seedBooking("b1", { source: "google", organizer: { uid: null, name: "Grace", email: null } }));
+
+    it("are moved and called off in Google, not Board", async () => {
+      const message = "This meeting comes from Google Calendar. Change it there.";
+      await expectError(call(as("u-admin", { action: "cancel", officeId: "o1", bookingId: "b1" })), "failed-precondition", message);
+      await expectError(
+        call(as("u-admin", { action: "extend", officeId: "o1", bookingId: "b1", end: NOW + 150 * MINUTE })),
+        "failed-precondition",
+        message,
+      );
+    });
+
+    it("can still be ended early in Board, to free the room", async () => {
+      seedBooking("b1", { source: "google", start: Timestamp.fromMillis(NOW - 10 * MINUTE) });
+      await call(as("u-admin", { action: "end", officeId: "o1", bookingId: "b1" }));
+      expect(booking("b1")).toMatchObject({ status: "ended" });
+    });
+  });
+
   describe("end", () => {
     const end = { action: "end", officeId: "o1", bookingId: "b1" };
 
