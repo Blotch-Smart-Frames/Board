@@ -324,6 +324,25 @@ describe("runCalendarSync", () => {
       expect(google.writes()).toEqual([]);
     });
 
+    it("keeps a private event's title out of Board, and leaves it alone in Google", async () => {
+      seedLinked();
+      const secret = { summary: "Secret", visibility: "private" } as const;
+      google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + HOUR, NOW + 2 * HOUR, secret));
+      await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({}) });
+      expect(booking("b1")["title"]).toBe("Planning");
+
+      google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + 3 * HOUR, NOW + 4 * HOUR, { ...secret, visibility: "confidential" }));
+      await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({ updated: 1 }) });
+      expect(booking("b1")["title"]).toBe("Planning");
+      expect(ms(booking("b1")["start"])).toBe(NOW + 3 * HOUR);
+
+      // Board's change is the later one: Google gets its times, and keeps its title.
+      const later = bookingDoc({ end: NOW + 5 * HOUR, updatedAt: NOW + MINUTE });
+      db.seed("offices/o1/bookings/b1", { ...booking("b1"), end: later.end, updatedAt: later.updatedAt });
+      await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({ patched: 1 }) });
+      expect(google.event(CALENDAR_ID, EVENT_ID)).toMatchObject({ summary: "Secret", end: { dateTime: iso(NOW + 5 * HOUR) } });
+    });
+
     it("keeps the check-in of a meeting renamed in Google", async () => {
       seedLinked({ checkedInAt: bookingDoc().start });
       google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + HOUR, NOW + 2 * HOUR, { summary: "Retro" }));

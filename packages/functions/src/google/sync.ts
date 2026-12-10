@@ -112,9 +112,11 @@ function organizerOf(event: CalendarEvent): BookingOrganizer {
   return { uid: null, name: event.organizer?.displayName || email || "Google Calendar", email };
 }
 
+const isPrivate = (event: CalendarEvent) => event.visibility === "private" || event.visibility === "confidential";
+
 /** A private event keeps its title to itself. */
 function titleOf(event: CalendarEvent): string {
-  if (event.visibility === "private" || event.visibility === "confidential") return "";
+  if (isPrivate(event)) return "";
   return (event.summary ?? "").trim().slice(0, MAX_TITLE_LENGTH);
 }
 
@@ -229,8 +231,10 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
       }
       return;
     }
+    // A private event's title stays out of Board, and Board leaves it be in Google.
+    const hidden = isPrivate(event);
     const summary = (event.summary ?? "").trim();
-    if (span?.start === start && span.end === end && summary === summaryFor(booking)) return;
+    if (span?.start === start && span.end === end && (hidden || summary === summaryFor(booking))) return;
     const googleWins =
       span !== null &&
       span.end - span.start <= MAX_BOOKING_MS &&
@@ -238,7 +242,8 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     if (!googleWins) {
       calls.push({
         count: "patched",
-        send: () => client.patchEvent(calendarId, eventId, { summary: summaryFor(booking), start, end }),
+        send: () =>
+          client.patchEvent(calendarId, eventId, { ...(!hidden && { summary: summaryFor(booking) }), start, end }),
       });
       return;
     }
@@ -246,7 +251,7 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     writes.push({
       ref: bookings.doc(id),
       data: {
-        title: summary === BOARD_EVENT_SUMMARY ? "" : summary.slice(0, MAX_TITLE_LENGTH),
+        ...(!hidden && { title: summary === BOARD_EVENT_SUMMARY ? "" : summary.slice(0, MAX_TITLE_LENGTH) }),
         start: Timestamp.fromMillis(span.start),
         end: Timestamp.fromMillis(span.end),
         ...(moved && !booking.checkedInAt && { checkInDeadline: deadline(span.start, span.end, true) }),
