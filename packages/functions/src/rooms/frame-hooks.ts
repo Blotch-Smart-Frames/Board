@@ -49,14 +49,17 @@ export async function registerFrameHook(
     expiresAt: Timestamp.fromMillis(now + HOOK_TTL_MS),
   };
   return db.runTransaction(async (tx) => {
-    if ((await tx.get(ref)).exists) {
+    const existing = await tx.get(ref);
+    if (existing.exists && live(existing.data() as FrameHookDoc, now)) {
       tx.update(ref, seen);
       return true;
     }
+    // An expired record waiting for its TTL counts as a new display, so it
+    // can't take the room past its fill.
     const others = await tx.get(hooksFor(db, room));
-    const count = others.docs.filter((doc) => live(doc.data() as FrameHookDoc, now)).length;
+    const count = others.docs.filter((doc) => doc.id !== ref.id && live(doc.data() as FrameHookDoc, now)).length;
     if (count >= MAX_HOOKS_PER_ROOM) return false;
-    tx.create(ref, { ...room, url, ...seen } satisfies FrameHookDoc);
+    tx.set(ref, { ...room, url, ...seen } satisfies FrameHookDoc);
     return true;
   });
 }
