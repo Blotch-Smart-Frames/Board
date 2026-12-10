@@ -121,9 +121,10 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
     const seenKey = `${room.officeId}/${room.roomId}|${url}`;
     if (hooksSeen.has(seenKey, at)) return;
     try {
-      const registered = await registerFrameHook(db, room, url, at);
-      if (!registered) logger.warn("Room has too many displays to push to", room);
-      hooksSeen.add(seenKey, at);
+      // A full room isn't remembered, so the display tries again on its next fetch,
+      // when another display may have gone.
+      if (await registerFrameHook(db, room, url, at)) hooksSeen.add(seenKey, at);
+      else logger.warn("Room has too many displays to push to", room);
     } catch (error) {
       logger.warn("Couldn't record a display's push address", { ...room, error });
     }

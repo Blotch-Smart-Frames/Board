@@ -271,7 +271,8 @@ describe("display push addresses", () => {
         roomId: "r1",
         url: `https://live.blotch.app/hook/frame/d${i}/widget/w${i}`,
         lastSeenAt: Timestamp.fromMillis(NOW),
-        expiresAt: Timestamp.fromMillis(NOW + HOUR),
+        // One of them stops fetching, and its hook expires a minute later.
+        expiresAt: Timestamp.fromMillis(i === 0 ? NOW + MINUTE : NOW + HOUR),
       });
     }
     expect((await withHook(HOOK)).status).toBe(200);
@@ -279,6 +280,10 @@ describe("display push addresses", () => {
       officeId: "o1",
       roomId: "r1",
     });
+
+    now = NOW + 2 * MINUTE;
+    await withHook(HOOK);
+    expect(db.list(FRAME_HOOKS).map((path) => db.read(path)?.["url"])).toContain(HOOK);
   });
 
   it("still answers when the address can't be recorded", async () => {
