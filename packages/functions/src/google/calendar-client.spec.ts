@@ -111,9 +111,11 @@ describe("events", () => {
     await expect(listing(new Response('{"items": [', { status: 200 }))).rejects.toThrow(SyntaxError);
   });
 
-  it("stops listing after a bounded number of pages", async () => {
+  it("fails after a bounded number of pages rather than return part of the calendar", async () => {
     const fetch = vi.fn(async () => page([{ id: "a" }], "more"));
-    await createCalendarClient(fetch, "t").listEvents("c", { timeMin: 0, timeMax: 1 });
+    await expect(createCalendarClient(fetch, "t").listEvents("c", { timeMin: 0, timeMax: 1 })).rejects.toThrow(
+      "Google's event list ran past what Board reads",
+    );
     expect(fetch).toHaveBeenCalledTimes(20);
   });
 

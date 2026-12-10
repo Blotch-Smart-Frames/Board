@@ -197,6 +197,8 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
         pageToken = body.nextPageToken;
         if (!pageToken) break;
       }
+      // Part of a calendar would read as meetings deleted from the rest.
+      if (pageToken) throw new Error("Google's event list ran past what Board reads");
       return events;
     },
 
