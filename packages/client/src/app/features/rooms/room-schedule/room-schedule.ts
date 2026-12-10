@@ -310,8 +310,10 @@ export class RoomSchedule {
   }
 
   protected readonly book = async ({ title, start, end }: BookingRequest): Promise<void> => {
+    const shown = this.day();
     await this.store.bookRoom(this.room()!.id, title, start, end);
-    this.day.set(dayKeyAt(this.store.timeZone(), start));
+    // Show the day it was booked for, unless someone picked another day while it was being made.
+    if (this.day() === shown) this.day.set(dayKeyAt(this.store.timeZone(), start));
   };
 
   protected checkIn(booking: Booking): Promise<void> {
