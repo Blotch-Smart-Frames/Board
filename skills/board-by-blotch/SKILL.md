@@ -70,9 +70,9 @@ A due date changed here doesn't move the task's Google Calendar event, if it has
 
 ## Meeting rooms
 
-Rooms belong to offices, which have their own members: an owner, admins and members. Offices and boards are separate.
+Rooms belong to offices, which have their own members: an owner, admins, room managers and members. Offices and boards are separate.
 
-- **Find and book.** `find_free_room` with `start` and `end`, and `capacity` and `amenities` (`display`, `video-call`, `whiteboard`, `phone`, `step-free-access`) if needed; it lists the smallest suitable rooms first. Then `book_room`. Unless the user named the room, confirm the room and time before booking.
+- **Find and book.** `find_free_room` with `start` and `end`, and `capacity`, `amenities` (`display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`) and `customFacilities` (the office's own, named as `list_rooms` gives them) if needed; it lists the smallest suitable rooms first. Then `book_room`. Unless the user named the room, confirm the room and time before booking.
 - **A room's day.** `get_room_schedule`, with `date` as `YYYY-MM-DD` (today when left out). `list_rooms` says whether each room is free right now.
 - **Move a meeting.** There's no tool for it. Book the new time first, then cancel the old booking, with the user's go-ahead. If the new time overlaps the old one in the same room, `book_room` refuses it while the old booking stands: say so, and cancel first only if the user accepts that someone else could take the room in between. `cancel_booking` works only before the meeting starts, and only for the person who booked it or an office admin. Meetings that came from Google Calendar are changed in Google Calendar.
 - **Meetings and tasks.** A meeting can have an agenda of up to 10 tasks from one board: `book_room` with `boardId` and `taskIds`, or `set_meeting_agenda` later. Afterwards, `add_meeting_action_items` turns what was agreed into new tasks (up to 30 for each meeting, on the agenda's board unless you give another), and `assign_task` gives each an owner.
@@ -81,7 +81,7 @@ Check-in, releasing rooms nobody turned up for, privacy and Google Calendar: [me
 
 ## Door displays
 
-A room's door display shows whether it's free now, the meeting on now, the rest of the day, and a QR code for booking or checking in. On a Blotch smart frame it's the Board Room widget, which reads the room with a display key an office admin makes in the room's **Door display** dialog. To build another kind of display on the same API, read [door-displays.md](references/door-displays.md).
+A room's door display shows whether it's free now, the meeting on now, the rest of the day, and a QR code for booking or checking in. On a Blotch smart frame it's the Board Room widget, which reads the room with a display key an office admin or room manager makes in the room's **Door display** dialog. To build another kind of display on the same API, read [door-displays.md](references/door-displays.md).
 
 ## References
 

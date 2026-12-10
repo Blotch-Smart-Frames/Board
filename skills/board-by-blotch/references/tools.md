@@ -162,11 +162,11 @@ Adds a label to a board, so tasks can be labelled with it.
 
 ### `list_offices`
 
-The offices whose rooms the user can see and book, with each one's time zone and the user's role.
+The offices whose rooms the user can see and book, with each one's time zone and the user's role: `owner`, `admin`, `roomManager` or `member`.
 
 ### `list_rooms`
 
-An office's rooms, or every office's, with their seats, equipment, and whether each is free right now.
+An office's rooms, or every office's, with their seats, facilities, and whether each is free right now. `amenities` lists the built-in facilities; `customFacilities` names any the office added itself, such as "Zoom Room".
 
 - `officeId` _optional_
 
@@ -176,7 +176,8 @@ Rooms free for the whole of a time slot, smallest suitable rooms first.
 
 - `start`, `end`
 - `capacity` _optional_: seats needed.
-- `amenities` _optional_: equipment the room must have: `display`, `video-call`, `whiteboard`, `phone`, `step-free-access`.
+- `amenities` _optional_: built-in facilities the room must have: `display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`.
+- `customFacilities` _optional_: facilities the office added itself that the room must have, by the names `list_rooms` gives. Case doesn't matter.
 - `officeId` _optional_: default every office.
 
 ### `get_room_schedule`

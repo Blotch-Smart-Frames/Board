@@ -13,10 +13,20 @@ import type { FirestoreTimestamp } from './index';
 /**
  * A member's role in an office.
  * - `owner`: everything an admin can do, plus deleting the office and choosing admins.
- * - `admin`: manages rooms and members.
+ * - `admin`: runs the office: its members, settings and Google account, its
+ *   rooms, and everyone's bookings.
+ * - `roomManager`: sets up rooms (their details, facilities, door displays and
+ *   calendars) and the office's own facilities, but not members or the office itself.
  * - `member`: sees the rooms and books them.
  */
-export type OfficeRole = 'owner' | 'admin' | 'member';
+export type OfficeRole = 'owner' | 'admin' | 'roomManager' | 'member';
+
+export const OFFICE_ROLE_LABELS: Record<OfficeRole, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  roomManager: 'Room manager',
+  member: 'Member',
+};
 
 export type Office = {
   id: string;
@@ -26,6 +36,13 @@ export type Office = {
   memberIds: string[];
   /** Members who can manage the office. The owner is always an admin and is not listed. */
   adminIds: string[];
+  /**
+   * Members who set up rooms without running the office. Never an admin or
+   * the owner. Absent until someone is first made a room manager.
+   */
+  roomManagerIds?: string[];
+  /** Facilities the office added to the built-in {@link ROOM_AMENITIES}. Absent until the first. */
+  facilities?: OfficeFacilities;
   /** IANA time zone, e.g. `Europe/London`. Room schedules and day views use it. */
   timeZone: string;
   /** The Google account whose calendars the rooms use. Written by the functions. */
@@ -118,9 +135,13 @@ export type RoomWalkUpPolicy = {
 /** Firestore rules (`isValidRoom`) accept only these, so keep the two lists in step. */
 export const ROOM_AMENITIES = [
   'display',
+  'projector',
   'video-call',
+  'speakerphone',
+  'screen-sharing',
   'whiteboard',
   'phone',
+  'air-conditioning',
   'step-free-access',
 ] as const;
 
@@ -128,11 +149,34 @@ export type RoomAmenity = (typeof ROOM_AMENITIES)[number];
 
 export const ROOM_AMENITY_LABELS: Record<RoomAmenity, string> = {
   display: 'Display',
+  projector: 'Projector',
   'video-call': 'Video calls',
+  speakerphone: 'Speakerphone',
+  'screen-sharing': 'Wireless screen sharing',
   whiteboard: 'Whiteboard',
   phone: 'Phone',
+  'air-conditioning': 'Air conditioning',
   'step-free-access': 'Step-free access',
 };
+
+/**
+ * An office's own facilities, by id: what it has beyond the built-in
+ * {@link ROOM_AMENITIES}, e.g. `{ 'f-3k9x2a': 'Zoom Room' }`. Ids start with
+ * `f-`, so they never clash with a built-in one.
+ */
+export type OfficeFacilities = Record<string, string>;
+
+/**
+ * An edit to the office's own facilities: the ones added or renamed, by id,
+ * and the ids removed. Facilities it doesn't name are left as they are, so
+ * one made meanwhile by someone else survives.
+ */
+export type OfficeFacilityChanges = { set: OfficeFacilities; removed: string[] };
+
+/** Firestore rules (`isValidOffice`, `isValidRoom`) hold offices and rooms to these. */
+export const MAX_OFFICE_FACILITIES = 30;
+export const MAX_ROOM_CUSTOM_FACILITIES = 20;
+export const MAX_FACILITY_LABEL_LENGTH = 40;
 
 export type Room = {
   id: string;
@@ -142,6 +186,11 @@ export type Room = {
   /** Where to find it, e.g. "3rd floor". Free text. */
   floor: string | null;
   amenities: RoomAmenity[];
+  /**
+   * Ids from the office's {@link OfficeFacilities}. An id the office has since
+   * removed is ignored. Absent until the room is given one.
+   */
+  customFacilities?: string[];
   /** Fractional index for the office's room list. */
   order: string;
   privacy: RoomPrivacy;
@@ -182,6 +231,7 @@ export type CreateRoomInput = {
   capacity: number;
   floor: string | null;
   amenities: RoomAmenity[];
+  customFacilities: string[];
 };
 
 /** Everything an admin sets on a room: its details and how its door behaves. */
@@ -210,23 +260,69 @@ export const DEFAULT_ROOM_WALK_UP: RoomWalkUpPolicy = {
   maxMinutes: 60,
 };
 
+type OfficeAccess = Pick<Office, 'ownerId' | 'memberIds' | 'adminIds' | 'roomManagerIds'>;
+
 /** The role `uid` holds in `office`, or `null` when they don't belong to it. */
-export function officeRoleOf(
-  office: Pick<Office, 'ownerId' | 'memberIds' | 'adminIds'>,
-  uid: string,
-): OfficeRole | null {
+export function officeRoleOf(office: OfficeAccess, uid: string): OfficeRole | null {
   if (office.ownerId === uid) return 'owner';
   if (!office.memberIds.includes(uid)) return null;
-  return office.adminIds.includes(uid) ? 'admin' : 'member';
+  if (office.adminIds.includes(uid)) return 'admin';
+  return office.roomManagerIds?.includes(uid) ? 'roomManager' : 'member';
 }
 
-/** Whether `uid` can manage the office's rooms and members. */
-export function canManageOffice(
-  office: Pick<Office, 'ownerId' | 'memberIds' | 'adminIds'>,
-  uid: string,
-): boolean {
+/**
+ * Whether `uid` runs the office: its members, settings and Google account,
+ * and everyone's bookings.
+ */
+export function canManageOffice(office: OfficeAccess, uid: string): boolean {
   const role = officeRoleOf(office, uid);
   return role === 'owner' || role === 'admin';
+}
+
+/** Whether `uid` can set up the office's rooms and its own facilities. */
+export function canManageRooms(office: OfficeAccess, uid: string): boolean {
+  const role = officeRoleOf(office, uid);
+  return role === 'owner' || role === 'admin' || role === 'roomManager';
+}
+
+/**
+ * The office's own facilities that have a name. The rules can't check every
+ * value in a map, so a stored label that isn't a non-empty string is left out
+ * here rather than breaking whatever lists or sorts the facilities.
+ */
+export function namedFacilities(facilities: unknown): OfficeFacilities {
+  if (typeof facilities !== 'object' || facilities === null) return {};
+  return Object.fromEntries(
+    Object.entries(facilities).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== '',
+    ),
+  );
+}
+
+/** A facility a room can have: built-in (keyed by name) or one of the office's own (by id). */
+export type FacilityOption = { key: string; label: string };
+
+/**
+ * Every facility a room in the office can have: the built-in ones in their
+ * usual order, then the office's own by name.
+ */
+export function facilityOptions(facilities: OfficeFacilities = {}): FacilityOption[] {
+  const custom = Object.entries(namedFacilities(facilities))
+    .map(([key, label]) => ({ key, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  return [...ROOM_AMENITIES.map((key) => ({ key, label: ROOM_AMENITY_LABELS[key] })), ...custom];
+}
+
+/**
+ * What a room has, as facility options: built-in ones first, then the office's
+ * own. Ids the office has since removed are left out.
+ */
+export function roomFacilities(
+  room: Pick<Room, 'amenities' | 'customFacilities'>,
+  facilities: OfficeFacilities = {},
+): FacilityOption[] {
+  const keys = new Set<string>([...room.amenities, ...(room.customFacilities ?? [])]);
+  return facilityOptions(facilities).filter(({ key }) => keys.has(key));
 }
 
 // --- Bookings ---------------------------------------------------------------

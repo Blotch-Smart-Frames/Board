@@ -51,8 +51,9 @@ beforeEach(() => {
   db.seed("offices/o1", {
     name: "HQ",
     ownerId: "owner",
-    memberIds: ["owner", "admin", "member"],
+    memberIds: ["owner", "admin", "manager", "member"],
     adminIds: ["admin"],
+    roomManagerIds: ["manager"],
     timeZone: "Europe/London",
   });
   db.seed(ROOM, { name: "Boardroom" });
@@ -70,11 +71,23 @@ describe("roomsAdmin", () => {
     });
     await expect(call(as("member", { action: "getDoorLink", ...room }))).rejects.toMatchObject({
       code: "permission-denied",
-      message: "Only office admins can do that.",
+      message: "Only office admins and room managers can do that.",
     });
     await expect(call(as("stranger", { action: "getDoorLink", ...room }))).rejects.toMatchObject({
       code: "not-found",
     });
+  });
+
+  it("lets room managers set up a room's door, but not the office's Google account", async () => {
+    await expect(call(as("manager", { action: "getDoorLink", ...room }))).resolves.toMatchObject({
+      url: expect.any(String),
+    });
+    for (const action of ["startGoogleConnect", "disconnectGoogle"]) {
+      await expect(call(as("manager", { action, officeId: "o1" }))).rejects.toMatchObject({
+        code: "permission-denied",
+        message: "Only office admins can do that.",
+      });
+    }
   });
 
   it("rethrows unexpected errors untouched", async () => {

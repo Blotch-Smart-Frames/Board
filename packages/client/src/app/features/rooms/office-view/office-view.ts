@@ -13,6 +13,7 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   lucideCalendar,
   lucideDoorOpen,
+  lucideListChecks,
   lucideLogOut,
   lucidePlus,
   lucideSettings,
@@ -23,20 +24,27 @@ import { toast } from '@spartan-ng/brain/sonner';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
 import type {
   CreateOfficeInput,
+  FacilityOption,
   GoogleConnectOutcome,
   Office,
+  OfficeFacilityChanges,
   Room,
   RoomSettingsInput,
 } from '../../../shared/types/board';
 import { OfficeStore } from '../data/office.store';
 import { suggestedSlot } from '../data/room-time';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
+import { OfficeFacilitiesDialog } from '../office-facilities-dialog/office-facilities-dialog';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
 import { OfficeGoogleDialog } from '../office-google-dialog/office-google-dialog';
-import { OfficeMembersDialog } from '../office-members-dialog/office-members-dialog';
+import {
+  OfficeMembersDialog,
+  type AssignableRole,
+} from '../office-members-dialog/office-members-dialog';
 import { RoomCard } from '../room-card/room-card';
 import { RoomDoorDialog } from '../room-door-dialog/room-door-dialog';
 import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
@@ -51,7 +59,16 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
   error: "Couldn't connect the Google account. Please try again.",
 };
 
-/** One office: its rooms, and (for admins) managing rooms, members and settings. */
+/** The filter for rooms that are free right now, beside the facility filters. */
+const FREE_NOW = 'free-now';
+
+const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFacilities ?? [])];
+
+/**
+ * One office: its rooms, filtered by what's free and what they have. Admins
+ * and room managers also set up rooms and the office's facilities; admins
+ * manage members and settings.
+ */
 @Component({
   selector: 'app-office-view',
   imports: [
@@ -59,8 +76,10 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
     HlmButton,
     HlmEmptyImports,
     HlmSpinner,
+    HlmToggleGroupImports,
     HoldToConfirm,
     NgIcon,
+    OfficeFacilitiesDialog,
     OfficeFormDialog,
     OfficeGoogleDialog,
     OfficeMembersDialog,
@@ -72,6 +91,7 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
     provideIcons({
       lucideCalendar,
       lucideDoorOpen,
+      lucideListChecks,
       lucideLogOut,
       lucidePlus,
       lucideSettings,
@@ -96,9 +116,17 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
               <ng-icon name="lucideSettings" class="mr-2" />
               Settings
             </button>
-            <button hlmBtn variant="outline" type="button" (click)="googleDialog.open()">
-              <ng-icon name="lucideCalendar" class="mr-2" />
-              Google Calendar
+          }
+          @if (store.canManageRooms()) {
+            @if (store.canManage() || office.google) {
+              <button hlmBtn variant="outline" type="button" (click)="googleDialog.open()">
+                <ng-icon name="lucideCalendar" class="mr-2" />
+                Google Calendar
+              </button>
+            }
+            <button hlmBtn variant="outline" type="button" (click)="facilitiesDialog.open()">
+              <ng-icon name="lucideListChecks" class="mr-2" />
+              Facilities
             </button>
             <button hlmBtn type="button" (click)="openNewRoom()">
               <ng-icon name="lucidePlus" class="mr-2" />
@@ -150,31 +178,75 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
               </hlm-empty-media>
               <div hlmEmptyTitle>No rooms yet</div>
               <div hlmEmptyDescription>
-                @if (store.canManage()) {
+                @if (store.canManageRooms()) {
                   Add the meeting rooms in this office so people can see when they're free.
                 } @else {
-                  An admin hasn't added any meeting rooms to this office yet.
+                  No one has added any meeting rooms to this office yet.
                 }
               </div>
             </hlm-empty-header>
           </hlm-empty>
         } @else {
-          <ul class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Rooms">
-            @for (room of rooms; track room.id) {
-              <li>
-                <app-room-card
-                  [room]="room"
-                  [officeId]="office.id"
-                  [status]="store.roomStatuses().get(room.id)"
-                  [canManage]="store.canManage()"
-                  (book)="openBooking(room)"
-                  (door)="openDoor(room)"
-                  (edit)="openEditRoom(room)"
-                  (remove)="deleteRoom(room)"
-                />
-              </li>
+          <div
+            hlmToggleGroup
+            type="multiple"
+            variant="outline"
+            size="sm"
+            spacing="2"
+            class="mt-6 w-full flex-wrap"
+            aria-label="Filter rooms"
+            [value]="pickedFilters(rooms)"
+            (valueChange)="setFilters($event)"
+          >
+            <button
+              hlmToggleGroupItem
+              class="data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground hover:data-[state=on]:bg-primary/90"
+              [value]="freeNow"
+            >
+              Free now
+            </button>
+            @for (option of filterOptions(rooms); track option.key) {
+              <button
+                hlmToggleGroupItem
+                class="data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground hover:data-[state=on]:bg-primary/90"
+                [value]="option.key"
+              >
+                {{ option.label }}
+              </button>
             }
-          </ul>
+          </div>
+          @let visible = visibleRooms(rooms);
+          @if (visible.length > 0) {
+            <ul class="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Rooms">
+              @for (room of visible; track room.id) {
+                <li>
+                  <app-room-card
+                    [room]="room"
+                    [officeId]="office.id"
+                    [status]="store.roomStatuses().get(room.id)"
+                    [canManage]="store.canManageRooms()"
+                    [facilities]="store.facilities()"
+                    (book)="openBooking(room)"
+                    (door)="openDoor(room)"
+                    (edit)="openEditRoom(room)"
+                    (remove)="deleteRoom(room)"
+                  />
+                </li>
+              }
+            </ul>
+          } @else {
+            <hlm-empty class="mt-10">
+              <hlm-empty-header>
+                <div hlmEmptyTitle>No rooms match</div>
+                <div hlmEmptyDescription>No room matches all the filters you picked.</div>
+              </hlm-empty-header>
+              <hlm-empty-content>
+                <button hlmBtn variant="outline" type="button" (click)="setFilters([])">
+                  Clear filters
+                </button>
+              </hlm-empty-content>
+            </hlm-empty>
+          }
         }
       } @else {
         <hlm-spinner class="mt-10 size-6" />
@@ -203,6 +275,12 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
       [heading]="editingRoom() ? 'Edit room' : 'New room'"
       [submitLabel]="editingRoom() ? 'Save' : 'Add room'"
       [saveHandler]="saveRoom"
+      [facilities]="store.facilities()"
+    />
+    <app-office-facilities-dialog
+      #facilitiesDialog
+      [facilities]="store.facilities()"
+      [saveHandler]="saveFacilities"
     />
     <app-room-door-dialog #doorDialog [officeId]="store.officeId()" [room]="doorRoom()" />
     <app-office-google-dialog
@@ -210,6 +288,7 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
       [officeId]="store.officeId()"
       [google]="store.office()?.google"
       [rooms]="store.rooms()"
+      [canConnect]="store.canManage()"
     />
     <app-booking-dialog
       #bookingDialog
@@ -224,7 +303,7 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
       [currentUserId]="store.currentUserId()"
       [inviteHandler]="inviteMember"
       [removeHandler]="removeMember"
-      [setAdminHandler]="setAdmin"
+      [setRoleHandler]="setRole"
     />
   `,
 })
@@ -273,6 +352,44 @@ export class OfficeView {
     });
   }
 
+  protected readonly freeNow = FREE_NOW;
+  /** The picked filters: {@link FREE_NOW} and facility keys. */
+  protected readonly filters = signal<string[]>([]);
+
+  /**
+   * The picked filters that still apply to `rooms`: {@link FREE_NOW}, and the
+   * facilities on offer. A facility no room has any more, such as one just
+   * removed, no longer counts, so no hidden filter empties the list. A room
+   * must match them all.
+   */
+  protected pickedFilters(rooms: Room[]): string[] {
+    const offered = new Set(this.filterOptions(rooms).map(({ key }) => key));
+    return this.filters().filter((filter) => filter === FREE_NOW || offered.has(filter));
+  }
+
+  /** Facilities worth filtering by: the ones at least one of `rooms` has. */
+  protected filterOptions(rooms: Room[]): FacilityOption[] {
+    const had = new Set(rooms.flatMap(facilityKeys));
+    return this.store.facilityOptions().filter(({ key }) => had.has(key));
+  }
+
+  /** The `rooms` that match every picked filter. */
+  protected visibleRooms(rooms: Room[]): Room[] {
+    const filters = this.pickedFilters(rooms);
+    const statuses = this.store.roomStatuses();
+    return rooms.filter((room) => {
+      const keys = facilityKeys(room);
+      return filters.every((filter) =>
+        filter === FREE_NOW ? statuses.get(room.id)?.tone === 'free' : keys.includes(filter),
+      );
+    });
+  }
+
+  /** The toggle group gives the picked values; with `type="multiple"`, always an array. */
+  protected setFilters(value: unknown): void {
+    this.filters.set(value as string[]);
+  }
+
   protected readonly editingRoom = signal<Room | null>(null);
   protected readonly bookingRoom = signal<Room | null>(null);
   private readonly doorRoomId = signal<string | null>(null);
@@ -314,6 +431,7 @@ export class OfficeView {
       capacity: room.capacity,
       floor: room.floor,
       amenities: room.amenities,
+      customFacilities: room.customFacilities ?? [],
       privacy: room.privacy,
       checkIn: room.checkIn,
       walkUp: room.walkUp,
@@ -334,8 +452,11 @@ export class OfficeView {
   protected readonly removeMember = (userId: string): Promise<void> =>
     this.store.removeMember(userId);
 
-  protected readonly setAdmin = (userId: string, isAdmin: boolean): Promise<void> =>
-    this.store.setAdmin(userId, isAdmin);
+  protected readonly setRole = (userId: string, role: AssignableRole): Promise<void> =>
+    this.store.setRole(userId, role);
+
+  protected readonly saveFacilities = (changes: OfficeFacilityChanges): Promise<void> =>
+    this.store.updateFacilities(changes);
 
   protected async deleteRoom(room: Room): Promise<void> {
     try {

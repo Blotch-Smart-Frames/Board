@@ -43,7 +43,8 @@ function choiceFor(calendar: GoogleCalendarOption): CalendarChoice {
 
 /**
  * The office's Google account, and which Google calendar each room uses.
- * For office admins. Opened with `open()`.
+ * Admins connect the account; room managers link rooms to its calendars.
+ * Opened with `open()`.
  */
 @Component({
   selector: 'app-office-google-dialog',
@@ -67,33 +68,39 @@ function choiceFor(calendar: GoogleCalendarOption): CalendarChoice {
             </p>
             @if (account.status === 'reauth_required') {
               <p class="text-destructive text-sm" role="alert">
-                Google stopped accepting Board's access. Connect the account again to keep the
-                rooms' calendars in step.
+                Google stopped accepting Board's access.
+                @if (canConnect()) {
+                  Connect the account again to keep the rooms' calendars in step.
+                } @else {
+                  Ask an office admin to connect the account again.
+                }
               </p>
             }
-            <div class="flex flex-wrap gap-2">
-              @if (account.status === 'reauth_required') {
-                <button hlmBtn type="button" [disabled]="connecting()" (click)="connect()">
-                  Connect again
+            @if (canConnect()) {
+              <div class="flex flex-wrap gap-2">
+                @if (account.status === 'reauth_required') {
+                  <button hlmBtn type="button" [disabled]="connecting()" (click)="connect()">
+                    Connect again
+                  </button>
+                }
+                <button
+                  hlmBtn
+                  variant="outline"
+                  type="button"
+                  class="relative isolate overflow-hidden"
+                  [disabled]="disconnecting()"
+                  appHoldToConfirm
+                  (confirmed)="disconnect()"
+                >
+                  <span
+                    class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
+                    aria-hidden="true"
+                  ></span>
+                  Hold to disconnect
                 </button>
-              }
-              <button
-                hlmBtn
-                variant="outline"
-                type="button"
-                class="relative isolate overflow-hidden"
-                [disabled]="disconnecting()"
-                appHoldToConfirm
-                (confirmed)="disconnect()"
-              >
-                <span
-                  class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
-                  aria-hidden="true"
-                ></span>
-                Hold to disconnect
-              </button>
-            </div>
-          } @else {
+              </div>
+            }
+          } @else if (canConnect()) {
             <p class="text-muted-foreground text-sm">
               Connect a Google account that can see the rooms' calendars. Google asks you to let
               Board see and edit events, and see your calendar list.
@@ -107,6 +114,11 @@ function choiceFor(calendar: GoogleCalendarOption): CalendarChoice {
             >
               Connect Google account
             </button>
+          } @else {
+            <p class="text-muted-foreground text-sm">
+              No Google account is connected yet. An office admin can connect one, then you can link
+              rooms to their calendars here.
+            </p>
           }
         </section>
 
@@ -184,6 +196,8 @@ export class OfficeGoogleDialog {
   readonly google = input<OfficeGoogleConnection | null>();
   /** The office's rooms, or `undefined` while they load. */
   readonly rooms = input<Room[]>();
+  /** Whether to offer connecting and disconnecting the account: admins only. */
+  readonly canConnect = input(true);
 
   private readonly admin = inject(RoomsAdminService);
   private readonly document = inject(DOCUMENT);

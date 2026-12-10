@@ -5,7 +5,9 @@ import {
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  FieldPath,
   serverTimestamp,
   updateDoc,
   writeBatch,
@@ -13,6 +15,8 @@ import {
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import {
   type CreateOfficeInput,
+  type OfficeFacilityChanges,
+  type OfficeRole,
   type RoomSettingsInput,
   type UpdateOfficeInput,
   type UpdateRoomInput,
@@ -20,7 +24,8 @@ import {
 
 /**
  * Firestore writes for offices and their rooms. What each person may change is
- * enforced by firestore.rules: admins manage rooms and members, only the owner
+ * enforced by firestore.rules: admins manage members and the office, admins
+ * and room managers set up rooms and the office's facilities, only the owner
  * chooses admins or deletes the office, and members can leave.
  */
 @Service()
@@ -73,20 +78,57 @@ export class OfficeService {
     });
   }
 
-  /** Removes someone from the office, admin role included. Also how a member leaves. */
+  /** Removes someone from the office, and any role they had. Also how a member leaves. */
   async removeMember(officeId: string, userId: string): Promise<void> {
     await updateDoc(this.officeRef(officeId), {
       memberIds: arrayRemove(userId),
       adminIds: arrayRemove(userId),
+      roomManagerIds: arrayRemove(userId),
       updatedAt: serverTimestamp(),
     });
   }
 
-  async setAdmin(officeId: string, userId: string, isAdmin: boolean): Promise<void> {
+  /**
+   * Gives a member a role, taking away the one they had in the same write: the
+   * rules hold that no one is both an admin and a room manager.
+   */
+  async setRole(
+    officeId: string,
+    userId: string,
+    role: Exclude<OfficeRole, 'owner'>,
+  ): Promise<void> {
     await updateDoc(this.officeRef(officeId), {
-      adminIds: isAdmin ? arrayUnion(userId) : arrayRemove(userId),
+      adminIds: role === 'admin' ? arrayUnion(userId) : arrayRemove(userId),
+      roomManagerIds: role === 'roomManager' ? arrayUnion(userId) : arrayRemove(userId),
       updatedAt: serverTimestamp(),
     });
+  }
+
+  /**
+   * Adds, renames and removes the office's own facilities one by one, so
+   * any the edit doesn't name, such as one another manager just added, stay.
+   * Rooms that had one taken away (`roomIds`) drop it in the same batch, so
+   * no room keeps a facility the office no longer has.
+   */
+  async updateFacilities(
+    officeId: string,
+    { set, removed }: OfficeFacilityChanges,
+    roomIds: string[],
+  ): Promise<void> {
+    // Paths built from parts, so an id is never split at a dot.
+    const edits = [
+      ...Object.entries(set).flatMap(([id, label]) => [new FieldPath('facilities', id), label]),
+      ...removed.flatMap((id) => [new FieldPath('facilities', id), deleteField()]),
+    ];
+    const batch = writeBatch(this.db);
+    batch.update(this.officeRef(officeId), 'updatedAt', serverTimestamp(), ...edits);
+    for (const roomId of roomIds) {
+      batch.update(this.roomRef(officeId, roomId), {
+        customFacilities: arrayRemove(...removed),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
   }
 
   async createRoom(officeId: string, input: RoomSettingsInput, order: string): Promise<string> {

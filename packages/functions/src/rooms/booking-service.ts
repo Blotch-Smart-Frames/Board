@@ -214,8 +214,13 @@ async function changeBooking(
 }
 
 /** Organizers and office admins can change a booking; other members can't. */
+/**
+ * Room managers set up rooms but don't moderate other people's bookings, so
+ * only the owner and admins can change a booking they didn't make.
+ */
 function requireOrganizerOrAdmin(actor: UserActor, { booking, role }: Change): void {
-  if (role === "member" && booking.organizer.uid !== actor.uid) {
+  const runsOffice = role === "owner" || role === "admin";
+  if (!runsOffice && booking.organizer.uid !== actor.uid) {
     throw new RoomsError(
       "permission-denied",
       "Only the person who booked the room, or an office admin, can change this booking.",

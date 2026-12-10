@@ -38,6 +38,9 @@ export async function linkRoomCalendar(
 ): Promise<RoomCalendarLink> {
   const office = officeRef(deps.db, officeId);
   roomFree((await office.collection("rooms").get()).docs, roomId, calendarId);
+  // The account the calendars are about to be read from, read first so a
+  // switch to another while Google is asked shows up as a change.
+  const account = ((await office.get()).data() as OfficeDoc | undefined)?.google?.email;
 
   const calendar = (await officeCalendars(deps, officeId)).find(({ id }) => id === calendarId);
   if (!calendar) {
@@ -51,11 +54,18 @@ export async function linkRoomCalendar(
   }
   const link: RoomCalendarLink = { id: calendar.id, name: calendar.name, access: calendar.access };
   // Asking Google takes a while, so check again with the write: another room
-  // may have taken the calendar, or the office disconnected Google, meanwhile.
+  // may have taken the calendar, or the office disconnected Google or
+  // connected another account, meanwhile.
   await deps.db.runTransaction(async (tx) => {
     const google = ((await tx.get(office)).data() as OfficeDoc | undefined)?.google;
     const rooms = (await tx.get(office.collection("rooms"))).docs;
     if (!google) throw new RoomsError("failed-precondition", "Connect a Google account first.");
+    if (google.email !== account) {
+      throw new RoomsError(
+        "failed-precondition",
+        "The office connected another Google account meanwhile. Choose the calendar again.",
+      );
+    }
     tx.update(roomFree(rooms, roomId, calendarId).ref, { calendar: link });
   });
   return link;

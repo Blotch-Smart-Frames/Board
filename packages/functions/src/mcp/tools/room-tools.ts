@@ -7,11 +7,15 @@ import {
   MAX_AGENDA_TASKS,
   officeRoleOf,
   parseDayKey,
+  MAX_FACILITY_LABEL_LENGTH,
+  MAX_ROOM_CUSTOM_FACILITIES,
+  namedFacilities,
   ROOM_AMENITIES,
   roomStateAt,
   zonedParts,
   zonedTimeToUtc,
   type AgendaInput,
+  type OfficeFacilities,
   type User,
 } from "@blotch/model";
 import { z } from "zod";
@@ -98,15 +102,29 @@ function localTime(at: number, timeZone: string): string {
 const iso = (at: number) => new Date(at).toISOString();
 const roomUrl = (appUrl: string, officeId: string, roomId: string) => `${appUrl}/rooms/${officeId}/${roomId}`;
 
-function summarizeRoom({ id, room }: RoomEntry) {
+/** The names of the office's own facilities a room has, leaving out any the office removed or left unnamed. */
+function customFacilityNames(room: RoomDoc, facilities?: OfficeFacilities): string[] {
+  const named = namedFacilities(facilities);
+  return (room.customFacilities ?? []).flatMap((id) => named[id] ?? []);
+}
+
+function summarizeRoom({ id, room }: RoomEntry, facilities?: OfficeFacilities) {
+  const custom = customFacilityNames(room, facilities);
   return {
     id,
     name: room.name,
     capacity: room.capacity,
     ...(room.floor && { floor: room.floor }),
     amenities: room.amenities,
+    ...(custom.length > 0 && { customFacilities: custom }),
     checkInRequired: room.checkIn.required,
   };
+}
+
+/** Whether the room has every one of the office's own facilities named, matched without regard to case. */
+function hasCustomFacilities(room: RoomDoc, facilities: OfficeFacilities | undefined, wanted: string[]): boolean {
+  const names = new Set(customFacilityNames(room, facilities).map((name) => name.toLowerCase()));
+  return wanted.every((name) => names.has(name.toLowerCase()));
 }
 
 function summarizeBooking(booking: BookingEntry, timeZone: string, rooms?: RoomEntry[]) {
@@ -214,7 +232,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "List offices",
       description:
-        "List the offices whose meeting rooms the signed-in user can see and book, with their time zones and the user's role.",
+        "List the offices whose meeting rooms the signed-in user can see and book, with their time zones and the user's role: owner, admin, roomManager (sets up rooms) or member.",
       annotations: READ_ONLY,
     },
     () =>
@@ -238,7 +256,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "List meeting rooms",
       description:
-        "List an office's meeting rooms (or every office's), with their size, equipment, and whether each is free right now.",
+        "List an office's meeting rooms (or every office's), with their size, equipment, and whether each is free right now. `amenities` are the built-in facilities; `customFacilities` names any the office added itself.",
       inputSchema: z.object({ officeId: officeIdField.optional() }),
       annotations: READ_ONLY,
     },
@@ -270,7 +288,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
                     now,
                   );
                   return {
-                    ...summarizeRoom(entry),
+                    ...summarizeRoom(entry, office.facilities),
                     status: state.status,
                     ...(state.until !== null && {
                       until: iso(state.until),
@@ -291,7 +309,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Find a free room",
       description:
-        "Find meeting rooms free for a whole time slot, optionally with enough seats and the equipment needed. Smallest suitable rooms come first.",
+        "Find meeting rooms free for a whole time slot, optionally with enough seats and the equipment needed, built-in or the office's own. Smallest suitable rooms come first.",
       inputSchema: z.object({
         start: timeField,
         end: timeField,
@@ -300,7 +318,14 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
           .array(z.enum(ROOM_AMENITIES))
           .max(ROOM_AMENITIES.length)
           .optional()
-          .describe("Equipment the room must have."),
+          .describe("Built-in equipment the room must have."),
+        customFacilities: z
+          .array(z.string().trim().min(1).max(MAX_FACILITY_LABEL_LENGTH))
+          .max(MAX_ROOM_CUSTOM_FACILITIES)
+          .optional()
+          .describe(
+            "Facilities the office added itself that the room must have, by name as list_rooms gives them under customFacilities, e.g. \"Zoom Room\". Case doesn't matter.",
+          ),
         officeId: officeIdField.optional().describe("Office to search. Every office when left out."),
       }),
       annotations: READ_ONLY,
@@ -323,10 +348,11 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
                 ({ id, room }) =>
                   !busy.has(id) &&
                   room.capacity >= (args.capacity ?? 0) &&
-                  (args.amenities ?? []).every((amenity) => room.amenities.includes(amenity)),
+                  (args.amenities ?? []).every((amenity) => room.amenities.includes(amenity)) &&
+                  hasCustomFacilities(room, office.facilities, args.customFacilities ?? []),
               )
               .map((entry) => ({
-                ...summarizeRoom(entry),
+                ...summarizeRoom(entry, office.facilities),
                 officeId,
                 office: office.name,
                 url: roomUrl(appUrl, officeId, entry.id),
@@ -366,7 +392,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
           (booking) => booking.roomId === room.id,
         );
         return {
-          room: { ...summarizeRoom(room), url: roomUrl(appUrl, officeId, room.id) },
+          room: { ...summarizeRoom(room, office.facilities), url: roomUrl(appUrl, officeId, room.id) },
           date,
           timeZone: office.timeZone,
           bookings: bookings.map((booking) => summarizeBooking(booking, office.timeZone)),

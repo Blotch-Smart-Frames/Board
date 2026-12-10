@@ -9,8 +9,10 @@ import { RoomsAdminService } from '../../../core/services/rooms-admin.service';
 import {
   DEFAULT_ROOM_CHECK_IN,
   DEFAULT_ROOM_WALK_UP,
+  facilityOptions,
   type Booking,
   type Office,
+  type OfficeFacilities,
   type OfficeRole,
   type Room,
 } from '../../../shared/types/board';
@@ -45,13 +47,16 @@ const members: OfficeMember[] = [
   { id: 'member', name: 'Bea', email: 'bea@example.com', photoURL: null, role: 'member' },
 ];
 
-function makeStore(role: OfficeRole = 'owner') {
+function makeStore(role: OfficeRole = 'owner', facilities: OfficeFacilities = {}) {
   return {
     office: signal<Office | null | undefined>(office),
     officeId: signal<string | null>('hq'),
     rooms: signal<Room[] | undefined>([room]),
     role: signal<OfficeRole | null>(role),
-    canManage: signal(role !== 'member'),
+    canManage: signal(role === 'owner' || role === 'admin'),
+    canManageRooms: signal(role !== 'member'),
+    facilities: signal(facilities),
+    facilityOptions: signal(facilityOptions(facilities)),
     members: signal(members),
     currentUserId: signal<string | null>(role),
     timeZone: signal('Europe/London'),
@@ -68,7 +73,8 @@ function makeStore(role: OfficeRole = 'owner') {
     leaveOffice: vi.fn().mockResolvedValue(undefined),
     inviteByEmail: vi.fn().mockResolvedValue('Added new@example.com to the office'),
     removeMember: vi.fn().mockResolvedValue(undefined),
-    setAdmin: vi.fn().mockResolvedValue(undefined),
+    setRole: vi.fn().mockResolvedValue(undefined),
+    updateFacilities: vi.fn().mockResolvedValue(undefined),
     createRoom: vi.fn().mockResolvedValue(undefined),
     updateRoom: vi.fn().mockResolvedValue(undefined),
     deleteRoom: vi.fn().mockResolvedValue(undefined),
@@ -183,12 +189,12 @@ describe('OfficeView', () => {
     expect(screen.getByText(/Add the meeting rooms in this office/)).toBeInTheDocument();
   });
 
-  it("tells members an admin hasn't added rooms yet", async () => {
+  it('tells members no one has added rooms yet', async () => {
     const store = makeStore('member');
     store.rooms.set([]);
     await setUp(store);
 
-    expect(screen.getByText(/An admin hasn't added any meeting rooms/)).toBeInTheDocument();
+    expect(screen.getByText(/No one has added any meeting rooms/)).toBeInTheDocument();
   });
 
   it('adds a room', async () => {
@@ -216,10 +222,27 @@ describe('OfficeView', () => {
       capacity: 8,
       floor: null,
       amenities: ['display'],
+      customFacilities: [],
       privacy: 'organizer',
       checkIn: DEFAULT_ROOM_CHECK_IN,
       walkUp: DEFAULT_ROOM_WALK_UP,
     });
+  });
+
+  it("keeps a room's own facilities when editing it", async () => {
+    const user = userEvent.setup();
+    const store = makeStore('owner', { 'f-zoom': 'Zoom Room' });
+    store.rooms.set([{ ...room, customFacilities: ['f-zoom'] } as Room]);
+    await setUp(store);
+
+    await user.click(screen.getByRole('button', { name: 'Edit Boardroom' }));
+    expect(await screen.findByRole('checkbox', { name: 'Zoom Room' })).toBeChecked();
+    await user.type(screen.getByLabelText('Name'), '{Enter}');
+
+    expect(store.updateRoom).toHaveBeenCalledWith(
+      'r1',
+      expect.objectContaining({ customFacilities: ['f-zoom'] }),
+    );
   });
 
   it("opens a room's door display settings, kept in step with the room", async () => {
@@ -269,11 +292,14 @@ describe('OfficeView', () => {
     const { store } = await setUp();
 
     await user.click(screen.getByRole('button', { name: 'Members (2)' }));
-    await user.click(await screen.findByRole('button', { name: 'Make admin: Bea' }));
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: 'Role for Bea' }),
+      'roomManager',
+    );
     await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
     await user.type(screen.getByLabelText('Invite by email'), 'new@example.com{Enter}');
 
-    expect(store.setAdmin).toHaveBeenCalledWith('member', true);
+    expect(store.setRole).toHaveBeenCalledWith('member', 'roomManager');
     expect(store.removeMember).toHaveBeenCalledWith('member');
     expect(store.inviteByEmail).toHaveBeenCalledWith('new@example.com');
   });
@@ -299,11 +325,119 @@ describe('OfficeView', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('lets room managers set up rooms, but not run the office', async () => {
+    await setUp(makeStore('roomManager'));
+
+    expect(screen.getByRole('button', { name: 'Add room' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Facilities' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Boardroom' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Door display for Boardroom' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Google Calendar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hold to leave' })).toBeInTheDocument();
+  });
+
+  it("edits the office's facilities", async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp(makeStore('roomManager', { 'f-zoom': 'Zoom Room' }));
+
+    await user.click(screen.getByRole('button', { name: 'Facilities' }));
+    await user.click(await screen.findByRole('button', { name: 'Remove Zoom Room' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(store.updateFacilities).toHaveBeenCalledWith({ set: {}, removed: ['f-zoom'] });
+  });
+
+  describe('filters', () => {
+    const rooms = [
+      { ...room, id: 'r1', name: 'Boardroom', amenities: ['display'] },
+      { ...room, id: 'r2', name: 'Huddle', amenities: [], customFacilities: ['f-zoom'] },
+      { ...room, id: 'r3', name: 'Focus', amenities: ['display'], customFacilities: ['f-zoom'] },
+    ] as Room[];
+
+    async function filtered() {
+      const store = makeStore('member', { 'f-zoom': 'Zoom Room', 'f-tv': 'Big TV' });
+      store.rooms.set(rooms);
+      store.roomStatuses.set(
+        new Map<string, RoomStatus>([
+          ['r1', { tone: 'free', label: 'Free' }],
+          ['r2', { tone: 'busy', label: 'Busy' }],
+          ['r3', { tone: 'free', label: 'Free' }],
+        ]),
+      );
+      await setUp(store);
+      return store;
+    }
+
+    const shown = () =>
+      within(screen.getByRole('list', { name: 'Rooms' }))
+        .getAllByRole('heading')
+        .map((heading) => heading.textContent?.trim());
+
+    it('offers only the facilities some room has', async () => {
+      await filtered();
+
+      const filters = within(screen.getByRole('group', { name: 'Filter rooms' }));
+      expect(filters.getAllByRole('button').map((button) => button.textContent?.trim())).toEqual([
+        'Free now',
+        'Display',
+        'Zoom Room',
+      ]);
+    });
+
+    it('shows only rooms with everything picked, and free now if asked', async () => {
+      const user = userEvent.setup();
+      await filtered();
+
+      await user.click(screen.getByRole('button', { name: 'Zoom Room' }));
+      expect(shown()).toEqual(['Huddle', 'Focus']);
+      await user.click(screen.getByRole('button', { name: 'Free now' }));
+      expect(shown()).toEqual(['Focus']);
+      await user.click(screen.getByRole('button', { name: 'Zoom Room' }));
+      expect(shown()).toEqual(['Boardroom', 'Focus']);
+    });
+
+    it('drops a picked facility once no room has it, keeping Free now', async () => {
+      const user = userEvent.setup();
+      const store = await filtered();
+
+      await user.click(screen.getByRole('button', { name: 'Zoom Room' }));
+      await user.click(screen.getByRole('button', { name: 'Free now' }));
+      expect(shown()).toEqual(['Focus']);
+      // Zoom Room is removed from the office, and so from every room.
+      store.rooms.set(rooms.map((each) => ({ ...each, customFacilities: [] })));
+      await screen.findByRole('heading', { name: 'Boardroom' });
+
+      expect(screen.queryByRole('button', { name: 'Zoom Room' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Free now' })).toHaveAttribute('data-state', 'on');
+      expect(shown()).toEqual(['Boardroom', 'Focus']);
+
+      // The next pick forgets it, so it isn't picked if a room gets it again.
+      await user.click(screen.getByRole('button', { name: 'Free now' }));
+      store.rooms.set(rooms);
+      const zoom = await screen.findByRole('button', { name: 'Zoom Room' });
+      expect(zoom).toHaveAttribute('data-state', 'off');
+      expect(shown()).toEqual(['Boardroom', 'Huddle', 'Focus']);
+    });
+
+    it('says when no room matches, and clears the filters', async () => {
+      const user = userEvent.setup();
+      const store = await filtered();
+      store.roomStatuses.set(new Map());
+
+      await user.click(screen.getByRole('button', { name: 'Free now' }));
+      expect(screen.getByText('No rooms match')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(shown()).toEqual(['Boardroom', 'Huddle', 'Focus']);
+    });
+  });
+
   it('gives members a read-only view they can leave', async () => {
     const { store, navigate } = await setUp(makeStore('member'));
 
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add room' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Facilities' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
 
     confirm('Hold to leave');
@@ -347,6 +481,21 @@ describe('OfficeView', () => {
     it("doesn't offer them to members", async () => {
       await setUp(makeStore('member'));
       expect(screen.queryByRole('button', { name: 'Google Calendar' })).not.toBeInTheDocument();
+    });
+
+    it("lets room managers link rooms once there's an account, but not connect one", async () => {
+      const user = userEvent.setup();
+      const store = makeStore('roomManager');
+      store.office.set({
+        ...office,
+        google: { email: 'rooms@example.com', status: 'connected' },
+      } as unknown as Office);
+      await setUp(store);
+
+      await user.click(screen.getByRole('button', { name: 'Google Calendar' }));
+
+      expect(await screen.findByText('rooms@example.com')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /disconnect/i })).not.toBeInTheDocument();
     });
 
     /** Opens the office the way Google returns an admin to it. */

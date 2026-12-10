@@ -21,11 +21,25 @@ describe('RoomCard', () => {
     expect(screen.getByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Boardroom' })).toHaveAttribute('href', '/rooms/hq/r1');
     expect(screen.getByText(/Seats 8/)).toHaveTextContent('Seats 8 · 2nd floor');
-    expect(screen.getByRole('list', { name: 'Equipment' })).toHaveTextContent('Display');
+    expect(screen.getByRole('list', { name: 'Facilities' })).toHaveTextContent('Display');
     expect(screen.getByText('Video calls')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /Edit|delete|Door display/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("names the office's own facilities after the built-in ones", async () => {
+    await render(RoomCard, {
+      inputs: {
+        room: { ...room, customFacilities: ['f-zoom', 'f-gone'] },
+        officeId: 'hq',
+        facilities: { 'f-zoom': 'Zoom Room' },
+      },
+      providers,
+    });
+
+    const badges = screen.getAllByRole('listitem').map((item) => item.textContent?.trim());
+    expect(badges).toEqual(['Display', 'Video calls', 'Zoom Room']);
   });
 
   it('shows whether the room is free and lets anyone book it', async () => {

@@ -24,12 +24,16 @@ import {
   addDays,
   dayKeyAt,
   dayKeyBounds,
+  facilityOptions,
+  namedFacilities,
   officeRoleOf,
   type ActionItemsInput,
   type AgendaInput,
   type Booking,
   type RoomSettingsInput,
   type Office,
+  type OfficeFacilities,
+  type OfficeFacilityChanges,
   type OfficeRole,
   type Room,
   type UpdateOfficeInput,
@@ -49,7 +53,7 @@ export type OfficeMember = {
   role: OfficeRole;
 };
 
-const ROLE_RANK: Record<OfficeRole, number> = { owner: 0, admin: 1, member: 2 };
+const ROLE_RANK: Record<OfficeRole, number> = { owner: 0, admin: 1, roomManager: 2, member: 3 };
 
 /**
  * Live data for the office on the current route (`rooms/:officeId`): the
@@ -104,7 +108,17 @@ export class OfficeStore {
     return office && userId ? officeRoleOf(office, userId) : null;
   });
 
+  /** Runs the office: its members, settings and Google account, and everyone's bookings. */
   readonly canManage = computed(() => this.role() === 'owner' || this.role() === 'admin');
+  /** Sets up rooms (their details, door displays and calendars) and the office's facilities. */
+  readonly canManageRooms = computed(() => this.canManage() || this.role() === 'roomManager');
+
+  /** The office's own facilities, by id, leaving out any stored without a name. */
+  readonly facilities = computed<OfficeFacilities>(() =>
+    namedFacilities(this.office()?.facilities),
+  );
+  /** Every facility a room can have: the built-in ones, then the office's own. */
+  readonly facilityOptions = computed(() => facilityOptions(this.facilities()));
 
   /** Room times are in the office's zone, wherever the person looking is. */
   readonly timeZone = computed(() => this.office()?.timeZone ?? browserTimeZone());
@@ -165,7 +179,7 @@ export class OfficeStore {
     loader: ({ params }) => this.userService.getUsersByIds(params.memberIds),
   });
 
-  /** Everyone in the office: owner first, then admins, then members, by name. */
+  /** Everyone in the office: owner first, then admins, room managers and members, by name. */
   readonly members = computed<OfficeMember[]>(() => {
     const office = this.office();
     if (!office) return [];
@@ -210,8 +224,17 @@ export class OfficeStore {
     return this.officeService.removeMember(this.requireOfficeId(), userId);
   }
 
-  setAdmin(userId: string, isAdmin: boolean): Promise<void> {
-    return this.officeService.setAdmin(this.requireOfficeId(), userId, isAdmin);
+  setRole(userId: string, role: Exclude<OfficeRole, 'owner'>): Promise<void> {
+    return this.officeService.setRole(this.requireOfficeId(), userId, role);
+  }
+
+  /** Saves an edit to the office's own facilities, taking any removed off the rooms that had them. */
+  updateFacilities(changes: OfficeFacilityChanges): Promise<void> {
+    const officeId = this.requireOfficeId();
+    const roomIds = (this.rooms() ?? [])
+      .filter((room) => room.customFacilities?.some((id) => changes.removed.includes(id)))
+      .map((room) => room.id);
+    return this.officeService.updateFacilities(officeId, changes, roomIds);
   }
 
   leaveOffice(): Promise<void> {

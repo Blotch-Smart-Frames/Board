@@ -6,6 +6,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  FieldPath,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -20,8 +21,12 @@ vi.mock('firebase/firestore', () => ({
   deleteDoc: vi.fn(),
   serverTimestamp: vi.fn(() => 'NOW'),
   arrayUnion: vi.fn((value: string) => ({ union: value })),
-  arrayRemove: vi.fn((value: string) => ({ remove: value })),
+  arrayRemove: vi.fn((...values: string[]) => ({ remove: values.join(',') })),
   writeBatch: vi.fn(),
+  deleteField: vi.fn(() => 'DELETE'),
+  FieldPath: vi.fn(function (this: { path: string }, ...segments: string[]) {
+    this.path = segments.join('/');
+  }),
 }));
 
 describe('OfficeService', () => {
@@ -87,30 +92,73 @@ describe('OfficeService', () => {
     );
   });
 
-  it('removes a member along with any admin role', async () => {
+  it('removes a member along with any role they had', async () => {
     await service.removeMember('office-1', 'u2');
 
     expect(updateDoc).toHaveBeenCalledWith(
       { path: 'offices/office-1' },
-      { memberIds: { remove: 'u2' }, adminIds: { remove: 'u2' }, updatedAt: 'NOW' },
+      {
+        memberIds: { remove: 'u2' },
+        adminIds: { remove: 'u2' },
+        roomManagerIds: { remove: 'u2' },
+        updatedAt: 'NOW',
+      },
     );
   });
 
-  it('grants and revokes the admin role', async () => {
-    await service.setAdmin('office-1', 'u2', true);
-    await service.setAdmin('office-1', 'u2', false);
+  it('gives a member one role at a time', async () => {
+    await service.setRole('office-1', 'u2', 'admin');
+    await service.setRole('office-1', 'u2', 'roomManager');
+    await service.setRole('office-1', 'u2', 'member');
 
-    expect(updateDoc).toHaveBeenNthCalledWith(
-      1,
-      { path: 'offices/office-1' },
-      { adminIds: { union: 'u2' }, updatedAt: 'NOW' },
+    const office = { path: 'offices/office-1' };
+    expect(updateDoc).toHaveBeenNthCalledWith(1, office, {
+      adminIds: { union: 'u2' },
+      roomManagerIds: { remove: 'u2' },
+      updatedAt: 'NOW',
+    });
+    expect(updateDoc).toHaveBeenNthCalledWith(2, office, {
+      adminIds: { remove: 'u2' },
+      roomManagerIds: { union: 'u2' },
+      updatedAt: 'NOW',
+    });
+    expect(updateDoc).toHaveBeenNthCalledWith(3, office, {
+      adminIds: { remove: 'u2' },
+      roomManagerIds: { remove: 'u2' },
+      updatedAt: 'NOW',
+    });
+  });
+
+  it("saves the office's facilities, taking removed ones off rooms in the same batch", async () => {
+    const batch = { update: vi.fn(), commit: vi.fn().mockResolvedValue(undefined) };
+    vi.mocked(writeBatch).mockReturnValue(batch as never);
+
+    await service.updateFacilities(
+      'office-1',
+      { set: { 'f-a': 'Zoom Room' }, removed: ['f-b', 'f-c'] },
+      ['r1'],
     );
-    expect(updateDoc).toHaveBeenNthCalledWith(
-      2,
+
+    expect(batch.update).toHaveBeenCalledTimes(2);
+    // Only the facilities edited, by path, so others on the office stay.
+    expect(batch.update).toHaveBeenCalledWith(
       { path: 'offices/office-1' },
-      { adminIds: { remove: 'u2' }, updatedAt: 'NOW' },
+      'updatedAt',
+      'NOW',
+      expect.objectContaining({ path: 'facilities/f-a' }),
+      'Zoom Room',
+      expect.objectContaining({ path: 'facilities/f-b' }),
+      'DELETE',
+      expect.objectContaining({ path: 'facilities/f-c' }),
+      'DELETE',
     );
-    expect(arrayRemove).toHaveBeenCalledWith('u2');
+    expect(FieldPath).toHaveBeenCalledWith('facilities', 'f-a');
+    expect(batch.update).toHaveBeenCalledWith(
+      { path: 'offices/office-1/rooms/r1' },
+      { customFacilities: { remove: 'f-b,f-c' }, updatedAt: 'NOW' },
+    );
+    expect(arrayRemove).toHaveBeenCalledWith('f-b', 'f-c');
+    expect(batch.commit).toHaveBeenCalled();
   });
 
   it('creates a room with its door settings', async () => {
@@ -123,6 +171,7 @@ describe('OfficeService', () => {
         capacity: 8,
         floor: null,
         amenities: ['display'],
+        customFacilities: [],
         privacy: 'organizer',
         checkIn: { required: false, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
         walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },
@@ -138,6 +187,7 @@ describe('OfficeService', () => {
         capacity: 8,
         floor: null,
         amenities: ['display'],
+        customFacilities: [],
         privacy: 'organizer',
         checkIn: { required: false, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
         walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },

@@ -35,15 +35,28 @@ service cloud.firestore {
         || (request.auth.uid in office.adminIds && request.auth.uid in office.memberIds);
     }
 
+    // A listed room manager who is still a member. Room managers set up rooms
+    // and the office's own facilities, but don't run the office.
+    function isRoomManagerOf(office) {
+      return request.auth.uid in office.get('roomManagerIds', [])
+        && request.auth.uid in office.memberIds;
+    }
+
     function isOfficeMember(officeId) {
       return request.auth.uid in officeData(officeId).memberIds;
     }
 
-    function isOfficeAdmin(officeId) {
-      return isAdminOf(officeData(officeId));
+    // The owner, an admin or a room manager.
+    function canManageRooms(officeId) {
+      let office = officeData(officeId);
+      return isAdminOf(office) || isRoomManagerOf(office);
     }
 
     function isValidOffice(office) {
+      let managers = office.get('roomManagerIds', []);
+      // MAX_OFFICE_FACILITIES in packages/model/src/rooms.ts. Rules can't look
+      // inside the map, so the clients keep each name to MAX_FACILITY_LABEL_LENGTH.
+      let facilities = office.get('facilities', {});
       return office.name is string && office.name.size() > 0 && office.name.size() <= 80
         && office.timeZone is string && office.timeZone.size() > 0 && office.timeZone.size() <= 64
         && office.memberIds is list && office.memberIds.size() <= 500
@@ -52,7 +65,14 @@ service cloud.firestore {
         && office.memberIds.toSet().size() == office.memberIds.size()
         && office.adminIds.toSet().size() == office.adminIds.size()
         && office.ownerId in office.memberIds
-        && office.memberIds.toSet().hasAll(office.adminIds);
+        && office.memberIds.toSet().hasAll(office.adminIds)
+        // Room managers are members, and neither the owner nor an admin.
+        && managers is list
+        && managers.toSet().size() == managers.size()
+        && office.memberIds.toSet().hasAll(managers)
+        && !managers.toSet().hasAny(office.adminIds)
+        && !(office.ownerId in managers)
+        && facilities is map && facilities.size() <= 30;
     }
 
     // A non-owner member taking themselves out of the office, and nothing else.
@@ -61,14 +81,17 @@ service cloud.firestore {
       return resource.data.ownerId != request.auth.uid
         && request.auth.uid in resource.data.memberIds
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['memberIds', 'adminIds', 'updatedAt'])
+            .hasOnly(['memberIds', 'adminIds', 'roomManagerIds', 'updatedAt'])
         && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference(me)
         && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().difference(me)
+        && request.resource.data.get('roomManagerIds', []).toSet()
+            == resource.data.get('roomManagerIds', []).toSet().difference(me)
         && isValidOffice(request.resource.data);
     }
 
-    // Admins manage the office. Only the owner chooses admins, and an admin
-    // can't remove another admin (or the owner) from the office.
+    // Admins manage the office, room managers included. Only the owner
+    // chooses admins, and an admin can't remove another admin (or the owner)
+    // from the office.
     function isManagingOffice() {
       let before = resource.data;
       let after = request.resource.data;
@@ -76,10 +99,19 @@ service cloud.firestore {
       let removed = before.memberIds.toSet().difference(after.memberIds.toSet());
       return isAdminOf(before)
         && after.ownerId == before.ownerId
-        && changed.hasOnly(['name', 'timeZone', 'memberIds', 'adminIds', 'updatedAt'])
+        && changed.hasOnly([
+            'name', 'timeZone', 'memberIds', 'adminIds', 'roomManagerIds', 'facilities', 'updatedAt'])
         && (before.ownerId == request.auth.uid
             || (!changed.hasAny(['adminIds']) && !removed.hasAny(before.adminIds)))
         && isValidOffice(after);
+    }
+
+    // A room manager changing the office's own facilities, and nothing else.
+    function isEditingFacilities() {
+      return isRoomManagerOf(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['facilities', 'updatedAt'])
+        && isValidOffice(request.resource.data);
     }
 
     function isValidRoom(room) {
@@ -88,7 +120,14 @@ service cloud.firestore {
         && (room.floor == null || (room.floor is string && room.floor.size() <= 80))
         && room.amenities is list && room.amenities.size() <= 10
         // ROOM_AMENITIES in packages/model/src/rooms.ts.
-        && room.amenities.hasOnly(['display', 'video-call', 'whiteboard', 'phone', 'step-free-access'])
+        && room.amenities.hasOnly([
+            'display', 'projector', 'video-call', 'speakerphone', 'screen-sharing', 'whiteboard',
+            'phone', 'air-conditioning', 'step-free-access'])
+        // Ids from the office's facilities (MAX_ROOM_CUSTOM_FACILITIES). Not checked
+        // against the office, so removing a facility never leaves a room that
+        // can't be saved; clients ignore an id the office no longer has.
+        && room.get('customFacilities', []) is list
+        && room.get('customFacilities', []).size() <= 20
         && room.order is string
         && room.privacy in ['full', 'organizer', 'busy']
         && room.checkIn.keys().hasOnly(['required', 'releaseAfterMinutes', 'opensMinutesBefore'])
@@ -117,14 +156,18 @@ service cloud.firestore {
     match /offices/{officeId} {
       allow read: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
       allow create: if isAuthenticated()
-        && request.resource.data.keys()
-            .hasOnly(['name', 'ownerId', 'memberIds', 'adminIds', 'timeZone', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+            'name', 'ownerId', 'memberIds', 'adminIds', 'roomManagerIds', 'facilities', 'timeZone',
+            'createdAt', 'updatedAt'])
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.memberIds == [request.auth.uid]
         && request.resource.data.adminIds == []
+        && request.resource.data.get('roomManagerIds', []) == []
+        && request.resource.data.get('facilities', {}) == {}
         && isValidOffice(request.resource.data)
         && !exists(/databases/$(database)/documents/deletedOffices/$(officeId));
-      allow update: if isAuthenticated() && (isManagingOffice() || isLeavingOffice());
+      allow update: if isAuthenticated()
+        && (isManagingOffice() || isEditingFacilities() || isLeavingOffice());
       // Rooms and everything under them are removed by the cleanupDeletedOffice
       // function. The owner retires the id with a tombstone in the same batch.
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid
@@ -132,17 +175,17 @@ service cloud.firestore {
 
       match /rooms/{roomId} {
         allow read: if isAuthenticated() && isOfficeMember(officeId);
-        allow create: if isAuthenticated() && isOfficeAdmin(officeId)
+        allow create: if isAuthenticated() && canManageRooms(officeId)
           && request.resource.data.keys().hasOnly([
-              'name', 'capacity', 'floor', 'amenities', 'order', 'privacy', 'checkIn', 'walkUp',
-              'createdAt', 'updatedAt'])
+              'name', 'capacity', 'floor', 'amenities', 'customFacilities', 'order', 'privacy',
+              'checkIn', 'walkUp', 'createdAt', 'updatedAt'])
           && isValidRoom(request.resource.data);
-        allow update: if isAuthenticated() && isOfficeAdmin(officeId)
+        allow update: if isAuthenticated() && canManageRooms(officeId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'name', 'capacity', 'floor', 'amenities', 'order', 'privacy', 'checkIn', 'walkUp',
-              'updatedAt'])
+              'name', 'capacity', 'floor', 'amenities', 'customFacilities', 'order', 'privacy',
+              'checkIn', 'walkUp', 'updatedAt'])
           && isValidRoom(request.resource.data);
-        allow delete: if isAuthenticated() && isOfficeAdmin(officeId);
+        allow delete: if isAuthenticated() && canManageRooms(officeId);
       }
 
       // Written only by the roomsBooking callable and other functions, which

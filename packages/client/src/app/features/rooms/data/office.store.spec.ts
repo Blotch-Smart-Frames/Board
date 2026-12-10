@@ -43,7 +43,7 @@ function docSnapshot(id: string, data: Record<string, unknown> | undefined) {
   return { exists: () => data !== undefined, id, data: () => data };
 }
 
-function collectionSnapshot(docs: { id: string; order: string }[]) {
+function collectionSnapshot(docs: { id: string; order: string; [field: string]: unknown }[]) {
   return { docs: docs.map(({ id, ...data }) => ({ id, data: () => data })) };
 }
 
@@ -53,7 +53,8 @@ function makeOfficeService() {
     deleteOffice: vi.fn().mockResolvedValue(undefined),
     addMember: vi.fn().mockResolvedValue(undefined),
     removeMember: vi.fn().mockResolvedValue(undefined),
-    setAdmin: vi.fn().mockResolvedValue(undefined),
+    setRole: vi.fn().mockResolvedValue(undefined),
+    updateFacilities: vi.fn().mockResolvedValue(undefined),
     createRoom: vi.fn().mockResolvedValue('room-new'),
     updateRoom: vi.fn().mockResolvedValue(undefined),
     deleteRoom: vi.fn().mockResolvedValue(undefined),
@@ -154,9 +155,41 @@ describe('OfficeStore', () => {
     user.set({ uid: 'member' });
     expect(store.role()).toBe('member');
     expect(store.canManage()).toBe(false);
+    expect(store.canManageRooms()).toBe(false);
 
     user.set(null);
     expect(store.role()).toBeNull();
+  });
+
+  it('lets room managers set up rooms without running the office', () => {
+    const store = setUp();
+    emitOffice({ ...office, roomManagerIds: ['zed'] });
+    expect(store.canManageRooms()).toBe(true);
+
+    user.set({ uid: 'zed' });
+    expect(store.role()).toBe('roomManager');
+    expect(store.canManage()).toBe(false);
+    expect(store.canManageRooms()).toBe(true);
+
+    user.set({ uid: 'admin' });
+    expect(store.canManageRooms()).toBe(true);
+  });
+
+  it("offers the built-in facilities, then the office's own", () => {
+    const store = setUp();
+    expect(store.facilities()).toEqual({});
+    expect(store.facilityOptions()).toHaveLength(9);
+
+    emitOffice({ ...office, facilities: { 'f-zoom': 'Zoom Room' } });
+    expect(store.facilities()).toEqual({ 'f-zoom': 'Zoom Room' });
+    expect(store.facilityOptions().at(-1)).toEqual({ key: 'f-zoom', label: 'Zoom Room' });
+  });
+
+  it('leaves out a facility stored without a name, so nothing that lists them breaks', () => {
+    const store = setUp();
+    emitOffice({ ...office, facilities: { 'f-zoom': 'Zoom Room', 'f-bad': 7 } });
+    expect(store.facilities()).toEqual({ 'f-zoom': 'Zoom Room' });
+    expect(store.facilityOptions().slice(9)).toEqual([{ key: 'f-zoom', label: 'Zoom Room' }]);
   });
 
   it('lists members by role, then name, with profile fallbacks', async () => {
@@ -183,6 +216,23 @@ describe('OfficeStore', () => {
         photoURL: null,
         role: 'member',
       },
+    ]);
+  });
+
+  it('lists room managers after admins', async () => {
+    const store = setUp();
+    emitOffice({
+      ...office,
+      memberIds: ['owner', 'admin', 'member', 'zed'],
+      roomManagerIds: ['zed'],
+    });
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(store.members().map(({ id, role }) => [id, role])).toEqual([
+      ['owner', 'owner'],
+      ['admin', 'admin'],
+      ['zed', 'roomManager'],
+      ['member', 'member'],
     ]);
   });
 
@@ -274,17 +324,44 @@ describe('OfficeStore', () => {
     );
   });
 
-  it('removes members, changes admins and leaves', async () => {
+  it('removes members, changes roles and leaves', async () => {
     const store = setUp();
 
     await store.removeMember('member');
-    await store.setAdmin('member', true);
+    await store.setRole('member', 'roomManager');
     user.set({ uid: 'admin' });
     await store.leaveOffice();
 
     expect(officeService.removeMember).toHaveBeenCalledWith('hq', 'member');
-    expect(officeService.setAdmin).toHaveBeenCalledWith('hq', 'member', true);
+    expect(officeService.setRole).toHaveBeenCalledWith('hq', 'member', 'roomManager');
     expect(officeService.removeMember).toHaveBeenCalledWith('hq', 'admin');
+  });
+
+  it("saves the office's facilities, taking removed ones off the rooms that had them", async () => {
+    const store = setUp();
+    emitOffice({ ...office, facilities: { 'f-zoom': 'Zoom Room', 'f-tv': 'Big TV' } });
+    callbacks.get('offices/hq/rooms')!(
+      collectionSnapshot([
+        { id: 'r1', order: 'a0', customFacilities: ['f-zoom'] },
+        { id: 'r2', order: 'a1', customFacilities: ['f-tv'] },
+        { id: 'r3', order: 'a2' },
+      ]),
+    );
+
+    const changes = { set: { 'f-tv': 'Large TV', 'f-new': 'Coffee machine' }, removed: ['f-zoom'] };
+    await store.updateFacilities(changes);
+
+    expect(officeService.updateFacilities).toHaveBeenCalledWith('hq', changes, ['r1']);
+  });
+
+  it('saves facilities before the rooms have loaded', async () => {
+    const store = setUp();
+    emitOffice();
+
+    const changes = { set: { 'f-new': 'Coffee machine' }, removed: [] };
+    await store.updateFacilities(changes);
+
+    expect(officeService.updateFacilities).toHaveBeenCalledWith('hq', changes, []);
   });
 
   it('refuses to leave when signed out', async () => {
@@ -301,6 +378,7 @@ describe('OfficeStore', () => {
       capacity: 2,
       floor: null,
       amenities: [],
+      customFacilities: [],
       privacy: DEFAULT_ROOM_PRIVACY,
       checkIn: DEFAULT_ROOM_CHECK_IN,
       walkUp: DEFAULT_ROOM_WALK_UP,
