@@ -325,6 +325,11 @@ describe('rooms', () => {
     );
   });
 
+  it('accepts the newer built-in facilities', async () => {
+    const amenities = ['projector', 'speakerphone', 'screen-sharing', 'air-conditioning'];
+    await assertSucceeds(updateDoc(roomRef('admin'), { amenities }));
+  });
+
   it('keeps server-managed fields out of client writes', async () => {
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, bookingSeq: 0 }));
     await assertFails(updateDoc(roomRef('admin'), { displayKeys: [] }));

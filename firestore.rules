@@ -88,7 +88,9 @@ service cloud.firestore {
         && (room.floor == null || (room.floor is string && room.floor.size() <= 80))
         && room.amenities is list && room.amenities.size() <= 10
         // ROOM_AMENITIES in packages/model/src/rooms.ts.
-        && room.amenities.hasOnly(['display', 'video-call', 'whiteboard', 'phone', 'step-free-access'])
+        && room.amenities.hasOnly([
+            'display', 'projector', 'video-call', 'speakerphone', 'screen-sharing', 'whiteboard',
+            'phone', 'air-conditioning', 'step-free-access'])
         && room.order is string
         && room.privacy in ['full', 'organizer', 'busy']
         && room.checkIn.keys().hasOnly(['required', 'releaseAfterMinutes', 'opensMinutesBefore'])

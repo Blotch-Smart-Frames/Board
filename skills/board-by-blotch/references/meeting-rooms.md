@@ -14,7 +14,7 @@ Membership is changed in the app, never through the MCP server.
 
 ## Rooms
 
-Each room has a name, a number of seats, where it is, its equipment (`display`, `video-call`, `whiteboard`, `phone`, `step-free-access`), and these settings, which admins change in the app:
+Each room has a name, a number of seats, where it is, its equipment (`display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`), and these settings, which admins change in the app:
 
 - **Privacy:** how much of a booking the door display and the room's QR code page show: the meeting's title and who booked it, only who booked it (the default for a new room), or only that the room is busy. People in the office see every booking in the app.
 - **Check-in:** whether people must check in, or the room is given back. Off by default.

@@ -176,7 +176,7 @@ Rooms free for the whole of a time slot, smallest suitable rooms first.
 
 - `start`, `end`
 - `capacity` _optional_: seats needed.
-- `amenities` _optional_: equipment the room must have: `display`, `video-call`, `whiteboard`, `phone`, `step-free-access`.
+- `amenities` _optional_: equipment the room must have: `display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`.
 - `officeId` _optional_: default every office.
 
 ### `get_room_schedule`

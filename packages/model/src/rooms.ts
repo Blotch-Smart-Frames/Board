@@ -118,9 +118,13 @@ export type RoomWalkUpPolicy = {
 /** Firestore rules (`isValidRoom`) accept only these, so keep the two lists in step. */
 export const ROOM_AMENITIES = [
   'display',
+  'projector',
   'video-call',
+  'speakerphone',
+  'screen-sharing',
   'whiteboard',
   'phone',
+  'air-conditioning',
   'step-free-access',
 ] as const;
 
@@ -128,9 +132,13 @@ export type RoomAmenity = (typeof ROOM_AMENITIES)[number];
 
 export const ROOM_AMENITY_LABELS: Record<RoomAmenity, string> = {
   display: 'Display',
+  projector: 'Projector',
   'video-call': 'Video calls',
+  speakerphone: 'Speakerphone',
+  'screen-sharing': 'Wireless screen sharing',
   whiteboard: 'Whiteboard',
   phone: 'Phone',
+  'air-conditioning': 'Air conditioning',
   'step-free-access': 'Step-free access',
 };
 
