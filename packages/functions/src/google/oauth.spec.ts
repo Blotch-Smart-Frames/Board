@@ -398,16 +398,28 @@ describe("officeCalendars", () => {
     ]);
   });
 
-  it("asks to connect again when Google won't show the list", async () => {
-    google.calendarList.mockReturnValueOnce(json({}, 403)).mockReturnValueOnce(json({}, 401));
+  it("asks to connect again when Google won't show the list, and offers it", async () => {
+    const forbidden = { error: { errors: [{ reason: "insufficientPermissions" }] } };
+    google.calendarList.mockReturnValueOnce(json(forbidden, 403)).mockReturnValueOnce(json({}, 401));
     for (let i = 0; i < 2; i += 1) {
+      db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "rooms@example.com", status: "connected" } });
       await expect(officeCalendars(deps(), "o1")).rejects.toEqual(
         new RoomsError(
           "failed-precondition",
           "Google didn't let Board see the account's calendars. Connect the account again.",
         ),
       );
+      expect(db.read("offices/o1")?.["google"]).toEqual({ email: "rooms@example.com", status: "reauth_required" });
     }
+  });
+
+  it("asks to try again later when Google is limiting requests", async () => {
+    db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "rooms@example.com", status: "connected" } });
+    google.calendarList.mockReturnValueOnce(json({ error: { errors: [{ reason: "rateLimitExceeded" }] } }, 403));
+    await expect(officeCalendars(deps(), "o1")).rejects.toEqual(
+      new RoomsError("failed-precondition", "Google is limiting Board's requests. Try again in a few minutes."),
+    );
+    expect(db.read("offices/o1")?.["google"]).toEqual({ email: "rooms@example.com", status: "connected" });
   });
 
   it("passes on other failures", async () => {

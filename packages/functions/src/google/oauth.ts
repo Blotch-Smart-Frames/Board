@@ -314,11 +314,11 @@ async function markReauthRequired(db: Firestore, officeId: string, connection: G
   });
 }
 
-/**
- * A fresh access token for the office's Google account. When Google refuses
- * the stored grant, the office is marked as needing to connect again.
- */
-export async function googleAccessToken(deps: GoogleDeps, officeId: string): Promise<string> {
+/** A fresh access token for the office's Google account, and the connection it came from. */
+async function refreshAccess(
+  deps: GoogleDeps,
+  officeId: string,
+): Promise<{ accessToken: string; connection: GoogleConnectionDoc }> {
   requireConfigured(deps.config);
   const connection = (await connectionRef(deps.db, officeId).get()).data() as
     | GoogleConnectionDoc
@@ -326,8 +326,8 @@ export async function googleAccessToken(deps: GoogleDeps, officeId: string): Pro
   if (!connection) throw new RoomsError("failed-precondition", "Connect a Google account first.");
   try {
     const refreshToken = decryptToken(connection.refreshToken, deps.config.tokenKey, tokenContext(officeId));
-    return (await tokenRequest(deps, { grant_type: "refresh_token", refresh_token: refreshToken }))
-      .access_token;
+    const { access_token } = await tokenRequest(deps, { grant_type: "refresh_token", refresh_token: refreshToken });
+    return { accessToken: access_token, connection };
   } catch (error) {
     if (!(error instanceof InvalidGrantError)) throw error;
     await markReauthRequired(deps.db, officeId, connection);
@@ -339,19 +339,36 @@ export async function googleAccessToken(deps: GoogleDeps, officeId: string): Pro
   }
 }
 
-/** The calendars the office's Google account can see. */
+/**
+ * A fresh access token for the office's Google account. When Google refuses
+ * the stored grant, the office is marked as needing to connect again.
+ */
+export async function googleAccessToken(deps: GoogleDeps, officeId: string): Promise<string> {
+  return (await refreshAccess(deps, officeId)).accessToken;
+}
+
+/** Google's reasons for a 403 that mean "too many requests" rather than "not allowed". */
+const QUOTA_REASONS = ["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"];
+
+/**
+ * The calendars the office's Google account can see. When Google won't show
+ * them to the account, the office is marked as needing to connect again, so
+ * the admin is offered that.
+ */
 export async function officeCalendars(deps: GoogleDeps, officeId: string): Promise<GoogleCalendarOption[]> {
-  const accessToken = await googleAccessToken(deps, officeId);
+  const { accessToken, connection } = await refreshAccess(deps, officeId);
   try {
     return await createCalendarClient(deps.fetch, accessToken).listCalendars();
   } catch (error) {
-    if (error instanceof GoogleApiError && (error.status === 401 || error.status === 403)) {
-      throw new RoomsError(
-        "failed-precondition",
-        "Google didn't let Board see the account's calendars. Connect the account again.",
-      );
+    if (!(error instanceof GoogleApiError) || (error.status !== 401 && error.status !== 403)) throw error;
+    if (QUOTA_REASONS.includes(error.reason ?? "")) {
+      throw new RoomsError("failed-precondition", "Google is limiting Board's requests. Try again in a few minutes.");
     }
-    throw error;
+    await markReauthRequired(deps.db, officeId, connection);
+    throw new RoomsError(
+      "failed-precondition",
+      "Google didn't let Board see the account's calendars. Connect the account again.",
+    );
   }
 }
 
