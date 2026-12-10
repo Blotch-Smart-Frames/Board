@@ -179,17 +179,18 @@ async function revoke(fetchFn: typeof fetch, token: string): Promise<void> {
 }
 
 /**
- * Revokes a connection's access, unless another office is connected to the
- * same Google account: Google revokes the account's whole grant to Board,
- * which would disconnect that office too.
+ * Whether an office is connected to the Google account `email`. Revoking any
+ * of the account's tokens revokes its whole grant to Board, which would
+ * disconnect that office too.
  */
+async function accountInUse(db: Firestore, email: string): Promise<boolean> {
+  const sharing = await db.collection(GOOGLE_CONNECTIONS).where("email", "==", email).limit(1).get();
+  return !sharing.empty;
+}
+
+/** Revokes a connection's access, unless another office is connected to the same Google account. */
 async function revokeUnlessShared(deps: RevokeDeps, connection: GoogleConnectionDoc): Promise<void> {
-  const sharing = await deps.db
-    .collection(GOOGLE_CONNECTIONS)
-    .where("email", "==", connection.email)
-    .limit(1)
-    .get();
-  if (!sharing.empty) return;
+  if (await accountInUse(deps.db, connection.email)) return;
   let token: string;
   try {
     token = decryptToken(connection.refreshToken, deps.tokenKey, tokenContext(connection.officeId));
@@ -251,7 +252,11 @@ export async function completeGoogleConnect(
   const scopes = (tokens.scope ?? "").split(" ").filter(Boolean);
   const email = emailFromIdToken(tokens.id_token, deps.config.clientId);
   if (!tokens.refresh_token || !email || REQUIRED_GOOGLE_SCOPES.some((scope) => !scopes.includes(scope))) {
-    await revoke(deps.fetch, tokens.refresh_token ?? tokens.access_token);
+    // Not kept, so given back, unless an office uses the account: this one connecting it again
+    // without a scope, say. Without an email there's no telling, so it's left alone.
+    if (email && !(await accountInUse(deps.db, email))) {
+      await revoke(deps.fetch, tokens.refresh_token ?? tokens.access_token);
+    }
     const outcome = tokens.refresh_token && email ? "scopes" : "error";
     logger.warn("Google connection not kept", { officeId, outcome });
     return { officeId, outcome };

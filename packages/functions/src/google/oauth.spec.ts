@@ -249,6 +249,20 @@ describe("completeGoogleConnect", () => {
     expect(db.read("offices/o1")?.["google"]).toBeUndefined();
   });
 
+  it("keeps the grant an office uses when an access that left out a scope is refused", async () => {
+    const narrow = () =>
+      json({ access_token: "at-1", refresh_token: "rt-1", scope: "openid email", id_token: idToken(CLAIMS) });
+    // This office connecting its own account again, or an account another office uses.
+    for (const officeId of ["o1", "o2"]) {
+      db = createFakeFirestore();
+      db.seed("offices/o1", { adminIds: ["admin"], ownerId: "owner", memberIds: ["admin", "owner"] });
+      seedConnection(officeId, "rooms@example.com");
+      google.exchange.mockReturnValueOnce(narrow());
+      await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "scopes" });
+    }
+    expect(google.revoked).toEqual([]);
+  });
+
   it("gives back access that came without a refresh token or a usable identity", async () => {
     google.exchange.mockReturnValueOnce(json({ access_token: "at-1", scope: ALL_SCOPES, id_token: idToken(CLAIMS) }));
     await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "error" });
@@ -267,6 +281,8 @@ describe("completeGoogleConnect", () => {
       await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "error" });
     }
     expect(db.list(GOOGLE_CONNECTIONS)).toEqual([]);
+    // With no account to check, a grant an office may use is left alone.
+    expect(google.revoked).toEqual(["at-1"]);
   });
 
   it("accepts an audience list and the bare issuer", async () => {
