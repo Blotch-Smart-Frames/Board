@@ -10,6 +10,7 @@ import { ShareInviteForm } from './share-invite-form/share-invite-form';
 import { ShareCollaboratorList } from './share-collaborator-list/share-collaborator-list';
 import { ArchivalListsField } from './archival-lists-field/archival-lists-field';
 import type { Collaborator, List } from '../../../shared/types/board';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /**
  * Per-board settings: sharing (invite-by-email + collaborator list) plus
@@ -29,6 +30,7 @@ import type { Collaborator, List } from '../../../shared/types/board';
     ShareInviteForm,
     ShareCollaboratorList,
     ArchivalListsField,
+    DialogBody,
   ],
   providers: [provideIcons({ lucideCopy })],
   template: `
@@ -39,7 +41,7 @@ import type { Collaborator, List } from '../../../shared/types/board';
           <p hlmDialogDescription class="truncate">{{ boardTitle() }}</p>
         </hlm-dialog-header>
 
-        <div class="flex max-h-[70vh] flex-col gap-5 overflow-y-auto py-2">
+        <div appDialogBody class="flex flex-col gap-5 py-2">
           @if (error(); as errorMsg) {
             <div hlmAlert variant="destructive">
               <p hlmAlertDescription>{{ errorMsg }}</p>

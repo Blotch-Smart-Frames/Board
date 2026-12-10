@@ -10,10 +10,18 @@ import {
   type SprintFormModel,
 } from './sprint-form-fields/sprint-form-fields';
 import type { Sprint, CreateSprintInput } from '../../../shared/types/board';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 @Component({
   selector: 'app-sprint-dialog',
-  imports: [HlmDialogImports, HlmButton, HlmSpinner, SprintDurationConfig, SprintFormFields],
+  imports: [
+    HlmDialogImports,
+    HlmButton,
+    HlmSpinner,
+    SprintDurationConfig,
+    SprintFormFields,
+    DialogBody,
+  ],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="w-100">
@@ -29,7 +37,7 @@ import type { Sprint, CreateSprintInput } from '../../../shared/types/board';
             <button hlmBtn variant="outline" type="button" (click)="close()">Cancel</button>
           </hlm-dialog-footer>
         } @else {
-          <div class="flex flex-col gap-4 py-2">
+          <div appDialogBody class="flex flex-col gap-4 py-2">
             @if (!editing()) {
               <app-sprint-duration-config
                 [configuredDurationDays]="configuredDurationDays()"

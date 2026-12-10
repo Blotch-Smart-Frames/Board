@@ -4,9 +4,11 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import type { CreateOfficeInput } from '../../../shared/types/board';
 import { browserTimeZone, timeZoneOptions } from '../data/time-zones';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /**
  * Create or edit an office's name and time zone. Opened with `open()`; runs
@@ -14,7 +16,16 @@ import { browserTimeZone, timeZoneOptions } from '../data/time-zones';
  */
 @Component({
   selector: 'app-office-form-dialog',
-  imports: [HlmDialogImports, HlmButton, HlmFieldImports, HlmInput, HlmSpinner, FormField],
+  imports: [
+    HlmDialogImports,
+    HlmButton,
+    HlmFieldImports,
+    HlmInput,
+    HlmSelectImports,
+    HlmSpinner,
+    FormField,
+    DialogBody,
+  ],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="sm:max-w-sm">
@@ -22,7 +33,11 @@ import { browserTimeZone, timeZoneOptions } from '../data/time-zones';
           <h3 hlmDialogTitle>{{ heading() }}</h3>
         </hlm-dialog-header>
 
-        <form class="flex flex-col gap-4 py-2" (submit)="$event.preventDefault(); save()">
+        <form
+          appDialogBody
+          class="flex flex-col gap-4 py-2"
+          (submit)="$event.preventDefault(); save()"
+        >
           <div hlmField>
             <label hlmFieldLabel for="office-name">Name</label>
             <input
@@ -39,11 +54,16 @@ import { browserTimeZone, timeZoneOptions } from '../data/time-zones';
           </div>
           <div hlmField>
             <label hlmFieldLabel for="office-time-zone">Time zone</label>
-            <select hlmInput id="office-time-zone" [formField]="officeForm.timeZone">
-              @for (zone of timeZones(); track zone) {
-                <option [value]="zone" [selected]="zone === model().timeZone">{{ zone }}</option>
-              }
-            </select>
+            <hlm-select [formField]="officeForm.timeZone">
+              <hlm-select-trigger buttonId="office-time-zone" class="w-full">
+                <hlm-select-value />
+              </hlm-select-trigger>
+              <hlm-select-content *hlmSelectPortal>
+                @for (zone of timeZones(); track zone) {
+                  <hlm-select-item [value]="zone">{{ zone }}</hlm-select-item>
+                }
+              </hlm-select-content>
+            </hlm-select>
             <p hlmFieldDescription>Room schedules are shown in this time zone.</p>
           </div>
           @if (error()) {

@@ -292,10 +292,8 @@ describe('OfficeView', () => {
     const { store } = await setUp();
 
     await user.click(screen.getByRole('button', { name: 'Members (2)' }));
-    await user.selectOptions(
-      await screen.findByRole('combobox', { name: 'Role for Bea' }),
-      'roomManager',
-    );
+    await user.click(await screen.findByRole('combobox', { name: 'Role for Bea' }));
+    await user.click(await screen.findByRole('option', { name: 'Room manager' }));
     await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
     await user.type(screen.getByLabelText('Invite by email'), 'new@example.com{Enter}');
 

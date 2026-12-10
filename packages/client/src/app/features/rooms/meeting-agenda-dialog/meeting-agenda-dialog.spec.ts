@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { render, screen, waitFor, within } from '@testing-library/angular';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import type { Booking, BookingAgenda, List, Task } from '../../../shared/types/board';
 import { UserBoardsStore } from '../../boards/data/user-boards.store';
@@ -71,6 +71,12 @@ const labels = (group: HTMLElement) =>
     .getAllByRole('checkbox')
     .map((box) => box.closest('label')?.textContent?.trim());
 
+/** Opens `select` and picks its option named `name`. */
+async function pick(user: UserEvent, select: HTMLElement, name: string): Promise<void> {
+  await user.click(select);
+  await user.click(await screen.findByRole('option', { name }));
+}
+
 describe('MeetingAgendaDialog', () => {
   it('builds a new agenda from tasks on a board', async () => {
     const user = userEvent.setup();
@@ -79,7 +85,8 @@ describe('MeetingAgendaDialog', () => {
 
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(within(dialog).queryByRole('button', { name: 'Remove agenda' })).not.toBeInTheDocument();
-    await user.selectOptions(within(dialog).getByLabelText('Board'), 'board1');
+    expect(within(dialog).getByLabelText('Board')).toHaveTextContent('Choose a board');
+    await pick(user, within(dialog).getByLabelText('Board'), 'Product');
     expect(within(dialog).queryByRole('checkbox', { name: 'Hiring' })).not.toBeInTheDocument();
     emitBoard1();
 
@@ -142,7 +149,8 @@ describe('MeetingAgendaDialog', () => {
       }),
     );
 
-    await user.selectOptions(within(dialog).getByLabelText('Board'), 'board2');
+    expect(within(dialog).getByLabelText('Board')).toHaveTextContent('Product');
+    await pick(user, within(dialog).getByLabelText('Board'), 'Marketing');
     emit('boards/board2/lists', []);
     emit('boards/board2/tasks', []);
     expect(await within(dialog).findByText('This board has no open tasks.')).toBeInTheDocument();
@@ -154,8 +162,9 @@ describe('MeetingAgendaDialog', () => {
     });
 
     await open(booking());
-    await user.selectOptions(screen.getByLabelText('Board'), 'board1');
-    await user.selectOptions(screen.getByLabelText('Board'), '');
+    await pick(user, screen.getByLabelText('Board'), 'Product');
+    await pick(user, screen.getByLabelText('Board'), 'Choose a board');
+    expect(screen.getByLabelText('Board')).toHaveTextContent('Choose a board');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 

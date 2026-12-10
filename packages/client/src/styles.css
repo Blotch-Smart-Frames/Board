@@ -211,6 +211,64 @@
   }
 }
 
+/* Settings that open up under the checkbox that shows them (a room's check-in
+ * settings, say), with `animate.enter="expand-enter"` and
+ * `animate.leave="expand-leave"`. The block's one child grows from nothing,
+ * so what's below slides down rather than jumping. Put any gap above it inside
+ * that child's own content, so the gap grows too: padding on the child itself
+ * can't shrink, and would jump in. */
+.expand {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.expand > * {
+  min-height: 0;
+}
+
+/* Clipped only while it moves, so focus rings show the rest of the time. */
+.expand-enter > *,
+.expand-leave > * {
+  overflow: hidden;
+}
+
+.expand-enter {
+  animation: expand-open 200ms var(--ease-out);
+}
+
+.expand-leave {
+  animation: expand-close 150ms var(--ease-out) forwards;
+}
+
+@keyframes expand-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes expand-close {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes expand-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .expand-enter {
+    animation: expand-fade 150ms var(--ease-out);
+  }
+  .expand-leave {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-reveal-on-expand] .sidebar-reveal {
     transition-delay: 0ms;

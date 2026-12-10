@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/core';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen, waitFor } from '@testing-library/angular';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { RoomsAdminService } from '../../../core/services/rooms-admin.service';
 import type {
   GoogleCalendarOption,
@@ -36,6 +36,12 @@ const ROOMS = [
   room('r1', 'Boardroom', { id: 'c_1@resource', name: 'Boardroom (8)', access: 'writer' }),
   room('r2', 'Huddle'),
 ];
+
+/** Opens `select` and picks its option named `name`. */
+async function pick(user: UserEvent, select: HTMLElement, name: string): Promise<void> {
+  await user.click(select);
+  await user.click(await screen.findByRole('option', { name }));
+}
 
 /** A Firebase callable error, which carries a code the dialog reads. */
 const callableError = (message: string) =>
@@ -119,16 +125,16 @@ describe('OfficeGoogleDialog', () => {
 
   describe('with an account', () => {
     it("shows the account and each room's calendar", async () => {
+      const user = userEvent.setup();
       await open();
 
       expect(screen.getByText('rooms@example.com')).toBeInTheDocument();
       const boardroom = await screen.findByLabelText('Boardroom');
-      expect(boardroom).toHaveValue('c_1@resource');
-      expect(screen.getByLabelText('Huddle')).toHaveValue('');
+      expect(boardroom).toHaveTextContent('Boardroom (8) (room)');
+      expect(screen.getByLabelText('Huddle')).toHaveTextContent('No calendar');
+      await user.click(boardroom);
       expect(
-        within(boardroom)
-          .getAllByRole('option')
-          .map((option) => option.textContent?.trim()),
+        (await screen.findAllByRole('option')).map((option) => option.textContent?.trim()),
       ).toEqual([
         'No calendar',
         'Boardroom (8) (room)',
@@ -137,19 +143,21 @@ describe('OfficeGoogleDialog', () => {
         'Team (read only)',
         'Ops',
       ]);
-      expect(
-        within(boardroom).getByRole('option', { name: 'Busy (busy times only)' }),
-      ).toBeDisabled();
+      expect(screen.getByRole('option', { name: 'Busy (busy times only)' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
     });
 
     it('links and unlinks calendars', async () => {
       const user = userEvent.setup();
       const { admin } = await open();
 
-      await user.selectOptions(await screen.findByLabelText('Huddle'), 'team@example.com');
+      await pick(user, await screen.findByLabelText('Huddle'), 'Team (read only)');
       expect(admin.linkCalendar).toHaveBeenCalledWith(ref('r2'), 'team@example.com');
+      expect(screen.getByLabelText('Huddle')).toHaveTextContent('Team (read only)');
 
-      await user.selectOptions(screen.getByLabelText('Boardroom'), '');
+      await pick(user, screen.getByLabelText('Boardroom'), 'No calendar');
       expect(admin.unlinkCalendar).toHaveBeenCalledWith(ref('r1'));
       await waitFor(() => expect(screen.getByLabelText('Boardroom')).toBeEnabled());
     });
@@ -163,25 +171,50 @@ describe('OfficeGoogleDialog', () => {
       await open(connected, ROOMS, admin);
 
       const huddle = await screen.findByLabelText('Huddle');
-      await user.selectOptions(huddle, 'c_1@resource');
+      await pick(user, huddle, 'Boardroom (8) (room)');
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
         '"Boardroom" already uses that calendar.',
       );
-      expect(huddle).toHaveValue('');
+      expect(huddle).toHaveTextContent('No calendar');
       expect(huddle).toBeEnabled();
     });
 
     it("keeps showing a linked calendar the account can't see any more", async () => {
+      const user = userEvent.setup();
       await open(connected, [
         room('r1', 'Boardroom', { id: 'gone@example.com', name: 'Old', access: 'reader' }),
       ]);
 
       const select = await screen.findByLabelText('Boardroom');
-      expect(select).toHaveValue('gone@example.com');
-      expect(
-        within(select).getByRole('option', { name: 'Old (no longer shared)' }),
-      ).toBeInTheDocument();
+      expect(select).toHaveTextContent('Old (no longer shared)');
+      await user.click(select);
+      expect(await screen.findByRole('option', { name: 'Old (no longer shared)' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    });
+
+    it("keeps showing a room's pick while it saves, as other rooms change", async () => {
+      const user = userEvent.setup();
+      const admin = adminService();
+      let finish!: () => void;
+      admin.linkCalendar.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+      const { fixture } = await open(connected, ROOMS, admin);
+
+      await pick(user, await screen.findByLabelText('Huddle'), 'Team (read only)');
+      // Someone unlinks the Boardroom meanwhile.
+      fixture.componentRef.setInput('rooms', [room('r1', 'Boardroom'), room('r2', 'Huddle')]);
+      fixture.detectChanges();
+
+      expect(screen.getByLabelText('Boardroom')).toHaveTextContent('No calendar');
+      expect(screen.getByLabelText('Huddle')).toHaveTextContent('Team (read only)');
+      finish();
+      await waitFor(() => expect(screen.getByLabelText('Huddle')).toBeEnabled());
+      const team = { id: 'team@example.com', name: 'Team', access: 'reader' } as Room['calendar'];
+      fixture.componentRef.setInput('rooms', [room('r1', 'Boardroom'), room('r2', 'Huddle', team)]);
+      fixture.detectChanges();
+      expect(screen.getByLabelText('Huddle')).toHaveTextContent('Team (read only)');
     });
 
     it('shows a spinner while the calendars load, then asks for a room when there are none', async () => {
@@ -220,7 +253,7 @@ describe('OfficeGoogleDialog', () => {
       admin.linkCalendar.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
       const { fixture } = await open(connected, ROOMS, admin, { settle: false });
 
-      await user.selectOptions(await screen.findByLabelText('Huddle'), 'team@example.com');
+      await pick(user, await screen.findByLabelText('Huddle'), 'Team (read only)');
       fixture.componentInstance.close();
       fixture.componentInstance.open();
       fixture.detectChanges();

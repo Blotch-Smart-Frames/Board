@@ -25,12 +25,20 @@ import { HlmSpinner } from '@spartan-ng/helm/spinner';
       <!-- /* v8 ignore stop -- @preserve */ -->
       <div hlmField>
         <div class="flex gap-2">
+          <!-- Someone else's address, so no autofill, and each password manager's
+               opt-out attribute keeps it from offering one of yours. -->
           <input
             hlmInput
             class="flex-1"
             placeholder="Enter email address"
             aria-label="Invite by email"
             type="email"
+            autocomplete="off"
+            data-lpignore="true"
+            data-1p-ignore
+            data-bwignore
+            data-form-type="other"
+            data-protonpass-ignore="true"
             [formField]="inviteForm.email"
             (keydown.escape)="escape.emit()"
           />

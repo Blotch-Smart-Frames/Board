@@ -8,10 +8,11 @@ import {
   type LabelFormModel,
 } from './label-form-fields/label-form-fields';
 import type { Label, CreateLabelInput } from '../../../shared/types/board';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 @Component({
   selector: 'app-label-editor',
-  imports: [HlmDialogImports, HlmButton, HlmSpinner, LabelFormFields],
+  imports: [HlmDialogImports, HlmButton, HlmSpinner, LabelFormFields, DialogBody],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="min-w-sm sm:max-w-sm">
@@ -19,13 +20,15 @@ import type { Label, CreateLabelInput } from '../../../shared/types/board';
           <h3 hlmDialogTitle>{{ editing() ? 'Edit Label' : 'Create Label' }}</h3>
         </hlm-dialog-header>
 
-        <app-label-form-fields
-          #formFields
-          [initialValue]="initialValue()"
-          [error]="error()"
-          (escape)="close()"
-          (submit)="save()"
-        />
+        <div appDialogBody class="py-2">
+          <app-label-form-fields
+            #formFields
+            [initialValue]="initialValue()"
+            [error]="error()"
+            (escape)="close()"
+            (submit)="save()"
+          />
+        </div>
 
         <hlm-dialog-footer>
           <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="close()">

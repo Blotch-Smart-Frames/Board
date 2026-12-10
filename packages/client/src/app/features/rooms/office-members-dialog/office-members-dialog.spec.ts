@@ -1,5 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/angular';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { OfficeMembersDialog } from './office-members-dialog';
 import type { OfficeRole } from '../../../shared/types/board';
 import type { OfficeMember } from '../data/office.store';
@@ -31,10 +31,21 @@ function row(name: string) {
   return screen.getByText(name).closest('li') as HTMLElement;
 }
 
-const roleFor = (name: string) =>
-  screen.queryByRole('combobox', { name: `Role for ${name}` }) as HTMLSelectElement | null;
-const optionsFor = (name: string) =>
-  Array.from((roleFor(name) as HTMLSelectElement).options).map((option) => option.text.trim());
+const roleFor = (name: string) => screen.queryByRole('combobox', { name: `Role for ${name}` });
+
+/** Opens the role picker for `name`, reads its options, and closes it again. */
+async function optionsFor(user: UserEvent, name: string): Promise<(string | undefined)[]> {
+  await user.click(roleFor(name)!);
+  const options = await screen.findAllByRole('option');
+  await user.keyboard('{Escape}');
+  return options.map((option) => option.textContent?.trim());
+}
+
+/** Gives `name` the role named `role` from their picker. */
+async function pickRole(user: UserEvent, name: string, role: string): Promise<void> {
+  await user.click(roleFor(name)!);
+  await user.click(await screen.findByRole('option', { name: role }));
+}
 
 describe('OfficeMembersDialog', () => {
   afterEach(() => vi.useRealTimers());
@@ -71,12 +82,12 @@ describe('OfficeMembersDialog', () => {
 
     expect(roleFor('Olive')).toBeNull();
     expect(screen.queryByRole('button', { name: /olive/i })).not.toBeInTheDocument();
-    expect(optionsFor('Bea')).toEqual(['Admin', 'Room manager', 'Member']);
-    expect(roleFor('Bea')?.value).toBe('member');
-    expect(roleFor('Max')?.value).toBe('roomManager');
-    await user.selectOptions(roleFor('Bea') as HTMLSelectElement, 'admin');
-    await user.selectOptions(roleFor('Ada') as HTMLSelectElement, 'roomManager');
-    await user.selectOptions(roleFor('Max') as HTMLSelectElement, 'member');
+    expect(await optionsFor(user, 'Bea')).toEqual(['Admin', 'Room manager', 'Member']);
+    expect(roleFor('Bea')).toHaveTextContent('Member');
+    expect(roleFor('Max')).toHaveTextContent('Room manager');
+    await pickRole(user, 'Bea', 'Admin');
+    await pickRole(user, 'Ada', 'Room manager');
+    await pickRole(user, 'Max', 'Member');
     await user.click(screen.getByRole('button', { name: 'Remove Ada from the office' }));
 
     expect(setRoleHandler).toHaveBeenCalledWith('member', 'admin');
@@ -92,8 +103,8 @@ describe('OfficeMembersDialog', () => {
     expect(roleFor('Ada')).toBeNull();
     expect(roleFor('Olive')).toBeNull();
     expect(within(row('Ada')).getByText('Admin')).toBeInTheDocument();
-    expect(optionsFor('Bea')).toEqual(['Room manager', 'Member']);
-    await user.selectOptions(roleFor('Bea') as HTMLSelectElement, 'roomManager');
+    expect(await optionsFor(user, 'Bea')).toEqual(['Room manager', 'Member']);
+    await pickRole(user, 'Bea', 'Room manager');
     expect(setRoleHandler).toHaveBeenCalledWith('member', 'roomManager');
 
     expect(
@@ -144,7 +155,7 @@ describe('OfficeMembersDialog', () => {
     setRoleHandler.mockReturnValue(new Promise<void>((resolve) => (finishRole = resolve)));
 
     await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
-    await user.selectOptions(roleFor('Ada') as HTMLSelectElement, 'member');
+    await pickRole(user, 'Ada', 'Member');
     expect(within(row('Bea')).queryByRole('button')).not.toBeInTheDocument();
     expect(within(row('Ada')).queryByRole('button')).not.toBeInTheDocument();
 

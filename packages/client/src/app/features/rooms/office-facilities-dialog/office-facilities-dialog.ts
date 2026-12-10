@@ -15,6 +15,7 @@ import {
   type OfficeFacilities,
   type OfficeFacilityChanges,
 } from '../../../shared/types/board';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /** One of the office's own facilities as it's being edited. */
 type FacilityRow = {
@@ -40,11 +41,20 @@ function newFacilityId(): string {
  */
 @Component({
   selector: 'app-office-facilities-dialog',
-  imports: [HlmBadge, HlmButton, HlmDialogImports, HlmFieldImports, HlmInput, HlmSpinner, NgIcon],
+  imports: [
+    HlmBadge,
+    HlmButton,
+    HlmDialogImports,
+    HlmFieldImports,
+    HlmInput,
+    HlmSpinner,
+    NgIcon,
+    DialogBody,
+  ],
   providers: [provideIcons({ lucidePlus, lucideTrash2 })],
   template: `
     <hlm-dialog #dialog>
-      <hlm-dialog-content *hlmDialogPortal class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <hlm-dialog-content *hlmDialogPortal class="sm:max-w-md">
         <hlm-dialog-header>
           <h3 hlmDialogTitle>Facilities</h3>
           <p hlmDialogDescription>
@@ -53,77 +63,79 @@ function newFacilityId(): string {
           </p>
         </hlm-dialog-header>
 
-        <form class="flex flex-col gap-4 py-2" (submit)="$event.preventDefault(); save()">
-          <section class="flex flex-col gap-2" aria-labelledby="built-in-facilities-heading">
-            <h4 id="built-in-facilities-heading" class="text-sm font-medium">Built in</h4>
-            <ul class="flex flex-wrap gap-1">
-              @for (label of builtInLabels; track label) {
-                <li hlmBadge variant="outline">{{ label }}</li>
-              }
-            </ul>
-          </section>
-
-          <section class="flex flex-col gap-2" aria-labelledby="own-facilities-heading">
-            <h4 id="own-facilities-heading" class="text-sm font-medium">This office's own</h4>
-            @if (rows().length === 0) {
-              <p class="text-muted-foreground text-sm">None yet.</p>
-            } @else {
-              <ul class="flex flex-col gap-2" aria-labelledby="own-facilities-heading">
-                @for (row of rows(); track row.id) {
-                  <li class="flex items-center gap-2">
-                    <input
-                      hlmInput
-                      class="flex-1"
-                      [attr.maxlength]="maxLabelLength"
-                      [value]="row.label"
-                      [attr.aria-label]="'Name for ' + row.saved"
-                      (input)="rename(row.id, $event)"
-                    />
-                    <button
-                      hlmBtn
-                      variant="ghost"
-                      size="icon"
-                      type="button"
-                      [attr.aria-label]="'Remove ' + row.saved"
-                      (click)="remove(row.id)"
-                    >
-                      <ng-icon name="lucideTrash2" />
-                    </button>
-                  </li>
+        <form class="flex min-h-0 flex-col gap-4" (submit)="$event.preventDefault(); save()">
+          <div appDialogBody class="flex flex-col gap-4 py-2">
+            <section class="flex flex-col gap-2" aria-labelledby="built-in-facilities-heading">
+              <h4 id="built-in-facilities-heading" class="text-sm font-medium">Built in</h4>
+              <ul class="flex flex-wrap gap-1">
+                @for (label of builtInLabels; track label) {
+                  <li hlmBadge variant="outline">{{ label }}</li>
                 }
               </ul>
-            }
-            @if (rows().length < maxFacilities) {
-              <div class="flex items-center gap-2">
-                <input
-                  #newFacility
-                  hlmInput
-                  class="flex-1"
-                  placeholder="e.g. Zoom Room"
-                  aria-label="New facility"
-                  [attr.maxlength]="maxLabelLength"
-                  (keydown.enter)="$event.preventDefault(); add(newFacility)"
-                />
-                <button hlmBtn variant="outline" type="button" (click)="add(newFacility)">
-                  <ng-icon name="lucidePlus" class="mr-2" />
-                  Add
-                </button>
-              </div>
-            } @else {
-              <p class="text-muted-foreground text-sm">
-                An office can have up to {{ maxFacilities }} of its own.
-              </p>
-            }
-            @if (removedCount() > 0) {
-              <p class="text-muted-foreground text-xs">
-                Removing a facility takes it off every room that has it.
-              </p>
-            }
-          </section>
+            </section>
 
-          @if (error(); as message) {
-            <p class="text-destructive text-sm" role="alert">{{ message }}</p>
-          }
+            <section class="flex flex-col gap-2" aria-labelledby="own-facilities-heading">
+              <h4 id="own-facilities-heading" class="text-sm font-medium">This office's own</h4>
+              @if (rows().length === 0) {
+                <p class="text-muted-foreground text-sm">None yet.</p>
+              } @else {
+                <ul class="flex flex-col gap-2" aria-labelledby="own-facilities-heading">
+                  @for (row of rows(); track row.id) {
+                    <li class="flex items-center gap-2">
+                      <input
+                        hlmInput
+                        class="flex-1"
+                        [attr.maxlength]="maxLabelLength"
+                        [value]="row.label"
+                        [attr.aria-label]="'Name for ' + row.saved"
+                        (input)="rename(row.id, $event)"
+                      />
+                      <button
+                        hlmBtn
+                        variant="ghost"
+                        size="icon"
+                        type="button"
+                        [attr.aria-label]="'Remove ' + row.saved"
+                        (click)="remove(row.id)"
+                      >
+                        <ng-icon name="lucideTrash2" />
+                      </button>
+                    </li>
+                  }
+                </ul>
+              }
+              @if (rows().length < maxFacilities) {
+                <div class="flex items-center gap-2">
+                  <input
+                    #newFacility
+                    hlmInput
+                    class="flex-1"
+                    placeholder="e.g. Zoom Room"
+                    aria-label="New facility"
+                    [attr.maxlength]="maxLabelLength"
+                    (keydown.enter)="$event.preventDefault(); add(newFacility)"
+                  />
+                  <button hlmBtn variant="outline" type="button" (click)="add(newFacility)">
+                    <ng-icon name="lucidePlus" class="mr-2" />
+                    Add
+                  </button>
+                </div>
+              } @else {
+                <p class="text-muted-foreground text-sm">
+                  An office can have up to {{ maxFacilities }} of its own.
+                </p>
+              }
+              @if (removedCount() > 0) {
+                <p class="text-muted-foreground text-xs">
+                  Removing a facility takes it off every room that has it.
+                </p>
+              }
+            </section>
+
+            @if (error(); as message) {
+              <p class="text-destructive text-sm" role="alert">{{ message }}</p>
+            }
+          </div>
 
           <hlm-dialog-footer>
             <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="close()">

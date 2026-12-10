@@ -9,6 +9,7 @@ import { RoomsAdminService } from '../../../core/services/rooms-admin.service';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
 import { MAX_DISPLAY_KEYS, type Room, type RoomDisplayKey } from '../../../shared/types/board';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /**
  * A room's door: keys for displays that show its schedule (a Blotch frame's
@@ -17,10 +18,18 @@ import { MAX_DISPLAY_KEYS, type Room, type RoomDisplayKey } from '../../../share
  */
 @Component({
   selector: 'app-room-door-dialog',
-  imports: [HlmDialogImports, HlmButton, HlmFieldImports, HlmInput, HoldToConfirm, FormField],
+  imports: [
+    HlmDialogImports,
+    HlmButton,
+    HlmFieldImports,
+    HlmInput,
+    HoldToConfirm,
+    FormField,
+    DialogBody,
+  ],
   template: `
     <hlm-dialog #dialog>
-      <hlm-dialog-content *hlmDialogPortal class="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <hlm-dialog-content *hlmDialogPortal class="sm:max-w-lg">
         <hlm-dialog-header>
           <h3 hlmDialogTitle>Door display</h3>
           <p hlmDialogDescription>
@@ -28,145 +37,149 @@ import { MAX_DISPLAY_KEYS, type Room, type RoomDisplayKey } from '../../../share
           </p>
         </hlm-dialog-header>
 
-        <section class="flex flex-col gap-3" aria-labelledby="display-keys-heading">
-          <h4 id="display-keys-heading" class="text-sm font-medium">Display keys</h4>
-          <p class="text-muted-foreground text-sm">
-            A display reads the room's schedule with a key: paste it into the Board Room widget on a
-            Blotch frame. Each key works until you revoke it.
-          </p>
-          @if (keys().length > 0) {
-            <ul
-              class="divide-border flex flex-col divide-y rounded-md border"
-              aria-label="Display keys"
-            >
-              @for (key of keys(); track key.id) {
-                <li class="flex items-center justify-between gap-3 px-3 py-2">
-                  <div class="min-w-0">
-                    <p class="truncate text-sm font-medium">{{ key.label }}</p>
-                    <p class="text-muted-foreground font-mono text-xs">bdk_…{{ key.last4 }}</p>
-                  </div>
-                  <button
-                    hlmBtn
-                    variant="outline"
-                    size="sm"
-                    type="button"
-                    class="relative isolate shrink-0 overflow-hidden"
-                    [disabled]="busyKeyIds().has(key.id)"
-                    [attr.aria-label]="'Hold to revoke the key for ' + key.label"
-                    appHoldToConfirm
-                    (confirmed)="revoke(key)"
-                  >
-                    <span
-                      class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
-                      aria-hidden="true"
-                    ></span>
-                    Revoke
+        <div appDialogBody class="flex flex-col gap-4 py-2">
+          <section class="flex flex-col gap-3" aria-labelledby="display-keys-heading">
+            <h4 id="display-keys-heading" class="text-sm font-medium">Display keys</h4>
+            <p class="text-muted-foreground text-sm">
+              A display reads the room's schedule with a key: paste it into the Board Room widget on
+              a Blotch frame. Each key works until you revoke it.
+            </p>
+            @if (keys().length > 0) {
+              <ul
+                class="divide-border flex flex-col divide-y rounded-md border"
+                aria-label="Display keys"
+              >
+                @for (key of keys(); track key.id) {
+                  <li class="flex items-center justify-between gap-3 px-3 py-2">
+                    <div class="min-w-0">
+                      <p class="truncate text-sm font-medium">{{ key.label }}</p>
+                      <p class="text-muted-foreground font-mono text-xs">bdk_…{{ key.last4 }}</p>
+                    </div>
+                    <button
+                      hlmBtn
+                      variant="outline"
+                      size="sm"
+                      type="button"
+                      class="relative isolate shrink-0 overflow-hidden"
+                      [disabled]="busyKeyIds().has(key.id)"
+                      [attr.aria-label]="'Hold to revoke the key for ' + key.label"
+                      appHoldToConfirm
+                      (confirmed)="revoke(key)"
+                    >
+                      <span
+                        class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
+                        aria-hidden="true"
+                      ></span>
+                      Revoke
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+            @if (newKey(); as created) {
+              <div class="bg-muted flex flex-col gap-2 rounded-md p-3" role="status">
+                <p class="text-sm font-medium">
+                  Copy the key for {{ created.label }} now. You won't see it again.
+                </p>
+                <div class="flex gap-2">
+                  <input
+                    hlmInput
+                    readonly
+                    class="flex-1 font-mono text-xs"
+                    aria-label="New display key"
+                    [value]="created.key"
+                  />
+                  <button hlmBtn variant="outline" type="button" (click)="copy(created.key)">
+                    {{ copied() ? 'Copied' : 'Copy' }}
                   </button>
-                </li>
-              }
-            </ul>
-          }
-          @if (newKey(); as created) {
-            <div class="bg-muted flex flex-col gap-2 rounded-md p-3" role="status">
-              <p class="text-sm font-medium">
-                Copy the key for {{ created.label }} now. You won't see it again.
+                </div>
+              </div>
+            }
+            @if (keys().length < maxKeys) {
+              <form class="flex items-end gap-2" (submit)="$event.preventDefault(); createKey()">
+                <div hlmField class="flex-1">
+                  <label hlmFieldLabel for="display-key-label">New key for</label>
+                  <input
+                    hlmInput
+                    id="display-key-label"
+                    placeholder="e.g. Frame by the door"
+                    [formField]="keyForm.label"
+                  />
+                </div>
+                <button hlmBtn type="submit" [disabled]="keyForm().invalid() || creating()">
+                  Create key
+                </button>
+              </form>
+            } @else {
+              <p class="text-muted-foreground text-sm">
+                This room has {{ maxKeys }} keys, the most it can have. Revoke one to add another.
               </p>
-              <div class="flex gap-2">
-                <input
-                  hlmInput
-                  readonly
-                  class="flex-1 font-mono text-xs"
-                  aria-label="New display key"
-                  [value]="created.key"
-                />
-                <button hlmBtn variant="outline" type="button" (click)="copy(created.key)">
-                  {{ copied() ? 'Copied' : 'Copy' }}
+            }
+          </section>
+
+          <section class="flex flex-col gap-3 border-t pt-4" aria-labelledby="door-qr-heading">
+            <h4 id="door-qr-heading" class="text-sm font-medium">QR code for the door</h4>
+            <p class="text-muted-foreground text-sm">
+              People scan it to see what's on, book the room or check in. Print it and put it by the
+              door.
+            </p>
+            @if (qrCode(); as qr) {
+              <img
+                class="size-48 self-center rounded-md bg-white p-2"
+                [src]="qr"
+                [alt]="'QR code for ' + room()?.name"
+              />
+              <div class="flex flex-wrap gap-2">
+                <a hlmBtn variant="outline" size="sm" [href]="qr" [download]="fileName()"
+                  >Download</a
+                >
+                <a
+                  hlmBtn
+                  variant="outline"
+                  size="sm"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  [href]="doorLink()"
+                  >Open the page</a
+                >
+                <button
+                  hlmBtn
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  class="relative isolate overflow-hidden"
+                  [disabled]="rotating()"
+                  appHoldToConfirm
+                  (confirmed)="rotate()"
+                >
+                  <span
+                    class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
+                    aria-hidden="true"
+                  ></span>
+                  Hold to replace
                 </button>
               </div>
-            </div>
-          }
-          @if (keys().length < maxKeys) {
-            <form class="flex items-end gap-2" (submit)="$event.preventDefault(); createKey()">
-              <div hlmField class="flex-1">
-                <label hlmFieldLabel for="display-key-label">New key for</label>
-                <input
-                  hlmInput
-                  id="display-key-label"
-                  placeholder="e.g. Frame by the door"
-                  [formField]="keyForm.label"
-                />
-              </div>
-              <button hlmBtn type="submit" [disabled]="keyForm().invalid() || creating()">
-                Create key
-              </button>
-            </form>
-          } @else {
-            <p class="text-muted-foreground text-sm">
-              This room has {{ maxKeys }} keys, the most it can have. Revoke one to add another.
-            </p>
-          }
-        </section>
-
-        <section class="flex flex-col gap-3 border-t pt-4" aria-labelledby="door-qr-heading">
-          <h4 id="door-qr-heading" class="text-sm font-medium">QR code for the door</h4>
-          <p class="text-muted-foreground text-sm">
-            People scan it to see what's on, book the room or check in. Print it and put it by the
-            door.
-          </p>
-          @if (qrCode(); as qr) {
-            <img
-              class="size-48 self-center rounded-md bg-white p-2"
-              [src]="qr"
-              [alt]="'QR code for ' + room()?.name"
-            />
-            <div class="flex flex-wrap gap-2">
-              <a hlmBtn variant="outline" size="sm" [href]="qr" [download]="fileName()">Download</a>
-              <a
-                hlmBtn
-                variant="outline"
-                size="sm"
-                target="_blank"
-                rel="noopener noreferrer"
-                [href]="doorLink()"
-                >Open the page</a
-              >
+              <p class="text-muted-foreground text-xs">
+                Replacing the code stops every printed copy and link for this room working.
+              </p>
+            } @else {
               <button
                 hlmBtn
                 variant="outline"
-                size="sm"
                 type="button"
-                class="relative isolate overflow-hidden"
-                [disabled]="rotating()"
-                appHoldToConfirm
-                (confirmed)="rotate()"
+                class="self-start"
+                [disabled]="loadingLink()"
+                (click)="showQrCode()"
               >
-                <span
-                  class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
-                  aria-hidden="true"
-                ></span>
-                Hold to replace
+                Show QR code
               </button>
-            </div>
-            <p class="text-muted-foreground text-xs">
-              Replacing the code stops every printed copy and link for this room working.
-            </p>
-          } @else {
-            <button
-              hlmBtn
-              variant="outline"
-              type="button"
-              class="self-start"
-              [disabled]="loadingLink()"
-              (click)="showQrCode()"
-            >
-              Show QR code
-            </button>
-          }
-        </section>
+            }
+          </section>
 
-        @if (error()) {
-          <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
-        }
+          @if (error()) {
+            <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
+          }
+        </div>
 
         <hlm-dialog-footer>
           <button hlmBtn type="button" (click)="close()">Done</button>

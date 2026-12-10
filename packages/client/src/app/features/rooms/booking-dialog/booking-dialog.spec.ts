@@ -25,9 +25,20 @@ describe('BookingDialog', () => {
     expect(await screen.findByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
     expect(screen.getByText('Times are in Europe/London.')).toBeInTheDocument();
     expect(screen.getByLabelText("What's it for?")).toHaveValue('');
-    expect(screen.getByLabelText('Date')).toHaveValue('2026-10-13');
+    expect(screen.getByLabelText('Date')).toHaveTextContent('Tue, Oct 13, 2026');
     expect(screen.getByLabelText('Start')).toHaveValue('10:00');
     expect(screen.getByLabelText('End')).toHaveValue('10:30');
+  });
+
+  it('needs a date again when the chosen day is picked again', async () => {
+    const user = userEvent.setup();
+    await open();
+
+    await user.click(await screen.findByLabelText('Date'));
+    await user.click(await screen.findByRole('gridcell', { name: '13' }));
+
+    expect(screen.getByLabelText('Date')).toHaveTextContent('Pick a date');
+    expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
   });
 
   it("books the slot in the office's time zone and closes", async () => {
@@ -118,7 +129,7 @@ describe('BookingDialog', () => {
       await view.fixture.whenStable();
 
       expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Date')).toHaveValue('2026-10-14');
+      expect(screen.getByLabelText('Date')).toHaveTextContent('Wed, Oct 14, 2026');
       expect(await screen.findByRole('button', { name: 'Book' })).toBeEnabled();
     });
 
@@ -205,7 +216,7 @@ describe('BookingDialog', () => {
 
       expect(await screen.findByRole('heading', { name: 'Edit booking' })).toBeInTheDocument();
       expect(screen.getByLabelText("What's it for?")).toHaveValue('Planning');
-      expect(screen.getByLabelText('Date')).toHaveValue('2026-10-13');
+      expect(screen.getByLabelText('Date')).toHaveTextContent('Tue, Oct 13, 2026');
       expect(screen.getByLabelText('Start')).toHaveValue('10:00');
       expect(screen.getByLabelText('End')).toHaveValue('10:30');
       expect(screen.getByLabelText('Start')).toBeEnabled();
@@ -241,8 +252,8 @@ describe('BookingDialog', () => {
       const { saveHandler } = await edit();
 
       const date = await screen.findByLabelText('Date');
-      await user.clear(date);
-      await user.type(date, '2026-10-14');
+      await user.click(date);
+      await user.click(await screen.findByRole('gridcell', { name: '14' }));
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
       expect(saveHandler).toHaveBeenCalledWith({
@@ -265,8 +276,8 @@ describe('BookingDialog', () => {
       expect(await screen.findByLabelText('End')).toHaveValue('01:00');
       expect(screen.getByText('Ends the next day.')).toBeInTheDocument();
       const date = screen.getByLabelText('Date');
-      await user.clear(date);
-      await user.type(date, '2026-10-15');
+      await user.click(date);
+      await user.click(await screen.findByRole('gridcell', { name: '15' }));
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
       expect(saveHandler).toHaveBeenCalledWith({

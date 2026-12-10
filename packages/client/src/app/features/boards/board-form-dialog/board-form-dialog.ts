@@ -4,6 +4,7 @@ import { HlmDialogImports, HlmDialog } from '@spartan-ng/helm/dialog';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /**
  * Reusable create/rename dialog for a board title (or, via `fieldLabel`, a folder name). Opened imperatively via
@@ -14,7 +15,7 @@ import { HlmSpinner } from '@spartan-ng/helm/spinner';
  */
 @Component({
   selector: 'app-board-form-dialog',
-  imports: [HlmDialogImports, HlmButton, HlmInput, HlmSpinner, FormField],
+  imports: [HlmDialogImports, HlmButton, HlmInput, HlmSpinner, FormField, DialogBody],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="sm:max-w-sm">
@@ -22,7 +23,7 @@ import { HlmSpinner } from '@spartan-ng/helm/spinner';
           <h3 hlmDialogTitle>{{ heading() }}</h3>
         </hlm-dialog-header>
 
-        <form class="py-2" (submit)="$event.preventDefault(); save()">
+        <form appDialogBody class="py-2" (submit)="$event.preventDefault(); save()">
           <input
             hlmInput
             class="w-full"

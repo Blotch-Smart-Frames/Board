@@ -22,7 +22,7 @@ describe('OfficeFormDialog', () => {
 
     expect(await screen.findByRole('heading', { name: 'New office' })).toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('');
-    expect(screen.getByLabelText('Time zone')).toHaveValue(
+    expect(screen.getByLabelText('Time zone')).toHaveTextContent(
       Intl.DateTimeFormat().resolvedOptions().timeZone,
     );
   });
@@ -31,7 +31,7 @@ describe('OfficeFormDialog', () => {
     await open({ name: 'HQ', timeZone: 'Asia/Tokyo' });
 
     expect(await screen.findByLabelText('Name')).toHaveValue('HQ');
-    expect(screen.getByLabelText('Time zone')).toHaveValue('Asia/Tokyo');
+    expect(screen.getByLabelText('Time zone')).toHaveTextContent('Asia/Tokyo');
   });
 
   it('saves the trimmed name and chosen time zone, then closes', async () => {
@@ -39,7 +39,9 @@ describe('OfficeFormDialog', () => {
     const { saveHandler } = await open();
 
     await user.type(await screen.findByLabelText('Name'), '  London office  ');
-    await user.selectOptions(screen.getByLabelText('Time zone'), 'Europe/London');
+    await user.click(screen.getByLabelText('Time zone'));
+    await user.click(await screen.findByRole('option', { name: 'Europe/London' }));
+    expect(screen.getByLabelText('Time zone')).toHaveTextContent('Europe/London');
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
     expect(saveHandler).toHaveBeenCalledWith({ name: 'London office', timeZone: 'Europe/London' });

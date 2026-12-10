@@ -5,12 +5,13 @@ import { HlmAlert, HlmAlertDescription } from '@spartan-ng/helm/alert';
 import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
-import { HlmInput } from '@spartan-ng/helm/input';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { UserAvatar } from '../../../shared/components/user-avatar/user-avatar';
 import { ShareInviteForm } from '../../collaboration/board-settings-dialog/share-invite-form/share-invite-form';
 import { OFFICE_ROLE_LABELS, type OfficeRole } from '../../../shared/types/board';
 import type { OfficeMember } from '../data/office.store';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /** A role someone can be given: there's only ever one owner. */
 export type AssignableRole = Exclude<OfficeRole, 'owner'>;
@@ -28,8 +29,9 @@ export type AssignableRole = Exclude<OfficeRole, 'owner'>;
     HlmAlertDescription,
     HlmBadge,
     HlmButton,
+    DialogBody,
     HlmDialogImports,
-    HlmInput,
+    HlmSelectImports,
     HlmSpinner,
     NgIcon,
     ShareInviteForm,
@@ -48,7 +50,7 @@ export type AssignableRole = Exclude<OfficeRole, 'owner'>;
           </p>
         </hlm-dialog-header>
 
-        <div class="flex max-h-[70vh] flex-col gap-4 overflow-y-auto py-2">
+        <div appDialogBody class="flex flex-col gap-4 py-2">
           @if (error(); as message) {
             <div hlmAlert variant="destructive">
               <p hlmAlertDescription>{{ message }}</p>
@@ -89,19 +91,25 @@ export type AssignableRole = Exclude<OfficeRole, 'owner'>;
                 </div>
                 @let choices = roleChoices(member);
                 @if (choices.length > 0) {
-                  <select
-                    hlmInput
-                    class="h-8 w-36 shrink-0 py-0 text-sm"
-                    [attr.aria-label]="'Role for ' + member.name"
+                  <label class="sr-only" [for]="'member-role-' + member.id">
+                    Role for {{ member.name }}
+                  </label>
+                  <hlm-select
+                    class="shrink-0"
+                    [value]="member.role"
+                    [itemToString]="roleLabel"
                     [disabled]="busyIds().has(member.id)"
-                    (change)="changeRole(member, $event)"
+                    (valueChange)="changeRole(member, $event!)"
                   >
-                    @for (choice of choices; track choice) {
-                      <option [value]="choice" [selected]="member.role === choice">
-                        {{ roleLabels[choice] }}
-                      </option>
-                    }
-                  </select>
+                    <hlm-select-trigger [buttonId]="'member-role-' + member.id" class="w-36">
+                      <hlm-select-value />
+                    </hlm-select-trigger>
+                    <hlm-select-content *hlmSelectPortal>
+                      @for (choice of choices; track choice) {
+                        <hlm-select-item [value]="choice">{{ roleLabels[choice] }}</hlm-select-item>
+                      }
+                    </hlm-select-content>
+                  </hlm-select>
                 }
                 @if (busyIds().has(member.id)) {
                   <hlm-spinner class="size-4" />
@@ -174,10 +182,12 @@ export class OfficeMembersDialog {
     return this.role() === 'admin' && member.role !== 'owner' && member.role !== 'admin';
   }
 
-  protected changeRole(member: OfficeMember, event: Event): Promise<void> {
-    const role = (event.target as HTMLSelectElement).value as AssignableRole;
-    return this.run(member, () => this.setRoleHandler()(member.id, role));
+  /** `role` is one of `roleChoices(member)`, so never the owner. */
+  protected changeRole(member: OfficeMember, role: OfficeRole): Promise<void> {
+    return this.run(member, () => this.setRoleHandler()(member.id, role as AssignableRole));
   }
+
+  protected readonly roleLabel = (role: OfficeRole): string => OFFICE_ROLE_LABELS[role];
 
   protected remove(member: OfficeMember): Promise<void> {
     return this.run(member, () => this.removeHandler()(member.id));

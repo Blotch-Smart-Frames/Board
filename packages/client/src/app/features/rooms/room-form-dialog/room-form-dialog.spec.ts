@@ -326,7 +326,7 @@ describe('RoomFormDialog', () => {
       expect(
         screen.getByRole('checkbox', { name: 'Without signing in to Board' }),
       ).not.toBeChecked();
-      expect(screen.getByLabelText('Longest booking')).toHaveValue('60');
+      expect(screen.getByLabelText('Longest booking')).toHaveTextContent('60 minutes');
     });
 
     it("prefill an existing room's", async () => {
@@ -343,7 +343,7 @@ describe('RoomFormDialog', () => {
       expect(screen.getByLabelText('Release after (minutes)')).toHaveValue(15);
       expect(screen.getByLabelText('Opens before (minutes)')).toHaveValue(0);
       expect(screen.getByRole('checkbox', { name: 'Without signing in to Board' })).toBeChecked();
-      expect(screen.getByLabelText('Longest booking')).toHaveValue('30');
+      expect(screen.getByLabelText('Longest booking')).toHaveTextContent('30 minutes');
     });
 
     it('save what the admin chose', async () => {
@@ -362,7 +362,8 @@ describe('RoomFormDialog', () => {
       await user.clear(release);
       await user.type(release, '15');
       await user.click(screen.getByRole('checkbox', { name: 'Without signing in to Board' }));
-      await user.selectOptions(screen.getByLabelText('Longest booking'), '30');
+      await user.click(screen.getByLabelText('Longest booking'));
+      await user.click(await screen.findByRole('option', { name: '30 minutes' }));
       await user.click(screen.getByRole('button', { name: 'Add room' }));
 
       expect(saveHandler).toHaveBeenCalledWith(
