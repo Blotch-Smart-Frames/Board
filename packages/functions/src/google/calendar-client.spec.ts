@@ -111,6 +111,13 @@ describe("events", () => {
     await expect(listing(new Response('{"items": [', { status: 200 }))).rejects.toThrow(SyntaxError);
   });
 
+  it("fails rather than read an empty answer as an empty calendar or a deleted event", async () => {
+    const client = createCalendarClient(vi.fn(async () => new Response("", { status: 200 })), "t");
+
+    await expect(client.listEvents("c", { timeMin: 0, timeMax: 1 })).rejects.toThrow("Google sent an empty answer");
+    await expect(client.getEvent("c", "e1")).rejects.toThrow("Google sent an empty answer");
+  });
+
   it("fails after a bounded number of pages rather than return part of the calendar", async () => {
     const fetch = vi.fn(async () => page([{ id: "a" }], "more"));
     await expect(createCalendarClient(fetch, "t").listEvents("c", { timeMin: 0, timeMax: 1 })).rejects.toThrow(

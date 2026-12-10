@@ -99,8 +99,15 @@ export async function mirrorBooking(
     // Without a link any more, the room moved to another calendar (see releaseBoardEvents).
     const current = (await bookingsRef(deps.db, officeId).doc(bookingId).get()).data() as BookingDoc | undefined;
     if (current?.status !== "confirmed" || !current.google) return null;
+    // The title only when this change renamed it, so moving a meeting doesn't overwrite one made
+    // private in Google (which the sync keeps out of Board).
     const { summary, start, end } = eventFor(bookingId, current);
-    await (await client()).patchEvent(current.google.calendarId, current.google.eventId, { summary, start, end });
+    const renamed = before.title !== after.title;
+    await (await client()).patchEvent(current.google.calendarId, current.google.eventId, {
+      ...(renamed && { summary }),
+      start,
+      end,
+    });
     return "patched";
   }
 
@@ -112,15 +119,18 @@ export async function mirrorBooking(
 }
 
 /**
- * Takes a room's Board bookings off a calendar it no longer uses. Ones still
- * to come or under way leave that calendar and lose their link, so the
- * room's next sync puts them on its new calendar, if it has one. Returns how
- * many it took off.
+ * Takes a room's Board bookings off every calendar but `keep`, the one it
+ * uses now. Ones still to come or under way leave the calendar they're on
+ * and lose their link, so the room's next sync puts them on its calendar, if
+ * it has one. Every calendar, not just the last one: when changes arrive out
+ * of order, one the room moved on from skips its share (see
+ * runWatchRoomCalendar). It stops once the room no longer uses `keep`, as
+ * the newer change takes over. Returns how many it took off.
  */
 export async function releaseBoardEvents(
   deps: GoogleDeps,
   room: RoomRef,
-  calendarId: string,
+  keep: string | null,
   now: number,
 ): Promise<number> {
   const stored = await bookingsRef(deps.db, room.officeId)
@@ -129,18 +139,34 @@ export async function releaseBoardEvents(
     .get();
   const linked = stored.docs.filter((doc) => {
     const booking = doc.data() as BookingDoc;
-    return booking.status === "confirmed" && booking.end.toMillis() > now && booking.google?.calendarId === calendarId;
+    return (
+      booking.source !== "google" &&
+      booking.status === "confirmed" &&
+      booking.end.toMillis() > now &&
+      !!booking.google &&
+      booking.google.calendarId !== keep
+    );
   });
+  const current = roomRef(deps.db, room.officeId, room.roomId);
   let client: Promise<CalendarClient> | undefined;
+  let released = 0;
   for (const doc of linked) {
+    const moved = await deps.db.runTransaction(async (tx) => {
+      const uses = ((await tx.get(current)).data() as RoomDoc | undefined)?.calendar?.id ?? null;
+      if (uses !== keep) return false;
+      tx.update(doc.ref, { google: null });
+      return true;
+    });
+    if (!moved) break;
+    released += 1;
+    const { calendarId, eventId } = (doc.data() as BookingDoc).google!;
     try {
       client ??= googleAccessToken(deps, room.officeId).then((token) => createCalendarClient(deps.fetch, token));
-      await (await client).deleteEvent(calendarId, (doc.data() as BookingDoc).google!.eventId);
+      await (await client).deleteEvent(calendarId, eventId);
     } catch (error) {
-      // It stays on the old calendar, but the booking still moves to the new one.
+      // It stays on the old calendar, but the booking has moved to the new one.
       logger.warn("Couldn't take a booking off a room's old calendar", { ...room, bookingId: doc.id, error });
     }
-    await doc.ref.update({ google: null });
   }
-  return linked.length;
+  return released;
 }
