@@ -119,6 +119,40 @@ describe('WalkUpPage', () => {
       expect(service.status).toHaveBeenCalledWith(link);
     });
 
+    it('still works with the QR code when the browser refuses session storage', async () => {
+      const blocked = () => {
+        throw new DOMException('Storage is blocked', 'SecurityError');
+      };
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+      const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+      try {
+        const { service, router } = await setup();
+
+        expect(router.navigate).toHaveBeenCalled();
+        expect(service.status).toHaveBeenCalledWith(link);
+        expect(await screen.findByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
+      } finally {
+        setItem.mockRestore();
+        getItem.mockRestore();
+      }
+    });
+
+    it('asks for the QR code when the browser refuses session storage and there is no token', async () => {
+      const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new DOMException('Storage is blocked', 'SecurityError');
+      });
+      try {
+        const { service } = await setup({ token: null });
+
+        expect(
+          screen.getByText('Scan the QR code by the room to open its page.'),
+        ).toBeInTheDocument();
+        expect(service.status).not.toHaveBeenCalled();
+      } finally {
+        getItem.mockRestore();
+      }
+    });
+
     it('asks for the QR code without a token', async () => {
       const { service } = await setup({ token: null });
 
@@ -226,6 +260,17 @@ describe('WalkUpPage', () => {
       signedInUser.set({ uid: 'member' });
       expect(await screen.findByRole('button', { name: '15 minutes' })).toBeInTheDocument();
       expect(service.status).toHaveBeenCalledTimes(2);
+    });
+
+    it("tells someone signed in who isn't in the office that only its members may book", async () => {
+      await setup({ signedIn: true, statuses: [roomStatus({ signInToBook: true })] });
+
+      expect(
+        await screen.findByText(
+          'Only members of this office can book this room here. Ask one of its admins to add you.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
     });
 
     it('stays usable when signing in is abandoned', async () => {

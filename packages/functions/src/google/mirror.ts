@@ -1,7 +1,10 @@
-import type { Firestore } from "firebase-admin/firestore";
+import { logger } from "firebase-functions/v2";
+import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { WRITABLE_CALENDAR_ACCESS } from "@blotch/model";
 import { hashSecret } from "../oauth/store";
+import { MAX_BOOKING_MS } from "../rooms/booking-service";
 import { bookingsRef, roomRef, type BookingDoc, type RoomDoc } from "../rooms/room-data";
+import type { RoomRef } from "../rooms/room-task-queue";
 import { createCalendarClient, type CalendarClient, type EventInput } from "./calendar-client";
 import { googleAccessToken, type GoogleDeps } from "./oauth";
 
@@ -63,7 +66,7 @@ export async function mirrorBooking(
   const booking = (after ?? before) as BookingDoc;
   if (booking.source === "google") return null;
   // The sync copied this change from Google. Sending it back could undo a later edit there.
-  if ((after?.google?.syncedAt ?? null) !== (before?.google?.syncedAt ?? null)) return null;
+  if (after && (after.google?.syncedAt ?? null) !== (before?.google?.syncedAt ?? null)) return null;
   const link = after?.google ?? before?.google ?? null;
   const client = async () => createCalendarClient(deps.fetch, await googleAccessToken(deps, officeId));
 
@@ -91,8 +94,13 @@ export async function mirrorBooking(
   if (link) {
     // Just linked, the event already has these details; otherwise only real changes go over.
     if (!before?.google || sameDetails(before, after)) return null;
-    const { summary, start, end } = eventFor(bookingId, after);
-    await (await client()).patchEvent(link.calendarId, link.eventId, { summary, start, end });
+    // Changes can arrive out of order, and Google would take a late one as the newest edit:
+    // send the booking as it is now. Once it stops, or goes, its own change sees to Google.
+    // Without a link any more, the room moved to another calendar (see releaseBoardEvents).
+    const current = (await bookingsRef(deps.db, officeId).doc(bookingId).get()).data() as BookingDoc | undefined;
+    if (current?.status !== "confirmed" || !current.google) return null;
+    const { summary, start, end } = eventFor(bookingId, current);
+    await (await client()).patchEvent(current.google.calendarId, current.google.eventId, { summary, start, end });
     return "patched";
   }
 
@@ -101,4 +109,38 @@ export async function mirrorBooking(
   if (!calendar || !WRITABLE_CALENDAR_ACCESS.includes(calendar.access)) return null;
   await insertBoardEvent(deps.db, await client(), { officeId, calendarId: calendar.id, bookingId }, after);
   return "inserted";
+}
+
+/**
+ * Takes a room's Board bookings off a calendar it no longer uses. Ones still
+ * to come or under way leave that calendar and lose their link, so the
+ * room's next sync puts them on its new calendar, if it has one. Returns how
+ * many it took off.
+ */
+export async function releaseBoardEvents(
+  deps: GoogleDeps,
+  room: RoomRef,
+  calendarId: string,
+  now: number,
+): Promise<number> {
+  const stored = await bookingsRef(deps.db, room.officeId)
+    .where("roomId", "==", room.roomId)
+    .where("start", ">=", Timestamp.fromMillis(now - MAX_BOOKING_MS))
+    .get();
+  const linked = stored.docs.filter((doc) => {
+    const booking = doc.data() as BookingDoc;
+    return booking.status === "confirmed" && booking.end.toMillis() > now && booking.google?.calendarId === calendarId;
+  });
+  let client: Promise<CalendarClient> | undefined;
+  for (const doc of linked) {
+    try {
+      client ??= googleAccessToken(deps, room.officeId).then((token) => createCalendarClient(deps.fetch, token));
+      await (await client).deleteEvent(calendarId, (doc.data() as BookingDoc).google!.eventId);
+    } catch (error) {
+      // It stays on the old calendar, but the booking still moves to the new one.
+      logger.warn("Couldn't take a booking off a room's old calendar", { ...room, bookingId: doc.id, error });
+    }
+    await doc.ref.update({ google: null });
+  }
+  return linked.length;
 }

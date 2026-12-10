@@ -1,11 +1,13 @@
 import { logger } from "firebase-functions/v2";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import type { DocumentSnapshot } from "firebase-admin/firestore";
 import { GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY } from "../google/config";
 import { resolveGoogleDeps } from "../google/deps";
+import { releaseBoardEvents } from "../google/mirror";
 import type { GoogleDeps } from "../google/oauth";
 import { calendarSyncRef, removeGoogleBookings, type CalendarSyncDoc } from "../google/sync";
 import { startWatch, stopWatch } from "../google/watch";
-import type { RoomDoc } from "../rooms/room-data";
+import { roomRef, type RoomDoc } from "../rooms/room-data";
 import { createEnqueueSync, type EnqueueSync, type RoomRef } from "../rooms/room-task-queue";
 
 export type WatchRoomCalendarDeps = GoogleDeps & { enqueueSync: EnqueueSync };
@@ -14,8 +16,9 @@ let defaultEnqueue: EnqueueSync | undefined;
 
 /**
  * Follows a room's calendar link. When it changes, the old calendar's
- * channel closes and its meetings leave the room; a newly linked calendar
- * gets a channel, so Google says when it changes, and a first sync.
+ * channel closes, its meetings leave the room, and the room's Board bookings
+ * leave it; a newly linked calendar gets a channel, so Google says when it
+ * changes, and a first sync, which puts the Board bookings on it.
  */
 export async function runWatchRoomCalendar(
   params: RoomRef,
@@ -30,18 +33,29 @@ export async function runWatchRoomCalendar(
   const room = { officeId: params.officeId, roomId: params.roomId };
   const now = google.now();
   const ref = calendarSyncRef(google.db, room);
+  const current = roomRef(google.db, room.officeId, room.roomId);
+  const stillLinked = (snap: DocumentSnapshot) =>
+    ((snap.data() as RoomDoc | undefined)?.calendar?.id ?? null) === calendarId;
+  // Changes can arrive out of order. One the room has moved on from leaves the work to the newer one.
+  if (!stillLinked(await current.get())) return;
 
   const state = (await ref.get()).data() as CalendarSyncDoc | undefined;
   if (state?.channel) await stopWatch(google, room.officeId, state.channel);
   // A deleted room's bookings go with it (see cleanupDeletedRoom).
   const removed = was && after ? await removeGoogleBookings(google.db, room, now) : 0;
+  const released = was && after ? await releaseBoardEvents(google, room, was, now) : 0;
+  const settled = await google.db.runTransaction(async (tx) => {
+    if (!stillLinked(await tx.get(current))) return false;
+    if (!calendarId) tx.delete(ref);
+    else tx.set(ref, { ...room, calendarId, channel: null, leaseUntil: 0, dirty: false } satisfies CalendarSyncDoc);
+    return true;
+  });
+  if (!settled) return;
   if (!calendarId) {
-    if (state) await ref.delete();
-    logger.info("Room calendar unlinked", { ...room, removed });
+    logger.info("Room calendar unlinked", { ...room, removed, released });
     return;
   }
 
-  await ref.set({ ...room, calendarId, channel: null, leaseUntil: 0, dirty: false } satisfies CalendarSyncDoc);
   try {
     await startWatch(google, room, calendarId);
   } catch (error) {
@@ -49,7 +63,7 @@ export async function runWatchRoomCalendar(
     logger.warn("Couldn't watch a room's calendar for changes", { ...room, error });
   }
   await (deps?.enqueueSync ?? (defaultEnqueue ??= createEnqueueSync()))(room, now);
-  logger.info("Room calendar linked", { ...room, removed });
+  logger.info("Room calendar linked", { ...room, removed, released });
 }
 
 export const watchRoomCalendar = onDocumentWritten(

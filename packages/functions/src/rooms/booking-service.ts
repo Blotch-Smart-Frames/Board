@@ -268,7 +268,7 @@ export function extendBooking(
   return changeBooking(deps, actor, ref, async (change) => {
     requireOrganizerOrAdmin(actor, change);
     requireBoardBooking(change);
-    const { booking, now, tx } = change;
+    const { booking, room, now, tx } = change;
     const start = booking.start.toMillis();
     const end = booking.end.toMillis();
     if (ref.end <= end) {
@@ -286,7 +286,15 @@ export function extendBooking(
     if (await hasClash(tx, deps.db, ref.officeId, booking.roomId, end, ref.end, ref.bookingId)) {
       throw clash();
     }
-    return { end: Timestamp.fromMillis(ref.end) };
+    // A booking shorter than the check-in grace has its deadline cut to its end. That
+    // deadline moves with the end, as for a new booking this long, or the room would be
+    // given back at the old end. A deadline that wasn't cut stays where it is.
+    const cut = booking.checkInDeadline?.toMillis() === end;
+    const deadline = Math.min(start + room.checkIn.releaseAfterMinutes * MINUTE, ref.end);
+    return {
+      end: Timestamp.fromMillis(ref.end),
+      ...(cut && { checkInDeadline: Timestamp.fromMillis(deadline) }),
+    };
   });
 }
 

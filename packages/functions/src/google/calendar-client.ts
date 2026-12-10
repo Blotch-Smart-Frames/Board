@@ -1,3 +1,4 @@
+import { logger } from "firebase-functions/v2";
 import type { GoogleCalendarAccess, GoogleCalendarOption } from "@blotch/model";
 
 export const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
@@ -116,6 +117,22 @@ function toOption(entry: CalendarListEntry): GoogleCalendarOption {
 }
 
 /**
+ * A response's JSON. An empty one (a 204) reads as `{}`, and so does a broken
+ * one from a failed request, which only needs its status. A broken answer to a
+ * request that worked is an error: read as `{}`, a listing cut off midway would
+ * look like an empty calendar.
+ */
+async function readBody(response: Response): Promise<unknown> {
+  try {
+    const text = await response.text();
+    return text ? JSON.parse(text) : {};
+  } catch (error) {
+    if (response.ok) throw error;
+    return {};
+  }
+}
+
+/**
  * Google Calendar's REST API through `fetch`, as the account an access token
  * belongs to. Kept to plain requests so tests can stand in for Google.
  */
@@ -133,9 +150,7 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
       ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const body = (await response.json().catch(() => ({}))) as T & {
-      error?: { errors?: { reason?: string }[] };
-    };
+    const body = (await readBody(response)) as T & { error?: { errors?: { reason?: string }[] } };
     if (!response.ok && !init.allow?.includes(response.status)) {
       throw new GoogleApiError(response.status, body.error?.errors?.[0]?.reason);
     }
@@ -157,6 +172,8 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
         pageToken = body.nextPageToken;
         if (!pageToken) break;
       }
+      // Bounded so a misbehaving list can't keep the request going, but not silently.
+      if (pageToken) logger.warn("Google's calendar list ran past what Board reads", { listed: calendars.length });
       return calendars.sort(
         (a, b) => Number(b.isResource) - Number(a.isResource) || a.name.localeCompare(b.name),
       );
@@ -180,6 +197,8 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
         pageToken = body.nextPageToken;
         if (!pageToken) break;
       }
+      // Part of a calendar would read as meetings deleted from the rest.
+      if (pageToken) throw new Error("Google's event list ran past what Board reads");
       return events;
     },
 

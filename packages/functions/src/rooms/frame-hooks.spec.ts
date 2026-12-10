@@ -68,6 +68,24 @@ describe("registerFrameHook", () => {
     await db.doc(`${FRAME_HOOKS}/live-0`).delete();
     await expect(registerFrameHook(db.asFirestore(), room, hookUrl(99), NOW)).resolves.toBe(true);
   });
+
+  it("counts a display whose record expired as new, so it can't take a full room past its fill", async () => {
+    await registerFrameHook(db.asFirestore(), room, hookUrl(99), NOW);
+    const later = NOW + HOOK_TTL_MS + 1000;
+    for (let i = 0; i < MAX_HOOKS_PER_ROOM; i += 1) {
+      seedHook(`live-${i}`, { url: hookUrl(i), expiresAt: Timestamp.fromMillis(later + HOOK_TTL_MS) });
+    }
+
+    await expect(registerFrameHook(db.asFirestore(), room, hookUrl(99), later)).resolves.toBe(false);
+    const live = hooks().filter((hook) => (hook["expiresAt"] as Timestamp).toMillis() > later);
+    expect(live).toHaveLength(MAX_HOOKS_PER_ROOM);
+
+    await db.doc(`${FRAME_HOOKS}/live-0`).delete();
+    await expect(registerFrameHook(db.asFirestore(), room, hookUrl(99), later)).resolves.toBe(true);
+    expect(hooks().filter((hook) => hook["url"] === hookUrl(99))).toEqual([
+      expect.objectContaining({ lastSeenAt: Timestamp.fromMillis(later) }),
+    ]);
+  });
 });
 
 describe("hasFrameHooks", () => {

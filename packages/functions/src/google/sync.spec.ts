@@ -197,12 +197,15 @@ describe("runCalendarSync", () => {
     seedGoogleOffice(db, { checkIn: true });
     google.addEvent(CALENDAR_ID, timed("soon", NOW + HOUR, NOW + 2 * HOUR));
     google.addEvent(CALENDAR_ID, timed("running", NOW - 30 * MINUTE, NOW + HOUR));
+    // Its deadline, ten minutes in, is still to come, but people may well be in the room.
+    google.addEvent(CALENDAR_ID, timed("just-started", NOW - 5 * MINUTE, NOW + HOUR));
     google.addEvent(CALENDAR_ID, timed("day-long", NOW + HOUR, NOW + 14 * HOUR));
 
     await sync();
 
     expect(ms(fromEvent("soon")[0]?.["checkInDeadline"])).toBe(NOW + 70 * MINUTE);
     expect(fromEvent("running")[0]?.["checkInDeadline"]).toBeNull();
+    expect(fromEvent("just-started")[0]?.["checkInDeadline"]).toBeNull();
     expect(fromEvent("day-long").map((b) => b["checkInDeadline"])).toEqual([null, null]);
   });
 
@@ -259,6 +262,23 @@ describe("runCalendarSync", () => {
     google.addEvent(CALENDAR_ID, timed("standup", NOW + HOUR, NOW + 2 * HOUR));
     await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({ updated: 1 }) });
     expect(fromEvent("standup")[0]).toMatchObject({ status: "confirmed", endedAt: null, checkedInAt: null });
+  });
+
+  it("brings back a meeting under way that it ended, when its event takes the room again", async () => {
+    seedGoogleOffice(db, { checkIn: true });
+    google.addEvent(CALENDAR_ID, timed("standup", NOW - 15 * MINUTE, NOW + HOUR));
+    await sync();
+    google.addEvent(CALENDAR_ID, timed("standup", NOW - 15 * MINUTE, NOW + HOUR, { transparency: "transparent" }));
+    await sync();
+    const id = fromEvent("standup")[0]!.id;
+    expect(booking(id)["status"]).toBe("ended");
+
+    vi.setSystemTime(NOW + 5 * MINUTE);
+    google.addEvent(CALENDAR_ID, timed("standup", NOW - 15 * MINUTE, NOW + HOUR));
+    await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({ updated: 1 }) });
+    expect(booking(id)).toMatchObject({ status: "confirmed", endedAt: null, checkInDeadline: null });
+    expect(ms(booking(id)["end"])).toBe(NOW + HOUR);
+    expect(booking(id)["google"]).toEqual({ calendarId: CALENDAR_ID, eventId: "standup" });
   });
 
   it("keeps a release or early end made in Board, unless the meeting moves", async () => {
@@ -321,6 +341,25 @@ describe("runCalendarSync", () => {
       expect(google.writes()).toEqual([]);
     });
 
+    it("keeps a private event's title out of Board, and leaves it alone in Google", async () => {
+      seedLinked();
+      const secret = { summary: "Secret", visibility: "private" } as const;
+      google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + HOUR, NOW + 2 * HOUR, secret));
+      await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({}) });
+      expect(booking("b1")["title"]).toBe("Planning");
+
+      google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + 3 * HOUR, NOW + 4 * HOUR, { ...secret, visibility: "confidential" }));
+      await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({ updated: 1 }) });
+      expect(booking("b1")["title"]).toBe("Planning");
+      expect(ms(booking("b1")["start"])).toBe(NOW + 3 * HOUR);
+
+      // Board's change is the later one: Google gets its times, and keeps its title.
+      const later = bookingDoc({ end: NOW + 5 * HOUR, updatedAt: NOW + MINUTE });
+      db.seed("offices/o1/bookings/b1", { ...booking("b1"), end: later.end, updatedAt: later.updatedAt });
+      await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({ patched: 1 }) });
+      expect(google.event(CALENDAR_ID, EVENT_ID)).toMatchObject({ summary: "Secret", end: { dateTime: iso(NOW + 5 * HOUR) } });
+    });
+
     it("keeps the check-in of a meeting renamed in Google", async () => {
       seedLinked({ checkedInAt: bookingDoc().start });
       google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + HOUR, NOW + 2 * HOUR, { summary: "Retro" }));
@@ -328,6 +367,32 @@ describe("runCalendarSync", () => {
       await sync();
       expect(booking("b1")).toMatchObject({ title: "Retro", checkInDeadline: null });
       expect(booking("b1")["checkedInAt"]).not.toBeNull();
+    });
+
+    it("doesn't undo a change made in Board while it synced, but goes round again to settle it", async () => {
+      seedLinked();
+      google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + 3 * HOUR, NOW + 4 * HOUR, { summary: "Planning" }));
+      const extended = bookingDoc({ end: NOW + 3 * HOUR, updatedAt: NOW + MINUTE });
+      let first = true;
+      const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (first && String(input).includes("/events?")) {
+          first = false;
+          // The sync has read the booking; then its organizer extends it.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          await db.asFirestore().doc("offices/o1/bookings/b1").update({ end: extended.end, updatedAt: extended.updatedAt });
+        }
+        return google.fetch(input, init);
+      });
+
+      const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
+
+      expect(result).toEqual({ outcome: "synced", counts: counts({ patched: 1 }) });
+      expect(ms(booking("b1")["start"])).toBe(NOW + HOUR);
+      expect(ms(booking("b1")["end"])).toBe(NOW + 3 * HOUR);
+      expect(google.event(CALENDAR_ID, EVENT_ID)).toMatchObject({
+        start: { dateTime: iso(NOW + HOUR) },
+        end: { dateTime: iso(NOW + 3 * HOUR) },
+      });
     });
 
     it("sends Google a change it missed, when Board's is the later one", async () => {
@@ -440,7 +505,7 @@ describe("runCalendarSync", () => {
 
     const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
 
-    expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1, inserted: 2, failed: 1 }) });
+    expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1, inserted: 1, failed: 1 }) });
     expect(logger.warn).toHaveBeenCalledWith("Google refused a change to a room's calendar", expect.objectContaining(ROOM));
     expect(fromEvent("standup")).toHaveLength(1);
   });
@@ -468,7 +533,8 @@ describe("runCalendarSync", () => {
 
       const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
 
-      expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1 }) });
+      // Changes still came in during the last round: it says so, for another sync to follow.
+      expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1 }), more: true });
       expect(lists()).toBe(3);
       expect(db.read(SYNC_PATH)).toMatchObject({ leaseUntil: 0, dirty: true });
     });
@@ -476,6 +542,22 @@ describe("runCalendarSync", () => {
     it("lets go of the room when a sync fails", async () => {
       google.failures.push({ match: "/events", status: 503 });
       await expect(sync()).rejects.toThrow("(503)");
+      expect(db.read(SYNC_PATH)?.["leaseUntil"]).toBe(0);
+    });
+
+    it("doesn't book a room, or write to its old calendar, once it's unlinked mid-sync", async () => {
+      google.addEvent(CALENDAR_ID, timed("standup", NOW + HOUR, NOW + 2 * HOUR));
+      db.seed("offices/o1/bookings/b1", bookingDoc());
+      const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).includes("/events?")) await db.asFirestore().doc("offices/o1/rooms/r1").update({ calendar: null });
+        return google.fetch(input, init);
+      });
+
+      const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
+
+      expect(result).toEqual({ outcome: "skipped" });
+      expect(fromEvent("standup")).toEqual([]);
+      expect(google.writes()).toEqual([]);
       expect(db.read(SYNC_PATH)?.["leaseUntil"]).toBe(0);
     });
 
@@ -515,19 +597,32 @@ describe("removeGoogleBookings", () => {
 });
 
 describe("commitWrites", () => {
-  it("writes in batches Firestore accepts, and counts the change on the room once", async () => {
-    const firestore = db.asFirestore();
-    const writes = Array.from({ length: 401 }, (_, i) => ({
-      ref: firestore.doc(`offices/o1/bookings/x${i}`),
+  const firestore = () => db.asFirestore();
+  const creates = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ref: firestore().doc(`offices/o1/bookings/x${i}`),
       data: { title: `T${i}` },
       create: true,
     }));
-    const batch = vi.spyOn(firestore, "batch");
 
-    await commitWrites(firestore, ROOM, writes);
-
-    expect(batch).toHaveBeenCalledTimes(2);
+  it("writes in batches Firestore accepts", async () => {
+    await commitWrites(firestore(), ROOM, creates(401));
     expect(bookings()).toHaveLength(401);
+  });
+
+  it("leaves out a write made from a booking that has changed or gone since", async () => {
+    db.seed("offices/o1/bookings/b1", bookingDoc());
+    const readAt = bookingDoc({ updatedAt: NOW - 2 * HOUR }).updatedAt;
+    const write = (id: string) => ({ ref: firestore().doc(`offices/o1/bookings/${id}`), data: { title: "T" }, readAt });
+
+    await expect(commitWrites(firestore(), ROOM, [write("b1"), write("gone")])).resolves.toBe(2);
+    expect(booking("b1")["title"]).toBe("Planning");
+  });
+
+  it("counts the change on the room in every batch, so displays refresh even if a later one fails", async () => {
+    const missing = { ref: firestore().doc("offices/o1/bookings/missing"), data: { title: "T" } };
+    await expect(commitWrites(firestore(), ROOM, [...creates(400), missing])).rejects.toThrow("No document");
+    expect(bookings()).toHaveLength(400);
     expect(db.read("offices/o1/rooms/r1")?.["bookingSeq"]).toBe(1);
   });
 });

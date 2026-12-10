@@ -206,6 +206,29 @@ describe("find_free_room", () => {
       "end must be after start.",
     );
   });
+
+  it("refuses dates and clock times that don't exist, rather than rolling them over", async () => {
+    for (const start of ["2027-02-31T14:00", "2027-02-31T14:00Z", "2026-10-13T25:00", "2026-10-13T14:60+01:00", "2026-10-13T14:00:60", "2026-10-13T14:00+24:00"]) {
+      expect(errorText(await call(ALICE, "find_free_room", { officeId: "hq", start, end: "2027-03-03T15:00" }))).toBe(
+        `start must be a date-time like 2026-10-20T14:00, got "${start}".`,
+      );
+    }
+  });
+
+  it("keeps the seconds of a local time, as it does of one with an offset", async () => {
+    const roomsUntil = async (end: string) =>
+      (await result(ALICE, "find_free_room", { officeId: "hq", start: "2026-10-13T11:30", end })).rooms.map(
+        (found: { name: string }) => found.name,
+      );
+
+    // The Huddle's standup starts at 12:00 London time, so a slot to 12:00 just fits and one to 12:00:30 doesn't.
+    await expect(roomsUntil("2026-10-13T12:00")).resolves.toEqual(["Phone booth", "Huddle", "Boardroom"]);
+    await expect(roomsUntil("2026-10-13T12:00:30")).resolves.toEqual(["Phone booth", "Boardroom"]);
+    await expect(roomsUntil("2026-10-13T11:00:30Z")).resolves.toEqual(["Phone booth", "Boardroom"]);
+    await expect(roomsUntil("2026-10-13T07:00:30-04:00")).resolves.toEqual(["Phone booth", "Boardroom"]);
+    await expect(roomsUntil("2026-10-13T07:00-04:00")).resolves.toEqual(["Phone booth", "Huddle", "Boardroom"]);
+    await expect(roomsUntil("2026-10-13T12:00:00.500")).resolves.toEqual(["Phone booth", "Boardroom"]);
+  });
 });
 
 describe("get_room_schedule", () => {

@@ -49,8 +49,15 @@ export function createMemoryRateLimiter({ limit, windowMs }: RateLimit, maxKeys 
         for (const [stale, entry] of windows) {
           if (entry.windowStart + windowMs <= now) windows.delete(stale);
         }
-        // A flood of made-up keys within one window: start over rather than
-        // hold them all. Real keys lose at most one window's count.
+        // A flood of made-up keys within one window: drop the keys with requests
+        // left rather than refuse new ones, which would lock real displays out.
+        // Spent keys stay spent, so a flood can't hand one a fresh window.
+        if (windows.size >= maxKeys) {
+          for (const [held, entry] of windows) {
+            if (entry.count < limit) windows.delete(held);
+          }
+        }
+        // Every key held has used up its window: start over.
         if (windows.size >= maxKeys) windows.clear();
       }
       window = { count: 0, windowStart: now };

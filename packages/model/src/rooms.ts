@@ -330,6 +330,12 @@ export type BookingGoogleLink = {
    * doesn't send it back.
    */
   syncedAt?: number;
+  /**
+   * When the sync closed a `google` booking because its event stopped
+   * taking the room, in epoch milliseconds. The sync brings back a booking
+   * it closed if the event returns; one ended or released in Board stays so.
+   */
+  closedAt?: number;
 };
 
 /** Calendars Board can add its own bookings to. */

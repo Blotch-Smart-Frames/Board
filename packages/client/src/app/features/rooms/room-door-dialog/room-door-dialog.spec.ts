@@ -161,6 +161,43 @@ describe('RoomDoorDialog', () => {
       expect(screen.getByRole('button', { name: 'Hold to replace' })).toBeEnabled();
     });
 
+    it('hides a QR code that was replaced elsewhere, as it no longer works', async () => {
+      const user = userEvent.setup();
+      const view = await open();
+      await user.click(screen.getByRole('button', { name: 'Show QR code' }));
+      expect(await screen.findByRole('img')).toBeInTheDocument();
+
+      // Another admin replaced the room's QR code.
+      view.fixture.componentRef.setInput('room', { ...room(), doorTokenVersion: 1 });
+      await view.fixture.whenStable();
+
+      expect(screen.queryByRole('img')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show QR code' }));
+      expect(await screen.findByRole('img')).toBeInTheDocument();
+      expect(view.admin.getDoorLink).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps showing the QR code it replaced once the room catches up', async () => {
+      const user = userEvent.setup();
+      const view = await open();
+      await user.click(screen.getByRole('button', { name: 'Show QR code' }));
+      confirm(await screen.findByRole('button', { name: 'Hold to replace' }));
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: 'Open the page' })).toHaveAttribute(
+          'href',
+          'https://board.test/r/hq/boardroom?t=p2',
+        ),
+      );
+
+      view.fixture.componentRef.setInput('room', { ...room(), doorTokenVersion: 1 });
+      await view.fixture.whenStable();
+
+      expect(screen.getByRole('link', { name: 'Open the page' })).toHaveAttribute(
+        'href',
+        'https://board.test/r/hq/boardroom?t=p2',
+      );
+    });
+
     it("lets you try again when the link can't be loaded", async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       const user = userEvent.setup();
@@ -218,6 +255,28 @@ describe('RoomDoorDialog', () => {
         screen.getByRole('button', { name: 'Hold to revoke the key for Frame' }),
       ).toBeEnabled();
       consoleError.mockRestore();
+    });
+
+    it('holds Create key until the earlier key is made, then creates the new one', async () => {
+      const user = userEvent.setup();
+      let resolveKey!: (value: { keyId: string; key: string }) => void;
+      const admin = adminService();
+      admin.createDisplayKey.mockReturnValueOnce(new Promise((resolve) => (resolveKey = resolve)));
+      const view = await open([], admin);
+      await user.type(screen.getByLabelText('New key for'), 'Lobby');
+      await user.click(screen.getByRole('button', { name: 'Create key' }));
+
+      await reopen(view);
+      await user.type(screen.getByLabelText('New key for'), 'Kitchen');
+      // A second key can't be made while the first is still being made.
+      expect(screen.getByRole('button', { name: 'Create key' })).toBeDisabled();
+
+      resolveKey({ keyId: 'k2', key: 'bdk_late' });
+      await view.fixture.whenStable();
+      await user.click(await screen.findByRole('button', { name: 'Create key' }));
+
+      expect(admin.createDisplayKey).toHaveBeenLastCalledWith(ref, 'Kitchen');
+      expect(await screen.findByText(/Copy the key for Kitchen now/)).toBeInTheDocument();
     });
 
     it("drops the earlier opening's replaced QR code", async () => {
