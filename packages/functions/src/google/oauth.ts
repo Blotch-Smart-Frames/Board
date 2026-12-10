@@ -73,6 +73,21 @@ type TokenResponse = {
 /** Google refused a refresh token: it was revoked, expired, or the password changed. */
 class InvalidGrantError extends Error {}
 
+const RATE_LIMITED = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
+
+/**
+ * Whether trying again later could work: Google was busy, rationing
+ * requests or briefly down, or the request never got an answer. Not when
+ * the account needs connecting again, or Google refused for good.
+ */
+export function worthRetrying(error: unknown): boolean {
+  if (error instanceof RoomsError) return false;
+  if (error instanceof GoogleApiError) {
+    return error.status === 429 || error.status >= 500 || RATE_LIMITED.has(error.reason ?? "");
+  }
+  return true;
+}
+
 export const connectionRef = (db: Firestore, officeId: string) =>
   db.collection(GOOGLE_CONNECTIONS).doc(officeId);
 const tokenContext = (officeId: string) => `${GOOGLE_CONNECTIONS}/${officeId}`;

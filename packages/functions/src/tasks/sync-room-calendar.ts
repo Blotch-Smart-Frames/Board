@@ -1,27 +1,10 @@
 import { logger } from "firebase-functions/v2";
 import { onTaskDispatched, type Request } from "firebase-functions/v2/tasks";
-import { GoogleApiError } from "../google/calendar-client";
 import { GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY } from "../google/config";
 import { resolveGoogleDeps } from "../google/deps";
-import type { GoogleDeps } from "../google/oauth";
+import { worthRetrying, type GoogleDeps } from "../google/oauth";
 import { runCalendarSync } from "../google/sync";
-import { RoomsError } from "../rooms/errors";
 import { createEnqueueSync, type EnqueueSync, type RoomRef } from "../rooms/room-task-queue";
-
-const RATE_LIMITED = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
-
-/**
- * Whether trying again later could work: Google was busy, rationing
- * requests or briefly down, or the request never got an answer. Not when
- * the account needs connecting again, or Google refused for good.
- */
-export function worthRetrying(error: unknown): boolean {
-  if (error instanceof RoomsError) return false;
-  if (error instanceof GoogleApiError) {
-    return error.status === 429 || error.status >= 500 || RATE_LIMITED.has(error.reason ?? "");
-  }
-  return true;
-}
 
 let enqueueSync: EnqueueSync | undefined;
 

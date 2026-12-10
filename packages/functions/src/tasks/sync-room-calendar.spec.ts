@@ -16,13 +16,13 @@ vi.mock("../rooms/room-task-queue", () => ({ createEnqueueSync: () => enqueueSyn
 
 import { logger } from "firebase-functions/v2";
 import { GoogleApiError } from "../google/calendar-client";
-import { GOOGLE_CONNECTIONS } from "../google/oauth";
+import { GOOGLE_CONNECTIONS, worthRetrying } from "../google/oauth";
 import { RoomsError } from "../rooms/errors";
 import type { RoomRef } from "../rooms/room-task-queue";
 import { createFakeFirestore } from "../testing/fake-firestore";
 import { createFakeGoogleCalendar, type FakeGoogleCalendar } from "../testing/fake-google-calendar";
 import { CALENDAR_ID, googleDeps, HOUR, NOW, seedGoogleOffice } from "../testing/google-fixtures";
-import { runSyncRoomCalendar, syncRoomCalendar, worthRetrying } from "./sync-room-calendar";
+import { runSyncRoomCalendar, syncRoomCalendar } from "./sync-room-calendar";
 
 const ROOM = { officeId: "o1", roomId: "r1" };
 const task = { data: ROOM } as Request<RoomRef>;
