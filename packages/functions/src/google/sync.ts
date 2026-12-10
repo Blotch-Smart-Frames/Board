@@ -159,23 +159,32 @@ export function closeFields(booking: BookingDoc, now: number): Record<string, un
  * Given the calendar the writes came from, or null for none, each batch
  * first checks that the room still uses it: once the room is unlinked, and
  * its Google bookings cleared, a sync still under way writes nothing more,
- * and this returns null. With no writes it still checks, as the sync's
- * calls to Google wait on the answer.
+ * and this returns null. Given the sync's lease, it also checks the sync
+ * still holds it, which covers the room being unlinked and linked again to
+ * the same calendar, as that starts its sync state afresh. With no writes it
+ * still checks, as the sync's calls to Google wait on the answer.
  */
 export async function commitWrites(
   db: Firestore,
   room: RoomRef,
   writes: Write[],
   calendarId?: string | null,
+  lease?: number,
 ): Promise<number | null> {
   const roomDoc = roomRef(db, room.officeId, room.roomId);
+  const syncDoc = calendarSyncRef(db, room);
   const uses = (snap: DocumentSnapshot) => ((snap.data() as RoomDoc | undefined)?.calendar?.id ?? null) === calendarId;
-  if (writes.length === 0) return calendarId === undefined || uses(await roomDoc.get()) ? 0 : null;
+  const holds = (snap: DocumentSnapshot) => (snap.data() as CalendarSyncDoc | undefined)?.leaseUntil === lease;
+  if (writes.length === 0) {
+    if (calendarId !== undefined && !uses(await roomDoc.get())) return null;
+    return lease === undefined || holds(await syncDoc.get()) ? 0 : null;
+  }
   let stale = 0;
   for (let i = 0; i < writes.length; i += BATCH_SIZE) {
     const batch = writes.slice(i, i + BATCH_SIZE);
     const left = await db.runTransaction(async (tx) => {
       if (calendarId !== undefined && !uses(await tx.get(roomDoc))) return null;
+      if (lease !== undefined && !holds(await tx.get(syncDoc))) return null;
       const changed = new Set<Write>();
       for (const write of batch) {
         if ("remove" in write || !write.readAt) continue;
@@ -214,6 +223,7 @@ async function syncOnce(
   deps: GoogleDeps,
   room: RoomRef,
   state: CalendarSyncDoc,
+  lease: number,
 ): Promise<{ counts: SyncCounts; again: boolean } | null> {
   const { db } = deps;
   const [officeSnap, roomSnap] = await Promise.all([
@@ -400,7 +410,7 @@ async function syncOnce(
     }
   }
 
-  const stale = await commitWrites(db, room, writes, calendar.id);
+  const stale = await commitWrites(db, room, writes, calendar.id, lease);
   if (stale === null) return null;
   // A booking changed in Board meanwhile: the next round reads it again and settles it.
   counts.updated -= stale;
@@ -465,6 +475,8 @@ function pulledChanges(
 export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<SyncResult> {
   const { db } = deps;
   const ref = calendarSyncRef(db, room);
+  /** The lease this sync holds. A sync that no longer holds it lets the newer one be. */
+  let lease = 0;
   const claim = await db.runTransaction(async (tx) => {
     const state = (await tx.get(ref)).data() as CalendarSyncDoc | undefined;
     if (!state) return null;
@@ -472,7 +484,8 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
       tx.update(ref, { dirty: true });
       return "busy" as const;
     }
-    tx.update(ref, { leaseUntil: deps.now() + LEASE_MS, dirty: false });
+    lease = deps.now() + LEASE_MS;
+    tx.update(ref, { leaseUntil: lease, dirty: false });
     return state;
   });
   if (!claim) return { outcome: "skipped" };
@@ -485,10 +498,12 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
   const goAgain = (round: number, more = false) =>
     db.runTransaction(async (tx) => {
       const state = (await tx.get(ref)).data() as CalendarSyncDoc | undefined;
-      if (!state) return "done";
+      // Unlinked, linked afresh, or taken over once the lease ran out: the room is another sync's now.
+      if (state?.leaseUntil !== lease) return "done";
       const pending = state.dirty || more;
       const again = pending && round < MAX_ROUNDS;
-      tx.update(ref, again ? { dirty: false, leaseUntil: deps.now() + LEASE_MS } : { leaseUntil: 0 });
+      if (again) lease = deps.now() + LEASE_MS;
+      tx.update(ref, again ? { dirty: false, leaseUntil: lease } : { leaseUntil: 0 });
       return again ? "again" : pending ? "more" : "done";
     });
 
@@ -496,7 +511,7 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
   for (let round = 1; ; round += 1) {
     let result: Awaited<ReturnType<typeof syncOnce>>;
     try {
-      result = await syncOnce(deps, room, claim);
+      result = await syncOnce(deps, room, claim, lease);
     } catch (error) {
       await goAgain(MAX_ROUNDS);
       throw error;
