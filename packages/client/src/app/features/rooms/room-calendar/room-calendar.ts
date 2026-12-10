@@ -186,7 +186,7 @@ const TONES = {
             @for (block of blocksByColumn()[column]; track block.key) {
               <button
                 type="button"
-                class="focus-visible:ring-ring absolute flex overflow-hidden rounded-md px-1.5 text-left text-xs leading-tight outline-none focus-visible:ring-2 motion-safe:transition-[box-shadow,background-color]"
+                class="focus-visible:ring-ring absolute flex overflow-hidden rounded-md px-1.5 text-left text-xs leading-tight outline-none focus-visible:ring-2"
                 [class]="block.tone"
                 [class.flex-col]="!block.compact"
                 [class.gap-1]="block.compact"
