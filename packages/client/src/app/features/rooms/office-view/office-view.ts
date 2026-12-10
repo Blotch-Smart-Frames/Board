@@ -1,4 +1,13 @@
-import { Component, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  afterNextRender,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
@@ -232,16 +241,27 @@ export class OfficeView {
   private readonly googleDialog = viewChild.required<OfficeGoogleDialog>('googleDialog');
   /* v8 ignore stop -- @preserve */
 
+  /** Set after Google sends an admin back, until the office loads and its Google settings open. */
+  private readonly openGoogleOnLoad = signal(false);
+
   constructor() {
     // Google sends an admin back here after they connect an account, saying how it went.
     const outcome = this.route.snapshot.queryParamMap.get('google');
     if (outcome) afterNextRender(() => void this.showGoogleOutcome(outcome));
+    // The page has just loaded, so the office may not have yet. Until it has, the settings
+    // would offer to connect an account rather than show the one just connected.
+    effect(() => {
+      if (this.openGoogleOnLoad() && this.store.office()) {
+        this.openGoogleOnLoad.set(false);
+        untracked(() => this.googleDialog().open());
+      }
+    });
   }
 
   private async showGoogleOutcome(outcome: string): Promise<void> {
     if (outcome === 'connected') {
       toast.success("Google account connected. Choose each room's calendar.");
-      this.googleDialog().open();
+      this.openGoogleOnLoad.set(true);
     } else {
       const errors: Record<string, string> = GOOGLE_CONNECT_ERRORS;
       toast.error(errors[outcome] ?? GOOGLE_CONNECT_ERRORS.error);
