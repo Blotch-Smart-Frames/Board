@@ -126,11 +126,16 @@ describe('slotDraft', () => {
     });
   });
 
-  it('ends a booking that runs past midnight at 23:59', () => {
+  it('gives a booking that runs past midnight the time it ends the next day', () => {
     expect(slotDraft(NOW + 13 * HOUR, NOW + 15 * HOUR, 'Europe/London')).toEqual({
       date: '2026-10-13',
       start: '23:00',
-      end: '23:59',
+      end: '01:00',
+    });
+    expect(slotDraft(NOW + 13.75 * HOUR, NOW + 14 * HOUR, 'Europe/London')).toEqual({
+      date: '2026-10-13',
+      start: '23:45',
+      end: '00:00',
     });
   });
 });
