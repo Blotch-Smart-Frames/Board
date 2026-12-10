@@ -126,6 +126,12 @@ describe("list_offices", () => {
     });
     await expect(result(CAROL, "list_offices")).resolves.toEqual({ offices: [] });
   });
+
+  it("names a room manager's role", async () => {
+    db.seed("offices/hq", { ...db.read("offices/hq"), roomManagerIds: [DAN] });
+    const { offices } = await result(DAN, "list_offices");
+    expect(offices).toEqual([expect.objectContaining({ id: "hq", role: "roomManager" })]);
+  });
 });
 
 describe("list_rooms", () => {

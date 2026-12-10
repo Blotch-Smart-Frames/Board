@@ -12,7 +12,8 @@ import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
 
 /**
  * A room: whether it's free, its details, a link to its schedule and a Book
- * button. Admins also get door display, edit and hold-to-delete buttons.
+ * button. Those who set up rooms also get door display, edit and
+ * hold-to-delete buttons.
  */
 @Component({
   selector: 'app-room-card',

@@ -4,7 +4,7 @@ A door display shows one room: whether it's free now and until when, the meeting
 
 ## Display keys
 
-A display reads its room with a display key. Office owners and admins make them in the app:
+A display reads its room with a display key. Office owners, admins and room managers make them in the app:
 
 1. Open **Rooms**, then the office.
 2. On the room's card, choose the QR code button to open **Door display**.

@@ -8,6 +8,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { z } from "zod";
 import {
   canManageOffice,
+  canManageRooms,
   type CreateDisplayKeyResult,
   type DoorLinkResult,
   type GoogleCalendarsResult,
@@ -90,10 +91,14 @@ async function printedDoorLink(
   return { url: `${deps.appUrl}/r/${officeId}/${roomId}?t=${token}` };
 }
 
+/** Actions on the office's Google account, which only those running the office take. */
+const OFFICE_ACTIONS = new Set<RoomsAdminRequest["action"]>(["startGoogleConnect", "disconnectGoogle"]);
+
 /**
  * Office and room settings only the functions can change: door display keys,
  * the room's door links, and the office's Google account and the calendars
- * rooms are linked to. Office admins only.
+ * rooms are linked to. Admins can do all of it; room managers everything but
+ * connecting or disconnecting the office's Google account.
  */
 export async function runRoomsAdmin(
   request: CallableRequest<unknown>,
@@ -114,8 +119,12 @@ export async function runRoomsAdmin(
 
   try {
     const { office } = await requireMembership(resolved.db, input.officeId, uid);
-    if (!canManageOffice(office, uid)) {
-      throw new RoomsError("permission-denied", "Only office admins can do that.");
+    if (OFFICE_ACTIONS.has(input.action)) {
+      if (!canManageOffice(office, uid)) {
+        throw new RoomsError("permission-denied", "Only office admins can do that.");
+      }
+    } else if (!canManageRooms(office, uid)) {
+      throw new RoomsError("permission-denied", "Only office admins and room managers can do that.");
     }
     logger.info("Room admin action", {
       action: input.action,

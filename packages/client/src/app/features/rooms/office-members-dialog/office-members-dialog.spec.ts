@@ -7,6 +7,7 @@ import type { OfficeMember } from '../data/office.store';
 const members: OfficeMember[] = [
   { id: 'owner', name: 'Olive', email: 'olive@example.com', photoURL: null, role: 'owner' },
   { id: 'admin', name: 'Ada', email: 'ada@example.com', photoURL: null, role: 'admin' },
+  { id: 'manager', name: 'Max', email: 'max@example.com', photoURL: null, role: 'roomManager' },
   { id: 'member', name: 'Bea', email: 'bea@example.com', photoURL: null, role: 'member' },
 ];
 
@@ -14,7 +15,7 @@ async function open(role: OfficeRole | null, currentUserId: string | null = role
   const handlers = {
     inviteHandler: vi.fn().mockResolvedValue('Added new@example.com to the office'),
     removeHandler: vi.fn().mockResolvedValue(undefined),
-    setAdminHandler: vi.fn().mockResolvedValue(undefined),
+    setRoleHandler: vi.fn().mockResolvedValue(undefined),
   };
   const view = await render(OfficeMembersDialog, {
     inputs: { members, role, currentUserId, ...handlers },
@@ -30,6 +31,11 @@ function row(name: string) {
   return screen.getByText(name).closest('li') as HTMLElement;
 }
 
+const roleFor = (name: string) =>
+  screen.queryByRole('combobox', { name: `Role for ${name}` }) as HTMLSelectElement | null;
+const optionsFor = (name: string) =>
+  Array.from((roleFor(name) as HTMLSelectElement).options).map((option) => option.text.trim());
+
 describe('OfficeMembersDialog', () => {
   afterEach(() => vi.useRealTimers());
 
@@ -38,7 +44,9 @@ describe('OfficeMembersDialog', () => {
 
     expect(within(row('Olive')).getByText('Owner')).toBeInTheDocument();
     expect(within(row('Ada')).getByText('Admin')).toBeInTheDocument();
+    expect(within(row('Max')).getByText('Room manager')).toBeInTheDocument();
     expect(within(row('Bea')).queryByText('Member')).not.toBeInTheDocument();
+    expect(screen.getByText(/room managers also set up rooms/i)).toBeInTheDocument();
   });
 
   it('gives members a read-only list', async () => {
@@ -46,28 +54,48 @@ describe('OfficeMembersDialog', () => {
 
     expect(screen.queryByLabelText('Invite by email')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /remove/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/admins can also manage/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
-  it('lets the owner promote, demote and remove anyone but themselves', async () => {
-    const user = userEvent.setup();
-    const { setAdminHandler, removeHandler } = await open('owner');
+  it('gives room managers a read-only list too', async () => {
+    await open('roomManager', 'manager');
 
+    expect(screen.queryByLabelText('Invite by email')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /remove/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('lets the owner give anyone but themselves any role, and remove them', async () => {
+    const user = userEvent.setup();
+    const { setRoleHandler, removeHandler } = await open('owner');
+
+    expect(roleFor('Olive')).toBeNull();
     expect(screen.queryByRole('button', { name: /olive/i })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Make admin: Bea' }));
-    await user.click(screen.getByRole('button', { name: 'Remove admin role from Ada' }));
+    expect(optionsFor('Bea')).toEqual(['Admin', 'Room manager', 'Member']);
+    expect(roleFor('Bea')?.value).toBe('member');
+    expect(roleFor('Max')?.value).toBe('roomManager');
+    await user.selectOptions(roleFor('Bea') as HTMLSelectElement, 'admin');
+    await user.selectOptions(roleFor('Ada') as HTMLSelectElement, 'roomManager');
+    await user.selectOptions(roleFor('Max') as HTMLSelectElement, 'member');
     await user.click(screen.getByRole('button', { name: 'Remove Ada from the office' }));
 
-    expect(setAdminHandler).toHaveBeenCalledWith('member', true);
-    expect(setAdminHandler).toHaveBeenCalledWith('admin', false);
+    expect(setRoleHandler).toHaveBeenCalledWith('member', 'admin');
+    expect(setRoleHandler).toHaveBeenCalledWith('admin', 'roomManager');
+    expect(setRoleHandler).toHaveBeenCalledWith('manager', 'member');
     expect(removeHandler).toHaveBeenCalledWith('admin');
   });
 
-  it('lets an admin remove members, but not admins, the owner or themselves', async () => {
+  it('lets an admin choose room managers and remove them or members, but not touch admins or the owner', async () => {
     const user = userEvent.setup();
-    const { removeHandler } = await open('admin');
+    const { removeHandler, setRoleHandler } = await open('admin');
 
-    expect(screen.queryByRole('button', { name: /make admin/i })).not.toBeInTheDocument();
+    expect(roleFor('Ada')).toBeNull();
+    expect(roleFor('Olive')).toBeNull();
+    expect(within(row('Ada')).getByText('Admin')).toBeInTheDocument();
+    expect(optionsFor('Bea')).toEqual(['Room manager', 'Member']);
+    await user.selectOptions(roleFor('Bea') as HTMLSelectElement, 'roomManager');
+    expect(setRoleHandler).toHaveBeenCalledWith('member', 'roomManager');
+
     expect(
       screen.queryByRole('button', { name: 'Remove Ada from the office' }),
     ).not.toBeInTheDocument();
@@ -75,14 +103,17 @@ describe('OfficeMembersDialog', () => {
       screen.queryByRole('button', { name: 'Remove Olive from the office' }),
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Max from the office' }));
 
     expect(removeHandler).toHaveBeenCalledWith('member');
+    expect(removeHandler).toHaveBeenCalledWith('manager');
   });
 
   it("offers no actions to someone who isn't in the office", async () => {
     await open(null, null);
 
     expect(screen.queryByRole('button', { name: /remove/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   it('shows a spinner on the row being changed', async () => {
@@ -93,32 +124,34 @@ describe('OfficeMembersDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
     expect(within(row('Bea')).queryByRole('button')).not.toBeInTheDocument();
+    expect(roleFor('Bea')).toBeDisabled();
 
     finish();
     await waitFor(() =>
       expect(
-        within(row('Bea')).getByRole('button', { name: 'Make admin: Bea' }),
+        within(row('Bea')).getByRole('button', { name: 'Remove Bea from the office' }),
       ).toBeInTheDocument(),
     );
+    expect(roleFor('Bea')).toBeEnabled();
   });
 
   it('keeps each row busy until its own change finishes', async () => {
     const user = userEvent.setup();
-    const { removeHandler, setAdminHandler } = await open('owner');
+    const { removeHandler, setRoleHandler } = await open('owner');
     let finishRemove!: () => void;
-    let finishPromote!: () => void;
+    let finishRole!: () => void;
     removeHandler.mockReturnValue(new Promise<void>((resolve) => (finishRemove = resolve)));
-    setAdminHandler.mockReturnValue(new Promise<void>((resolve) => (finishPromote = resolve)));
+    setRoleHandler.mockReturnValue(new Promise<void>((resolve) => (finishRole = resolve)));
 
     await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
-    await user.click(screen.getByRole('button', { name: 'Remove admin role from Ada' }));
+    await user.selectOptions(roleFor('Ada') as HTMLSelectElement, 'member');
     expect(within(row('Bea')).queryByRole('button')).not.toBeInTheDocument();
     expect(within(row('Ada')).queryByRole('button')).not.toBeInTheDocument();
 
-    finishPromote();
+    finishRole();
     await waitFor(() =>
       expect(
-        within(row('Ada')).getByRole('button', { name: 'Remove admin role from Ada' }),
+        within(row('Ada')).getByRole('button', { name: 'Remove Ada from the office' }),
       ).toBeInTheDocument(),
     );
     expect(within(row('Bea')).queryByRole('button')).not.toBeInTheDocument();
@@ -126,7 +159,7 @@ describe('OfficeMembersDialog', () => {
     finishRemove();
     await waitFor(() =>
       expect(
-        within(row('Bea')).getByRole('button', { name: 'Make admin: Bea' }),
+        within(row('Bea')).getByRole('button', { name: 'Remove Bea from the office' }),
       ).toBeInTheDocument(),
     );
   });

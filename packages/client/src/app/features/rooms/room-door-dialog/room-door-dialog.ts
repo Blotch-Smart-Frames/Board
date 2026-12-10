@@ -13,7 +13,7 @@ import { MAX_DISPLAY_KEYS, type Room, type RoomDisplayKey } from '../../../share
 /**
  * A room's door: keys for displays that show its schedule (a Blotch frame's
  * Board Room widget, say), and the QR code people scan to book it or check in.
- * For office admins. Opened with `open()`.
+ * For office admins and room managers. Opened with `open()`.
  */
 @Component({
   selector: 'app-room-door-dialog',

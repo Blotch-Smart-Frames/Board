@@ -109,6 +109,15 @@ describe('offices: create', () => {
     await assertFails(setDoc(officeRef('alice', 'studio'), { ...newOffice, adminIds: ['alice'] }));
   });
 
+  it('refuses an office that starts with room managers', async () => {
+    await assertSucceeds(
+      setDoc(officeRef('alice', 'studio'), { ...newOffice, roomManagerIds: [] }),
+    );
+    await assertFails(
+      setDoc(officeRef('alice', 'other'), { ...newOffice, roomManagerIds: ['alice'] }),
+    );
+  });
+
   it('refuses an empty name or an unknown field', async () => {
     await assertFails(setDoc(officeRef('alice', 'studio'), { ...newOffice, name: '' }));
     await assertFails(setDoc(officeRef('alice', 'studio'), { ...newOffice, google: null }));
@@ -235,6 +244,76 @@ describe('offices: update', () => {
   });
 });
 
+describe('offices: room managers', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'offices', OFFICE_ID), {
+        memberIds: ['owner', 'admin', 'member', 'manager'],
+        roomManagerIds: ['manager'],
+      });
+    });
+  });
+
+  it('lets the owner and admins make someone a room manager, and take it away', async () => {
+    await assertSucceeds(updateDoc(officeRef('admin'), { roomManagerIds: ['manager', 'member'] }));
+    await assertSucceeds(updateDoc(officeRef('owner'), { roomManagerIds: [] }));
+  });
+
+  it('refuses members and room managers choosing room managers', async () => {
+    await assertFails(updateDoc(officeRef('member'), { roomManagerIds: ['manager', 'member'] }));
+    await assertFails(updateDoc(officeRef('manager'), { roomManagerIds: ['manager', 'member'] }));
+    await assertFails(updateDoc(officeRef('manager'), { roomManagerIds: [] }));
+  });
+
+  it('keeps room managers to members who are neither the owner nor an admin', async () => {
+    await assertFails(updateDoc(officeRef('owner'), { roomManagerIds: ['manager', 'stranger'] }));
+    await assertFails(updateDoc(officeRef('owner'), { roomManagerIds: ['manager', 'admin'] }));
+    await assertFails(updateDoc(officeRef('owner'), { roomManagerIds: ['manager', 'owner'] }));
+    await assertFails(updateDoc(officeRef('owner'), { roomManagerIds: ['manager', 'manager'] }));
+  });
+
+  it('lets the owner make a room manager an admin in one change', async () => {
+    await assertFails(updateDoc(officeRef('owner'), { adminIds: ['admin', 'manager'] }));
+    await assertSucceeds(
+      updateDoc(officeRef('owner'), { adminIds: ['admin', 'manager'], roomManagerIds: [] }),
+    );
+  });
+
+  it("doesn't let a room manager change the office itself", async () => {
+    await assertFails(updateDoc(officeRef('manager'), { name: 'Rooms HQ' }));
+    await assertFails(
+      updateDoc(officeRef('manager'), {
+        memberIds: ['owner', 'admin', 'member', 'manager', 'new'],
+      }),
+    );
+    await assertFails(updateDoc(officeRef('manager'), { adminIds: ['admin', 'manager'] }));
+  });
+
+  it('lets a room manager leave, dropping the role too', async () => {
+    const memberIds = ['owner', 'admin', 'member'];
+    await assertFails(updateDoc(officeRef('manager'), { memberIds }));
+    await assertSucceeds(updateDoc(officeRef('manager'), { memberIds, roomManagerIds: [] }));
+  });
+
+  it('lets an admin remove a room manager from the office', async () => {
+    await assertSucceeds(
+      updateDoc(officeRef('admin'), {
+        memberIds: ['owner', 'admin', 'member'],
+        roomManagerIds: [],
+      }),
+    );
+  });
+
+  it('lets a member leave an office that has never had a room manager', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'offices', OFFICE_ID), office);
+    });
+    await assertSucceeds(
+      updateDoc(officeRef('member'), { memberIds: ['owner', 'admin'], roomManagerIds: [] }),
+    );
+  });
+});
+
 describe('offices: delete', () => {
   function deleteWithTombstone(uid: string, tombstone: Record<string, unknown> = {}) {
     const firestore = db(uid);
@@ -307,6 +386,34 @@ describe('rooms', () => {
     await assertFails(updateDoc(roomRef('admin'), { capacity: 20 }));
   });
 
+  describe('room managers', () => {
+    const managing = (memberIds: string[]) =>
+      env.withSecurityRulesDisabled(async (context) => {
+        await updateDoc(doc(context.firestore(), 'offices', OFFICE_ID), {
+          memberIds,
+          roomManagerIds: ['manager'],
+        });
+      });
+
+    it('lets room managers create, edit and delete rooms', async () => {
+      await managing(['owner', 'admin', 'member', 'manager']);
+      await assertSucceeds(setDoc(roomRef('manager', 'focus'), { ...room, name: 'Focus room' }));
+      await assertSucceeds(updateDoc(roomRef('manager', 'focus'), { capacity: 2 }));
+      await assertSucceeds(deleteDoc(roomRef('manager', 'focus')));
+    });
+
+    it('refuses a room manager who is no longer a member', async () => {
+      await managing(['owner', 'admin', 'member']);
+      await assertFails(updateDoc(roomRef('manager'), { capacity: 20 }));
+      await assertFails(deleteDoc(roomRef('manager')));
+    });
+  });
+
+  it('accepts the newer built-in facilities', async () => {
+    const amenities = ['projector', 'speakerphone', 'screen-sharing', 'air-conditioning'];
+    await assertSucceeds(updateDoc(roomRef('admin'), { amenities }));
+  });
+
   it('validates room fields', async () => {
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, capacity: 0 }));
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, capacity: 2.5 }));
@@ -323,11 +430,6 @@ describe('rooms', () => {
         checkIn: { ...room.checkIn, releaseAfterMinutes: 0 },
       }),
     );
-  });
-
-  it('accepts the newer built-in facilities', async () => {
-    const amenities = ['projector', 'speakerphone', 'screen-sharing', 'air-conditioning'];
-    await assertSucceeds(updateDoc(roomRef('admin'), { amenities }));
   });
 
   it('keeps server-managed fields out of client writes', async () => {

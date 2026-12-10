@@ -162,7 +162,7 @@ Adds a label to a board, so tasks can be labelled with it.
 
 ### `list_offices`
 
-The offices whose rooms the user can see and book, with each one's time zone and the user's role.
+The offices whose rooms the user can see and book, with each one's time zone and the user's role: `owner`, `admin`, `roomManager` or `member`.
 
 ### `list_rooms`
 

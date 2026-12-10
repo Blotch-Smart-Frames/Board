@@ -232,6 +232,16 @@ describe("roomsBooking", () => {
       expect(booking("b3")).toMatchObject({ status: "cancelled" });
     });
 
+    it("doesn't let room managers cancel other people's bookings", async () => {
+      db.seed(OFFICE, { ...db.read(OFFICE), roomManagerIds: ["u-bob"] });
+      seedBooking("b1");
+      await expectError(
+        call(as("u-bob", cancel)),
+        "permission-denied",
+        "Only the person who booked the room, or an office admin, can change this booking.",
+      );
+    });
+
     it("refuses missing, finished and started bookings", async () => {
       await expectError(call(as("u-alice", cancel)), "not-found", "Booking not found.");
       seedBooking("b1", { status: "released" });

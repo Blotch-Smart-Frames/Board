@@ -36,7 +36,10 @@ import { suggestedSlot } from '../data/room-time';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
 import { OfficeGoogleDialog } from '../office-google-dialog/office-google-dialog';
-import { OfficeMembersDialog } from '../office-members-dialog/office-members-dialog';
+import {
+  OfficeMembersDialog,
+  type AssignableRole,
+} from '../office-members-dialog/office-members-dialog';
 import { RoomCard } from '../room-card/room-card';
 import { RoomDoorDialog } from '../room-door-dialog/room-door-dialog';
 import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
@@ -51,7 +54,10 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
   error: "Couldn't connect the Google account. Please try again.",
 };
 
-/** One office: its rooms, and (for admins) managing rooms, members and settings. */
+/**
+ * One office and its rooms. Admins and room managers also set up rooms;
+ * admins manage members and settings.
+ */
 @Component({
   selector: 'app-office-view',
   imports: [
@@ -96,10 +102,14 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
               <ng-icon name="lucideSettings" class="mr-2" />
               Settings
             </button>
-            <button hlmBtn variant="outline" type="button" (click)="googleDialog.open()">
-              <ng-icon name="lucideCalendar" class="mr-2" />
-              Google Calendar
-            </button>
+          }
+          @if (store.canManageRooms()) {
+            @if (store.canManage() || office.google) {
+              <button hlmBtn variant="outline" type="button" (click)="googleDialog.open()">
+                <ng-icon name="lucideCalendar" class="mr-2" />
+                Google Calendar
+              </button>
+            }
             <button hlmBtn type="button" (click)="openNewRoom()">
               <ng-icon name="lucidePlus" class="mr-2" />
               Add room
@@ -150,10 +160,10 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
               </hlm-empty-media>
               <div hlmEmptyTitle>No rooms yet</div>
               <div hlmEmptyDescription>
-                @if (store.canManage()) {
+                @if (store.canManageRooms()) {
                   Add the meeting rooms in this office so people can see when they're free.
                 } @else {
-                  An admin hasn't added any meeting rooms to this office yet.
+                  No one has added any meeting rooms to this office yet.
                 }
               </div>
             </hlm-empty-header>
@@ -166,7 +176,7 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
                   [room]="room"
                   [officeId]="office.id"
                   [status]="store.roomStatuses().get(room.id)"
-                  [canManage]="store.canManage()"
+                  [canManage]="store.canManageRooms()"
                   (book)="openBooking(room)"
                   (door)="openDoor(room)"
                   (edit)="openEditRoom(room)"
@@ -210,6 +220,7 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
       [officeId]="store.officeId()"
       [google]="store.office()?.google"
       [rooms]="store.rooms()"
+      [canConnect]="store.canManage()"
     />
     <app-booking-dialog
       #bookingDialog
@@ -224,7 +235,7 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
       [currentUserId]="store.currentUserId()"
       [inviteHandler]="inviteMember"
       [removeHandler]="removeMember"
-      [setAdminHandler]="setAdmin"
+      [setRoleHandler]="setRole"
     />
   `,
 })
@@ -334,8 +345,8 @@ export class OfficeView {
   protected readonly removeMember = (userId: string): Promise<void> =>
     this.store.removeMember(userId);
 
-  protected readonly setAdmin = (userId: string, isAdmin: boolean): Promise<void> =>
-    this.store.setAdmin(userId, isAdmin);
+  protected readonly setRole = (userId: string, role: AssignableRole): Promise<void> =>
+    this.store.setRole(userId, role);
 
   protected async deleteRoom(room: Room): Promise<void> {
     try {

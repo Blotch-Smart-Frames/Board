@@ -214,7 +214,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "List offices",
       description:
-        "List the offices whose meeting rooms the signed-in user can see and book, with their time zones and the user's role.",
+        "List the offices whose meeting rooms the signed-in user can see and book, with their time zones and the user's role: owner, admin, roomManager (sets up rooms) or member.",
       annotations: READ_ONLY,
     },
     () =>

@@ -55,7 +55,7 @@ async function open(
   google: OfficeGoogleConnection | null = connected,
   rooms: Room[] = ROOMS,
   admin = adminService(),
-  { settle = true } = {},
+  { settle = true, canConnect = true } = {},
 ) {
   const assign = vi.fn();
   // Only the dialog's `location` is faked; everything else is the real document.
@@ -67,7 +67,7 @@ async function open(
     },
   });
   const view = await render(OfficeGoogleDialog, {
-    inputs: { officeId: 'hq', google, rooms },
+    inputs: { officeId: 'hq', google, rooms, canConnect },
     providers: [{ provide: RoomsAdminService, useValue: admin }],
     componentProviders: [{ provide: DOCUMENT, useValue: fakeDocument }],
   });
@@ -278,6 +278,35 @@ describe('OfficeGoogleDialog', () => {
 
       await user.click(screen.getByRole('button', { name: 'Connect again' }));
       await waitFor(() => expect(assign).toHaveBeenCalled());
+    });
+  });
+
+  describe('for a room manager', () => {
+    const asManager = { canConnect: false };
+
+    it('links rooms to calendars without offering to disconnect the account', async () => {
+      await open(connected, ROOMS, adminService(), asManager);
+
+      expect(await screen.findByLabelText('Huddle')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /disconnect/i })).not.toBeInTheDocument();
+    });
+
+    it('says an admin connects the account', async () => {
+      await open(null, ROOMS, adminService(), asManager);
+
+      expect(screen.getByText(/An office admin can connect one/)).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Connect Google account' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('asks an admin to connect the account again when Google stopped accepting it', async () => {
+      await open({ ...connected, status: 'reauth_required' }, ROOMS, adminService(), asManager);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Ask an office admin to connect the account again.',
+      );
+      expect(screen.queryByRole('button', { name: 'Connect again' })).not.toBeInTheDocument();
     });
   });
 

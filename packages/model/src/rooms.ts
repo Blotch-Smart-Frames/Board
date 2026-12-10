@@ -13,10 +13,20 @@ import type { FirestoreTimestamp } from './index';
 /**
  * A member's role in an office.
  * - `owner`: everything an admin can do, plus deleting the office and choosing admins.
- * - `admin`: manages rooms and members.
+ * - `admin`: runs the office: its members, settings and Google account, its
+ *   rooms, and everyone's bookings.
+ * - `roomManager`: sets up rooms (their details, door displays and calendars),
+ *   but not members or the office itself.
  * - `member`: sees the rooms and books them.
  */
-export type OfficeRole = 'owner' | 'admin' | 'member';
+export type OfficeRole = 'owner' | 'admin' | 'roomManager' | 'member';
+
+export const OFFICE_ROLE_LABELS: Record<OfficeRole, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  roomManager: 'Room manager',
+  member: 'Member',
+};
 
 export type Office = {
   id: string;
@@ -26,6 +36,11 @@ export type Office = {
   memberIds: string[];
   /** Members who can manage the office. The owner is always an admin and is not listed. */
   adminIds: string[];
+  /**
+   * Members who set up rooms without running the office. Never an admin or
+   * the owner. Absent until someone is first made a room manager.
+   */
+  roomManagerIds?: string[];
   /** IANA time zone, e.g. `Europe/London`. Room schedules and day views use it. */
   timeZone: string;
   /** The Google account whose calendars the rooms use. Written by the functions. */
@@ -218,23 +233,29 @@ export const DEFAULT_ROOM_WALK_UP: RoomWalkUpPolicy = {
   maxMinutes: 60,
 };
 
+type OfficeAccess = Pick<Office, 'ownerId' | 'memberIds' | 'adminIds' | 'roomManagerIds'>;
+
 /** The role `uid` holds in `office`, or `null` when they don't belong to it. */
-export function officeRoleOf(
-  office: Pick<Office, 'ownerId' | 'memberIds' | 'adminIds'>,
-  uid: string,
-): OfficeRole | null {
+export function officeRoleOf(office: OfficeAccess, uid: string): OfficeRole | null {
   if (office.ownerId === uid) return 'owner';
   if (!office.memberIds.includes(uid)) return null;
-  return office.adminIds.includes(uid) ? 'admin' : 'member';
+  if (office.adminIds.includes(uid)) return 'admin';
+  return office.roomManagerIds?.includes(uid) ? 'roomManager' : 'member';
 }
 
-/** Whether `uid` can manage the office's rooms and members. */
-export function canManageOffice(
-  office: Pick<Office, 'ownerId' | 'memberIds' | 'adminIds'>,
-  uid: string,
-): boolean {
+/**
+ * Whether `uid` runs the office: its members, settings and Google account,
+ * and everyone's bookings.
+ */
+export function canManageOffice(office: OfficeAccess, uid: string): boolean {
   const role = officeRoleOf(office, uid);
   return role === 'owner' || role === 'admin';
+}
+
+/** Whether `uid` can set up the office's rooms. */
+export function canManageRooms(office: OfficeAccess, uid: string): boolean {
+  const role = officeRoleOf(office, uid);
+  return role === 'owner' || role === 'admin' || role === 'roomManager';
 }
 
 // --- Bookings ---------------------------------------------------------------

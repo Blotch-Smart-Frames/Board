@@ -53,7 +53,7 @@ function makeOfficeService() {
     deleteOffice: vi.fn().mockResolvedValue(undefined),
     addMember: vi.fn().mockResolvedValue(undefined),
     removeMember: vi.fn().mockResolvedValue(undefined),
-    setAdmin: vi.fn().mockResolvedValue(undefined),
+    setRole: vi.fn().mockResolvedValue(undefined),
     createRoom: vi.fn().mockResolvedValue('room-new'),
     updateRoom: vi.fn().mockResolvedValue(undefined),
     deleteRoom: vi.fn().mockResolvedValue(undefined),
@@ -154,9 +154,24 @@ describe('OfficeStore', () => {
     user.set({ uid: 'member' });
     expect(store.role()).toBe('member');
     expect(store.canManage()).toBe(false);
+    expect(store.canManageRooms()).toBe(false);
 
     user.set(null);
     expect(store.role()).toBeNull();
+  });
+
+  it('lets room managers set up rooms without running the office', () => {
+    const store = setUp();
+    emitOffice({ ...office, roomManagerIds: ['zed'] });
+    expect(store.canManageRooms()).toBe(true);
+
+    user.set({ uid: 'zed' });
+    expect(store.role()).toBe('roomManager');
+    expect(store.canManage()).toBe(false);
+    expect(store.canManageRooms()).toBe(true);
+
+    user.set({ uid: 'admin' });
+    expect(store.canManageRooms()).toBe(true);
   });
 
   it('lists members by role, then name, with profile fallbacks', async () => {
@@ -183,6 +198,23 @@ describe('OfficeStore', () => {
         photoURL: null,
         role: 'member',
       },
+    ]);
+  });
+
+  it('lists room managers after admins', async () => {
+    const store = setUp();
+    emitOffice({
+      ...office,
+      memberIds: ['owner', 'admin', 'member', 'zed'],
+      roomManagerIds: ['zed'],
+    });
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(store.members().map(({ id, role }) => [id, role])).toEqual([
+      ['owner', 'owner'],
+      ['admin', 'admin'],
+      ['zed', 'roomManager'],
+      ['member', 'member'],
     ]);
   });
 
@@ -274,16 +306,16 @@ describe('OfficeStore', () => {
     );
   });
 
-  it('removes members, changes admins and leaves', async () => {
+  it('removes members, changes roles and leaves', async () => {
     const store = setUp();
 
     await store.removeMember('member');
-    await store.setAdmin('member', true);
+    await store.setRole('member', 'roomManager');
     user.set({ uid: 'admin' });
     await store.leaveOffice();
 
     expect(officeService.removeMember).toHaveBeenCalledWith('hq', 'member');
-    expect(officeService.setAdmin).toHaveBeenCalledWith('hq', 'member', true);
+    expect(officeService.setRole).toHaveBeenCalledWith('hq', 'member', 'roomManager');
     expect(officeService.removeMember).toHaveBeenCalledWith('hq', 'admin');
   });
 

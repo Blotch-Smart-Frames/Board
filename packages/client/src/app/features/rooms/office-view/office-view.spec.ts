@@ -51,7 +51,8 @@ function makeStore(role: OfficeRole = 'owner') {
     officeId: signal<string | null>('hq'),
     rooms: signal<Room[] | undefined>([room]),
     role: signal<OfficeRole | null>(role),
-    canManage: signal(role !== 'member'),
+    canManage: signal(role === 'owner' || role === 'admin'),
+    canManageRooms: signal(role !== 'member'),
     members: signal(members),
     currentUserId: signal<string | null>(role),
     timeZone: signal('Europe/London'),
@@ -68,7 +69,7 @@ function makeStore(role: OfficeRole = 'owner') {
     leaveOffice: vi.fn().mockResolvedValue(undefined),
     inviteByEmail: vi.fn().mockResolvedValue('Added new@example.com to the office'),
     removeMember: vi.fn().mockResolvedValue(undefined),
-    setAdmin: vi.fn().mockResolvedValue(undefined),
+    setRole: vi.fn().mockResolvedValue(undefined),
     createRoom: vi.fn().mockResolvedValue(undefined),
     updateRoom: vi.fn().mockResolvedValue(undefined),
     deleteRoom: vi.fn().mockResolvedValue(undefined),
@@ -183,12 +184,12 @@ describe('OfficeView', () => {
     expect(screen.getByText(/Add the meeting rooms in this office/)).toBeInTheDocument();
   });
 
-  it("tells members an admin hasn't added rooms yet", async () => {
+  it('tells members no one has added rooms yet', async () => {
     const store = makeStore('member');
     store.rooms.set([]);
     await setUp(store);
 
-    expect(screen.getByText(/An admin hasn't added any meeting rooms/)).toBeInTheDocument();
+    expect(screen.getByText(/No one has added any meeting rooms/)).toBeInTheDocument();
   });
 
   it('adds a room', async () => {
@@ -269,11 +270,14 @@ describe('OfficeView', () => {
     const { store } = await setUp();
 
     await user.click(screen.getByRole('button', { name: 'Members (2)' }));
-    await user.click(await screen.findByRole('button', { name: 'Make admin: Bea' }));
+    await user.selectOptions(
+      await screen.findByRole('combobox', { name: 'Role for Bea' }),
+      'roomManager',
+    );
     await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
     await user.type(screen.getByLabelText('Invite by email'), 'new@example.com{Enter}');
 
-    expect(store.setAdmin).toHaveBeenCalledWith('member', true);
+    expect(store.setRole).toHaveBeenCalledWith('member', 'roomManager');
     expect(store.removeMember).toHaveBeenCalledWith('member');
     expect(store.inviteByEmail).toHaveBeenCalledWith('new@example.com');
   });
@@ -297,6 +301,17 @@ describe('OfficeView', () => {
       expect(toast.error).toHaveBeenCalledWith(`Couldn't delete "HQ". Please try again.`),
     );
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('lets room managers set up rooms, but not run the office', async () => {
+    await setUp(makeStore('roomManager'));
+
+    expect(screen.getByRole('button', { name: 'Add room' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Boardroom' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Door display for Boardroom' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Google Calendar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hold to leave' })).toBeInTheDocument();
   });
 
   it('gives members a read-only view they can leave', async () => {
@@ -347,6 +362,21 @@ describe('OfficeView', () => {
     it("doesn't offer them to members", async () => {
       await setUp(makeStore('member'));
       expect(screen.queryByRole('button', { name: 'Google Calendar' })).not.toBeInTheDocument();
+    });
+
+    it("lets room managers link rooms once there's an account, but not connect one", async () => {
+      const user = userEvent.setup();
+      const store = makeStore('roomManager');
+      store.office.set({
+        ...office,
+        google: { email: 'rooms@example.com', status: 'connected' },
+      } as unknown as Office);
+      await setUp(store);
+
+      await user.click(screen.getByRole('button', { name: 'Google Calendar' }));
+
+      expect(await screen.findByText('rooms@example.com')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /disconnect/i })).not.toBeInTheDocument();
     });
 
     /** Opens the office the way Google returns an admin to it. */

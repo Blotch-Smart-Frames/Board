@@ -13,6 +13,7 @@ import {
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import {
   type CreateOfficeInput,
+  type OfficeRole,
   type RoomSettingsInput,
   type UpdateOfficeInput,
   type UpdateRoomInput,
@@ -20,8 +21,9 @@ import {
 
 /**
  * Firestore writes for offices and their rooms. What each person may change is
- * enforced by firestore.rules: admins manage rooms and members, only the owner
- * chooses admins or deletes the office, and members can leave.
+ * enforced by firestore.rules: admins manage members and the office, admins
+ * and room managers set up rooms, only the owner chooses admins or deletes the
+ * office, and members can leave.
  */
 @Service()
 export class OfficeService {
@@ -73,18 +75,28 @@ export class OfficeService {
     });
   }
 
-  /** Removes someone from the office, admin role included. Also how a member leaves. */
+  /** Removes someone from the office, and any role they had. Also how a member leaves. */
   async removeMember(officeId: string, userId: string): Promise<void> {
     await updateDoc(this.officeRef(officeId), {
       memberIds: arrayRemove(userId),
       adminIds: arrayRemove(userId),
+      roomManagerIds: arrayRemove(userId),
       updatedAt: serverTimestamp(),
     });
   }
 
-  async setAdmin(officeId: string, userId: string, isAdmin: boolean): Promise<void> {
+  /**
+   * Gives a member a role, taking away the one they had in the same write: the
+   * rules hold that no one is both an admin and a room manager.
+   */
+  async setRole(
+    officeId: string,
+    userId: string,
+    role: Exclude<OfficeRole, 'owner'>,
+  ): Promise<void> {
     await updateDoc(this.officeRef(officeId), {
-      adminIds: isAdmin ? arrayUnion(userId) : arrayRemove(userId),
+      adminIds: role === 'admin' ? arrayUnion(userId) : arrayRemove(userId),
+      roomManagerIds: role === 'roomManager' ? arrayUnion(userId) : arrayRemove(userId),
       updatedAt: serverTimestamp(),
     });
   }

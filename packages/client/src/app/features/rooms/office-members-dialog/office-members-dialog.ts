@@ -1,26 +1,25 @@
 import { Component, computed, input, signal, viewChild } from '@angular/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucideShieldCheck, lucideShieldOff, lucideUserMinus } from '@ng-icons/lucide';
+import { lucideUserMinus } from '@ng-icons/lucide';
 import { HlmAlert, HlmAlertDescription } from '@spartan-ng/helm/alert';
 import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { UserAvatar } from '../../../shared/components/user-avatar/user-avatar';
 import { ShareInviteForm } from '../../collaboration/board-settings-dialog/share-invite-form/share-invite-form';
-import type { OfficeRole } from '../../../shared/types/board';
+import { OFFICE_ROLE_LABELS, type OfficeRole } from '../../../shared/types/board';
 import type { OfficeMember } from '../data/office.store';
 
-const ROLE_LABELS: Record<OfficeRole, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-};
+/** A role someone can be given: there's only ever one owner. */
+export type AssignableRole = Exclude<OfficeRole, 'owner'>;
 
 /**
- * Who's in an office, and (for admins) adding and removing people. Only the
- * owner can make someone an admin; admins can remove members but not other
- * admins. firestore.rules enforces the same.
+ * Who's in an office, and (for admins) adding and removing people and
+ * choosing their roles. Only the owner makes someone an admin; admins make
+ * members room managers and back, and remove either, but not other admins.
+ * firestore.rules enforces the same.
  */
 @Component({
   selector: 'app-office-members-dialog',
@@ -30,22 +29,21 @@ const ROLE_LABELS: Record<OfficeRole, string> = {
     HlmBadge,
     HlmButton,
     HlmDialogImports,
+    HlmInput,
     HlmSpinner,
     NgIcon,
     ShareInviteForm,
     UserAvatar,
   ],
-  providers: [provideIcons({ lucideShieldCheck, lucideShieldOff, lucideUserMinus })],
+  providers: [provideIcons({ lucideUserMinus })],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="sm:max-w-md">
         <hlm-dialog-header>
           <h3 hlmDialogTitle>Members</h3>
           <p hlmDialogDescription>
-            Members can see this office's rooms and book them.
-            @if (canManage()) {
-              Admins can also manage rooms and members.
-            }
+            Members can see this office's rooms and book them. Room managers also set up rooms.
+            Admins also manage members, the office's settings and everyone's bookings.
           </p>
         </hlm-dialog-header>
 
@@ -82,32 +80,31 @@ const ROLE_LABELS: Record<OfficeRole, string> = {
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2">
                     <span class="truncate text-sm font-medium">{{ member.name }}</span>
-                    @if (member.role !== 'member') {
+                    @if (member.role !== 'member' && roleChoices(member).length === 0) {
                       <span hlmBadge variant="secondary">{{ roleLabels[member.role] }}</span>
                     }
                   </div>
                   <p class="text-muted-foreground truncate text-xs">{{ member.email }}</p>
                 </div>
+                @let choices = roleChoices(member);
+                @if (choices.length > 0) {
+                  <select
+                    hlmInput
+                    class="h-8 w-36 shrink-0 py-0 text-sm"
+                    [attr.aria-label]="'Role for ' + member.name"
+                    [disabled]="busyIds().has(member.id)"
+                    (change)="changeRole(member, $event)"
+                  >
+                    @for (choice of choices; track choice) {
+                      <option [value]="choice" [selected]="member.role === choice">
+                        {{ roleLabels[choice] }}
+                      </option>
+                    }
+                  </select>
+                }
                 @if (busyIds().has(member.id)) {
                   <hlm-spinner class="size-4" />
                 } @else {
-                  @if (canChangeRole(member)) {
-                    <button
-                      hlmBtn
-                      variant="ghost"
-                      size="icon"
-                      type="button"
-                      [attr.aria-label]="
-                        (member.role === 'admin' ? 'Remove admin role from ' : 'Make admin: ') +
-                        member.name
-                      "
-                      (click)="toggleAdmin(member)"
-                    >
-                      <ng-icon
-                        [name]="member.role === 'admin' ? 'lucideShieldOff' : 'lucideShieldCheck'"
-                      />
-                    </button>
-                  }
                   @if (canRemove(member)) {
                     <button
                       hlmBtn
@@ -140,11 +137,12 @@ export class OfficeMembersDialog {
   readonly currentUserId = input.required<string | null>();
   readonly inviteHandler = input.required<(email: string) => Promise<string>>();
   readonly removeHandler = input.required<(userId: string) => Promise<void>>();
-  readonly setAdminHandler = input.required<(userId: string, isAdmin: boolean) => Promise<void>>();
+  readonly setRoleHandler =
+    input.required<(userId: string, role: AssignableRole) => Promise<void>>();
 
   private readonly dialog = viewChild.required<HlmDialog>('dialog');
 
-  protected readonly roleLabels = ROLE_LABELS;
+  protected readonly roleLabels = OFFICE_ROLE_LABELS;
   protected readonly canManage = computed(() => this.role() === 'owner' || this.role() === 'admin');
   /** Members with a change still running; each row waits only for its own. */
   protected readonly busyIds = signal<ReadonlySet<string>>(new Set());
@@ -162,18 +160,22 @@ export class OfficeMembersDialog {
     this.dialog().close(undefined);
   }
 
-  protected canChangeRole(member: OfficeMember): boolean {
-    return this.role() === 'owner' && member.role !== 'owner';
+  /** The roles you can give `member`: none for yourself, the owner, or an admin unless you're the owner. */
+  protected roleChoices(member: OfficeMember): AssignableRole[] {
+    if (member.id === this.currentUserId() || member.role === 'owner') return [];
+    if (this.role() === 'owner') return ['admin', 'roomManager', 'member'];
+    return this.role() === 'admin' && member.role !== 'admin' ? ['roomManager', 'member'] : [];
   }
 
   protected canRemove(member: OfficeMember): boolean {
     if (member.id === this.currentUserId()) return false;
     if (this.role() === 'owner') return member.role !== 'owner';
-    return this.role() === 'admin' && member.role === 'member';
+    return this.role() === 'admin' && member.role !== 'owner' && member.role !== 'admin';
   }
 
-  protected toggleAdmin(member: OfficeMember): Promise<void> {
-    return this.run(member, () => this.setAdminHandler()(member.id, member.role !== 'admin'));
+  protected changeRole(member: OfficeMember, event: Event): Promise<void> {
+    const role = (event.target as HTMLSelectElement).value as AssignableRole;
+    return this.run(member, () => this.setRoleHandler()(member.id, role));
   }
 
   protected remove(member: OfficeMember): Promise<void> {

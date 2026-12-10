@@ -49,7 +49,7 @@ export type OfficeMember = {
   role: OfficeRole;
 };
 
-const ROLE_RANK: Record<OfficeRole, number> = { owner: 0, admin: 1, member: 2 };
+const ROLE_RANK: Record<OfficeRole, number> = { owner: 0, admin: 1, roomManager: 2, member: 3 };
 
 /**
  * Live data for the office on the current route (`rooms/:officeId`): the
@@ -104,7 +104,10 @@ export class OfficeStore {
     return office && userId ? officeRoleOf(office, userId) : null;
   });
 
+  /** Runs the office: its members, settings and Google account, and everyone's bookings. */
   readonly canManage = computed(() => this.role() === 'owner' || this.role() === 'admin');
+  /** Sets up rooms: their details, door displays and calendars. */
+  readonly canManageRooms = computed(() => this.canManage() || this.role() === 'roomManager');
 
   /** Room times are in the office's zone, wherever the person looking is. */
   readonly timeZone = computed(() => this.office()?.timeZone ?? browserTimeZone());
@@ -165,7 +168,7 @@ export class OfficeStore {
     loader: ({ params }) => this.userService.getUsersByIds(params.memberIds),
   });
 
-  /** Everyone in the office: owner first, then admins, then members, by name. */
+  /** Everyone in the office: owner first, then admins, room managers and members, by name. */
   readonly members = computed<OfficeMember[]>(() => {
     const office = this.office();
     if (!office) return [];
@@ -210,8 +213,8 @@ export class OfficeStore {
     return this.officeService.removeMember(this.requireOfficeId(), userId);
   }
 
-  setAdmin(userId: string, isAdmin: boolean): Promise<void> {
-    return this.officeService.setAdmin(this.requireOfficeId(), userId, isAdmin);
+  setRole(userId: string, role: Exclude<OfficeRole, 'owner'>): Promise<void> {
+    return this.officeService.setRole(this.requireOfficeId(), userId, role);
   }
 
   leaveOffice(): Promise<void> {

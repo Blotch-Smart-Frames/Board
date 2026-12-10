@@ -20,7 +20,7 @@ vi.mock('firebase/firestore', () => ({
   deleteDoc: vi.fn(),
   serverTimestamp: vi.fn(() => 'NOW'),
   arrayUnion: vi.fn((value: string) => ({ union: value })),
-  arrayRemove: vi.fn((value: string) => ({ remove: value })),
+  arrayRemove: vi.fn((...values: string[]) => ({ remove: values.join(',') })),
   writeBatch: vi.fn(),
 }));
 
@@ -87,30 +87,41 @@ describe('OfficeService', () => {
     );
   });
 
-  it('removes a member along with any admin role', async () => {
+  it('removes a member along with any role they had', async () => {
     await service.removeMember('office-1', 'u2');
 
     expect(updateDoc).toHaveBeenCalledWith(
       { path: 'offices/office-1' },
-      { memberIds: { remove: 'u2' }, adminIds: { remove: 'u2' }, updatedAt: 'NOW' },
+      {
+        memberIds: { remove: 'u2' },
+        adminIds: { remove: 'u2' },
+        roomManagerIds: { remove: 'u2' },
+        updatedAt: 'NOW',
+      },
     );
   });
 
-  it('grants and revokes the admin role', async () => {
-    await service.setAdmin('office-1', 'u2', true);
-    await service.setAdmin('office-1', 'u2', false);
+  it('gives a member one role at a time', async () => {
+    await service.setRole('office-1', 'u2', 'admin');
+    await service.setRole('office-1', 'u2', 'roomManager');
+    await service.setRole('office-1', 'u2', 'member');
 
-    expect(updateDoc).toHaveBeenNthCalledWith(
-      1,
-      { path: 'offices/office-1' },
-      { adminIds: { union: 'u2' }, updatedAt: 'NOW' },
-    );
-    expect(updateDoc).toHaveBeenNthCalledWith(
-      2,
-      { path: 'offices/office-1' },
-      { adminIds: { remove: 'u2' }, updatedAt: 'NOW' },
-    );
-    expect(arrayRemove).toHaveBeenCalledWith('u2');
+    const office = { path: 'offices/office-1' };
+    expect(updateDoc).toHaveBeenNthCalledWith(1, office, {
+      adminIds: { union: 'u2' },
+      roomManagerIds: { remove: 'u2' },
+      updatedAt: 'NOW',
+    });
+    expect(updateDoc).toHaveBeenNthCalledWith(2, office, {
+      adminIds: { remove: 'u2' },
+      roomManagerIds: { union: 'u2' },
+      updatedAt: 'NOW',
+    });
+    expect(updateDoc).toHaveBeenNthCalledWith(3, office, {
+      adminIds: { remove: 'u2' },
+      roomManagerIds: { remove: 'u2' },
+      updatedAt: 'NOW',
+    });
   });
 
   it('creates a room with its door settings', async () => {

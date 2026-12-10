@@ -4,17 +4,18 @@
 
 Rooms belong to an office: a shared space with its own members, apart from any board, so a company's rooms aren't tied to one project. `list_offices` gives each office's time zone and the user's role in it.
 
-| Role   | Can                                                                                             |
-| ------ | ----------------------------------------------------------------------------------------------- |
-| Member | See the office's rooms and book them.                                                           |
-| Admin  | Also add and change rooms, invite members, make door display keys, and connect Google Calendar. |
-| Owner  | Also choose the admins and delete the office.                                                   |
+| Role         | Can                                                                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Member       | See the office's rooms and book them.                                                                                                                    |
+| Room manager | Also add, change and remove rooms, make door display keys, and link rooms to Google calendars.                                                           |
+| Admin        | Also invite and remove members, choose room managers, change the office's name and time zone, connect Google Calendar, and change or cancel any booking. |
+| Owner        | Also choose the admins and delete the office.                                                                                                            |
 
 Membership is changed in the app, never through the MCP server.
 
 ## Rooms
 
-Each room has a name, a number of seats, where it is, its equipment (`display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`), and these settings, which admins change in the app:
+Each room has a name, a number of seats, where it is, its equipment (`display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`), and these settings, which admins and room managers change in the app:
 
 - **Privacy:** how much of a booking the door display and the room's QR code page show: the meeting's title and who booked it, only who booked it (the default for a new room), or only that the room is busy. People in the office see every booking in the app.
 - **Check-in:** whether people must check in, or the room is given back. Off by default.
@@ -39,7 +40,7 @@ When a room needs check-in, someone checks in to each meeting in the app or from
 
 ## Google Calendar
 
-An office admin connects a Google account to the office in the app, and links each room to a calendar that account can see, such as a Google Workspace room resource.
+An office admin connects a Google account to the office in the app. An admin or room manager then links each room to a calendar that account can see, such as a Google Workspace room resource.
 
 - Meetings booked in Board go onto the room's calendar when the account can make changes to it. A calendar the account can only read (shown as "read only" when linking it) still brings its events into Board, but Board doesn't add meetings to it.
 - Board keeps the calendar from yesterday to 30 days ahead: events added there in Google appear in Board within moments, and Board checks those days again every half hour. An event further ahead comes in once it's within 30 days.

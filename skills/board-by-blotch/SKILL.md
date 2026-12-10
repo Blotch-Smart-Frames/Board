@@ -70,7 +70,7 @@ A due date changed here doesn't move the task's Google Calendar event, if it has
 
 ## Meeting rooms
 
-Rooms belong to offices, which have their own members: an owner, admins and members. Offices and boards are separate.
+Rooms belong to offices, which have their own members: an owner, admins, room managers and members. Offices and boards are separate.
 
 - **Find and book.** `find_free_room` with `start` and `end`, and `capacity` and `amenities` (`display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`) if needed; it lists the smallest suitable rooms first. Then `book_room`. Unless the user named the room, confirm the room and time before booking.
 - **A room's day.** `get_room_schedule`, with `date` as `YYYY-MM-DD` (today when left out). `list_rooms` says whether each room is free right now.
@@ -81,7 +81,7 @@ Check-in, releasing rooms nobody turned up for, privacy and Google Calendar: [me
 
 ## Door displays
 
-A room's door display shows whether it's free now, the meeting on now, the rest of the day, and a QR code for booking or checking in. On a Blotch smart frame it's the Board Room widget, which reads the room with a display key an office admin makes in the room's **Door display** dialog. To build another kind of display on the same API, read [door-displays.md](references/door-displays.md).
+A room's door display shows whether it's free now, the meeting on now, the rest of the day, and a QR code for booking or checking in. On a Blotch smart frame it's the Board Room widget, which reads the room with a display key an office admin or room manager makes in the room's **Door display** dialog. To build another kind of display on the same API, read [door-displays.md](references/door-displays.md).
 
 ## References
 
