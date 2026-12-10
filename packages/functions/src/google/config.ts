@@ -3,7 +3,8 @@ import { defineSecret, defineString } from "firebase-functions/params";
 /**
  * The OAuth client rooms connect Google accounts with. Its authorized
  * redirect URIs must include `<APP_URL>/api/google/oauth/callback`. Empty
- * leaves Google Calendar switched off, so deploying doesn't depend on it.
+ * leaves Google Calendar switched off. Deploys take the value from
+ * `deploy.env`, which holds Board's own client.
  */
 export const GOOGLE_OAUTH_CLIENT_ID = defineString("GOOGLE_OAUTH_CLIENT_ID", {
   default: "",

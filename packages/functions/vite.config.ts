@@ -1,6 +1,27 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { generateDistPackageJson } from "@blotch/vite-plugins";
+
+/**
+ * Ships deploy.env as dist/.env. Firebase reads param values only from a .env
+ * in the functions source directory, which is dist (see firebase.json), and
+ * a non-interactive deploy fails on any param without one, whatever its
+ * default. The build empties dist, so the file has to come from the build.
+ */
+function deployEnv(): Plugin {
+  return {
+    name: "board-deploy-env",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: ".env",
+        source: readFileSync(new URL("./deploy.env", import.meta.url), "utf8"),
+      });
+    },
+  };
+}
 
 // Firebase Functions runtime deps must NOT be bundled — they resolve at deploy time
 // from the generated dist/package.json.
@@ -20,7 +41,7 @@ const runtimeExternals = [
 ];
 
 export default defineConfig({
-  plugins: [generateDistPackageJson()],
+  plugins: [generateDistPackageJson(), deployEnv()],
   build: {
     target: "node22",
     outDir: "dist",
