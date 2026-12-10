@@ -12,7 +12,7 @@ vi.mock("../firebase", () => ({ getDb: vi.fn() }));
 
 import { getDb } from "../firebase";
 import { FRAME_HOOKS } from "../rooms/frame-hooks";
-import type { RoomRef } from "../rooms/ping-queue";
+import type { RoomRef } from "../rooms/room-task-queue";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
 import { pingFrameHooks, runPingFrameHooks } from "./ping-frame-hooks";
 

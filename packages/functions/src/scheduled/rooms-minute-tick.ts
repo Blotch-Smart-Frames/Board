@@ -2,7 +2,7 @@ import { logger } from "firebase-functions/v2";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import { getDb } from "../firebase";
-import { createEnqueuePing, type EnqueuePing } from "../rooms/ping-queue";
+import { createEnqueuePing, type EnqueuePing } from "../rooms/room-task-queue";
 import { roomRef, type BookingDoc } from "../rooms/room-data";
 
 export type MinuteTickDeps = {

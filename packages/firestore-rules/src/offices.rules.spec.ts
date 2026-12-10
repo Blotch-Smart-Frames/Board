@@ -348,7 +348,7 @@ describe('rooms', () => {
 });
 
 describe('server-only collections', () => {
-  it("keeps keys, push addresses, rate limits and Google tokens out of every client's reach", async () => {
+  it("keeps keys, push addresses, rate limits and Google state out of every client's reach", async () => {
     await env.withSecurityRulesDisabled(async (context) => {
       const admin = context.firestore();
       await setDoc(doc(admin, 'roomKeys', 'hash'), { officeId: OFFICE_ID, roomId: 'boardroom' });
@@ -356,6 +356,8 @@ describe('server-only collections', () => {
       await setDoc(doc(admin, 'rateLimits', 'hash'), { count: 1 });
       await setDoc(doc(admin, 'googleConnections', 'hash'), { officeId: OFFICE_ID });
       await setDoc(doc(admin, 'googleOAuthStates', 'hash'), { officeId: OFFICE_ID });
+      await setDoc(doc(admin, 'calendarSync', 'hash'), { officeId: OFFICE_ID });
+      await setDoc(doc(admin, 'calendarChannels', 'hash'), { officeId: OFFICE_ID });
     });
     for (const path of [
       'roomKeys',
@@ -363,6 +365,8 @@ describe('server-only collections', () => {
       'rateLimits',
       'googleConnections',
       'googleOAuthStates',
+      'calendarSync',
+      'calendarChannels',
     ]) {
       await assertFails(getDoc(doc(db('owner'), path, 'hash')));
       await assertFails(getDocs(collection(db('owner'), path)));

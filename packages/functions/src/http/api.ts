@@ -5,6 +5,7 @@ import { getDb } from "../firebase";
 import { GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY, googleOAuthConfig } from "../google/config";
 import { APP_URL, createMcpConfig } from "../mcp/config";
 import { parseHookHosts } from "../rooms/hook-url";
+import { createEnqueueSync } from "../rooms/room-task-queue";
 import { FRAME_HOOK_HOSTS } from "../rooms/params";
 import { DOOR_TOKEN_SECRET } from "../rooms/secrets";
 import { sendWebResponse, toWebRequest } from "./web-adapter";
@@ -35,6 +36,7 @@ export const api = onRequest(
         doorSecret: DOOR_TOKEN_SECRET.value(),
         hookHosts: parseHookHosts(FRAME_HOOK_HOSTS.value()),
         google: googleOAuthConfig(origin),
+        enqueueSync: createEnqueueSync(),
       });
       logger.info("API app initialized");
     }

@@ -206,10 +206,24 @@ function requireOrganizerOrAdmin(actor: UserActor, { booking, role }: Change): v
   }
 }
 
+/**
+ * A meeting synced from Google Calendar is moved or called off there: Board
+ * would only be overruled by the next sync.
+ */
+function requireBoardBooking({ booking }: Change): void {
+  if (booking.source === "google") {
+    throw new RoomsError(
+      "failed-precondition",
+      "This meeting comes from Google Calendar. Change it there.",
+    );
+  }
+}
+
 /** Calls off a booking that hasn't started. */
 export function cancelBooking(deps: BookingDeps, actor: UserActor, ref: BookingRef) {
   return changeBooking(deps, actor, ref, (change) => {
     requireOrganizerOrAdmin(actor, change);
+    requireBoardBooking(change);
     if (change.booking.start.toMillis() <= change.now) {
       throw new RoomsError("failed-precondition", "This meeting has started. End it instead.");
     }
@@ -241,6 +255,7 @@ export function extendBooking(
 ) {
   return changeBooking(deps, actor, ref, async (change) => {
     requireOrganizerOrAdmin(actor, change);
+    requireBoardBooking(change);
     const { booking, room, now, tx } = change;
     const start = booking.start.toMillis();
     const end = booking.end.toMillis();

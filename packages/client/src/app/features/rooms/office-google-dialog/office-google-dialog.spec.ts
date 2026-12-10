@@ -27,6 +27,7 @@ const CALENDARS: GoogleCalendarOption[] = [
     isResource: false,
   },
   { id: 'team@example.com', name: 'Team', access: 'reader', primary: false, isResource: false },
+  { id: 'ops@example.com', name: 'Ops', access: 'writer', primary: false, isResource: false },
 ];
 
 const room = (id: string, name: string, calendar: Room['calendar'] = null) =>
@@ -133,7 +134,8 @@ describe('OfficeGoogleDialog', () => {
         'Boardroom (8) (room)',
         'Rooms (main calendar)',
         'Busy (busy times only)',
-        'Team',
+        'Team (read only)',
+        'Ops',
       ]);
       expect(
         within(boardroom).getByRole('option', { name: 'Busy (busy times only)' }),

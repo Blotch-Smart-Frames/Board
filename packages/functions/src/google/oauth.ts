@@ -9,7 +9,7 @@ import {
 } from "@blotch/model";
 import { hashSecret } from "../oauth/store";
 import { RoomsError } from "../rooms/errors";
-import { officeRef, type OfficeDoc, type RoomDoc } from "../rooms/room-data";
+import { officeRef, type OfficeDoc } from "../rooms/room-data";
 import { createCalendarClient, GoogleApiError } from "./calendar-client";
 import type { GoogleOAuthConfig } from "./config";
 import { decryptToken, encryptToken } from "./token-crypto";
@@ -73,7 +73,22 @@ type TokenResponse = {
 /** Google refused a refresh token: it was revoked, expired, or the password changed. */
 class InvalidGrantError extends Error {}
 
-const connectionRef = (db: Firestore, officeId: string) =>
+const RATE_LIMITED = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
+
+/**
+ * Whether trying again later could work: Google was busy, rationing
+ * requests or briefly down, or the request never got an answer. Not when
+ * the account needs connecting again, or Google refused for good.
+ */
+export function worthRetrying(error: unknown): boolean {
+  if (error instanceof RoomsError) return false;
+  if (error instanceof GoogleApiError) {
+    return error.status === 429 || error.status >= 500 || RATE_LIMITED.has(error.reason ?? "");
+  }
+  return true;
+}
+
+export const connectionRef = (db: Firestore, officeId: string) =>
   db.collection(GOOGLE_CONNECTIONS).doc(officeId);
 const tokenContext = (officeId: string) => `${GOOGLE_CONNECTIONS}/${officeId}`;
 export const googleRedirectUri = (appUrl: string) => `${appUrl}${GOOGLE_CALLBACK_PATH}`;
@@ -194,7 +209,7 @@ async function accountInUse(db: Firestore, email: string): Promise<boolean> {
  * so it only logs what goes wrong: revoking is a courtesy to the account,
  * since Board no longer holds the token.
  */
-async function revokeUnlessShared(deps: RevokeDeps, connection: GoogleConnectionDoc): Promise<void> {
+export async function revokeUnlessShared(deps: RevokeDeps, connection: GoogleConnectionDoc): Promise<void> {
   try {
     if (await accountInUse(deps.db, connection.email)) return;
   } catch (error) {
@@ -380,28 +395,4 @@ export async function forgetGoogleConnection(deps: RevokeDeps, officeId: string)
   await ref.delete();
   await revokeUnlessShared(deps, connection);
   return true;
-}
-
-/**
- * Disconnects the office's Google account: unlinks every room's calendar,
- * clears the office's connection, and revokes Board's access.
- */
-export async function disconnectGoogle(deps: GoogleDeps, officeId: string): Promise<void> {
-  const office = officeRef(deps.db, officeId);
-  const ref = connectionRef(deps.db, officeId);
-  // One transaction, so the credential deleted is the one the office showed:
-  // an account connected at the same moment is either cleared with it or
-  // connected after, never left on the office without its credential.
-  const { connection, unlinked } = await deps.db.runTransaction(async (tx) => {
-    const rooms = await tx.get(office.collection("rooms"));
-    const connection = (await tx.get(ref)).data() as GoogleConnectionDoc | undefined;
-    // An office has tens of rooms, well inside one transaction.
-    const linked = rooms.docs.filter((doc) => (doc.data() as RoomDoc).calendar);
-    for (const room of linked) tx.update(room.ref, { calendar: null });
-    tx.update(office, { google: null });
-    tx.delete(ref);
-    return { connection, unlinked: linked.length };
-  });
-  if (connection) await revokeUnlessShared({ ...deps, tokenKey: deps.config.tokenKey }, connection);
-  logger.info("Google account disconnected", { officeId, unlinked });
 }

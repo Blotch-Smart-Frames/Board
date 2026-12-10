@@ -6,10 +6,12 @@ vi.mock("firebase-functions/v2", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+import { logger } from "firebase-functions/v2";
 import { RoomsError } from "../rooms/errors";
 import { createFakeFirestore } from "../testing/fake-firestore";
-import { GOOGLE_CONNECTIONS, GOOGLE_TOKEN_URL, type GoogleDeps } from "./oauth";
-import { linkRoomCalendar, unlinkRoomCalendar } from "./room-calendar";
+import { CALENDAR_API } from "./calendar-client";
+import { GOOGLE_CONNECTIONS, GOOGLE_REVOKE_URL, GOOGLE_TOKEN_URL, type GoogleDeps } from "./oauth";
+import { disconnectGoogle, linkRoomCalendar, unlinkRoomCalendar } from "./room-calendar";
 import { encryptToken } from "./token-crypto";
 
 const KEY = randomBytes(32).toString("base64");
@@ -127,5 +129,49 @@ describe("unlinkRoomCalendar", () => {
     await expect(unlinkRoomCalendar(deps(), { officeId: "o1", roomId: "gone" })).rejects.toEqual(
       new RoomsError("not-found", "Room not found."),
     );
+  });
+});
+
+describe("disconnectGoogle", () => {
+  const sync = (officeId: string, roomId: string, channel: unknown) => ({
+    officeId,
+    roomId,
+    calendarId: "c1",
+    channel,
+    leaseUntil: 0,
+    dirty: false,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.seed("offices/o1", { name: "HQ", google: { email: "rooms@example.com", status: "connected" } });
+  });
+
+  it("closes the rooms' channels, unlinks them, clears the office's account and revokes it", async () => {
+    db.seed("offices/o1/rooms/r1", { name: "Boardroom", calendar: { id: "c1", name: "C1", access: "writer" } });
+    db.seed("calendarSync/o1__r1", sync("o1", "r1", { id: "ch1", resourceId: "res1", expiration: 1 }));
+    db.seed("calendarSync/o1__r2", sync("o1", "r2", null));
+    db.seed("calendarSync/o2__r9", sync("o2", "r9", null));
+    db.seed("calendarChannels/ch1", { officeId: "o1", roomId: "r1" });
+
+    await disconnectGoogle(deps(), "o1");
+
+    expect(db.read("offices/o1")?.["google"]).toBeNull();
+    expect(db.read("offices/o1/rooms/r1")?.["calendar"]).toBeNull();
+    expect(db.read("offices/o1/rooms/r2")).toEqual({ name: "Huddle" });
+    expect(db.list("calendarSync")).toEqual(["calendarSync/o2__r9"]);
+    expect(db.list("calendarChannels")).toEqual([]);
+    expect(db.list(GOOGLE_CONNECTIONS)).toEqual([]);
+    const urls = fetch.mock.calls.map(([input]) => input.toString());
+    expect(urls).toContain(`${CALENDAR_API}/channels/stop`);
+    expect(urls.at(-1)).toBe(GOOGLE_REVOKE_URL);
+    expect(logger.info).toHaveBeenCalledWith("Google account disconnected", { officeId: "o1", unlinked: 1 });
+  });
+
+  it("tidies up even with no connection left to revoke", async () => {
+    await db.asFirestore().doc(`${GOOGLE_CONNECTIONS}/o1`).delete();
+    await disconnectGoogle(deps(), "o1");
+    expect(db.read("offices/o1")?.["google"]).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

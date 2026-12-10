@@ -16,6 +16,7 @@ vi.mock("firebase-functions/v2/https", () => ({
 }));
 vi.mock("../firebase", () => ({ getDb: vi.fn() }));
 vi.mock("../api/app", () => ({ createApiApp: vi.fn() }));
+vi.mock("firebase-admin/functions", () => ({ getFunctions: () => ({ taskQueue: () => ({ enqueue: vi.fn() }) }) }));
 
 import { createApiApp } from "../api/app";
 import { getDb } from "../firebase";
@@ -52,6 +53,7 @@ describe("api", () => {
         tokenKey: "door-secret",
         appUrl: "https://board.test",
       },
+      enqueueSync: expect.any(Function),
     });
     expect(app.mock.calls.map(([request]) => request.url)).toEqual([
       "https://board.test/api/v1/rooms/display",
