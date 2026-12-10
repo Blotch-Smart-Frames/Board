@@ -361,6 +361,17 @@ describe("roomsWalkUp", () => {
       await expect(status()).resolves.toBeDefined();
     });
 
+    it("doesn't spend a door's changes on links with a bad token", async () => {
+      seedBooking("b1", -10, 20, { source: "walk-up" });
+      for (let i = 0; i < DOOR_CHANGE_LIMIT.limit; i += 1) {
+        await expect(call(request({ action: "extend", bookingId: "b1", token: "made-up" }))).rejects.toMatchObject({
+          code: "permission-denied",
+        });
+      }
+      await call(request({ action: "extend", bookingId: "b1" }));
+      expect(millis(booking("b1")["end"])).toBe(NOW + 35 * MINUTE);
+    });
+
     it("limits requests from one address", async () => {
       for (let i = 0; i < ADDRESS_LIMIT.limit; i += 1) await status();
       await expect(status()).rejects.toMatchObject({ code: "resource-exhausted" });

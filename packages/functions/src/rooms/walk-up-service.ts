@@ -83,6 +83,11 @@ async function openDoor(deps: WalkUpDeps, link: DoorLink): Promise<Door> {
   return { office: officeData, room: roomData, now };
 }
 
+/** Throws unless the door link is current for an existing room. */
+export async function checkDoorLink(deps: WalkUpDeps, link: DoorLink): Promise<void> {
+  await openDoor(deps, link);
+}
+
 const isMember = (office: OfficeDoc, caller: DoorCaller) =>
   caller.user !== null && officeRoleOf(office, caller.user.uid) !== null;
 
