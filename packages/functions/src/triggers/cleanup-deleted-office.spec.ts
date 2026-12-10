@@ -74,7 +74,7 @@ describe("runCleanupDeletedOffice", () => {
     });
   });
 
-  it("deletes the office's display keys, which sit outside it", async () => {
+  it("deletes the office's display keys and push addresses, which sit outside it", async () => {
     const { db, collection, query, batchDelete, commit } = makeDb([
       "roomKeys/a",
       "roomKeys/b",
@@ -83,10 +83,12 @@ describe("runCleanupDeletedOffice", () => {
     await runCleanupDeletedOffice(makeEvent("office-1"), { db });
 
     expect(collection).toHaveBeenCalledWith("roomKeys");
+    expect(collection).toHaveBeenCalledWith("frameHooks");
     expect(query.where).toHaveBeenCalledWith("officeId", "==", "office-1");
     expect(batchDelete).toHaveBeenCalledWith({ path: "roomKeys/a" });
     expect(batchDelete).toHaveBeenCalledWith({ path: "roomKeys/b" });
-    expect(commit).toHaveBeenCalledTimes(1);
+    // One batch for each collection (the stub returns the same documents for both).
+    expect(commit).toHaveBeenCalledTimes(2);
   });
 
   it("propagates errors so the trigger retries", async () => {

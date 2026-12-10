@@ -67,3 +67,21 @@ export function createMemoryRateLimiter({ limit, windowMs }: RateLimit, maxKeys 
     return window.count <= limit;
   };
 }
+
+/**
+ * Remembers keys for `ttlMs`, per instance, to skip repeating a write. Once
+ * it holds `maxKeys` it starts over, so it can't grow without bound.
+ */
+export function createRecentKeys(ttlMs: number, maxKeys = 10_000) {
+  const seen = new Map<string, number>();
+  return {
+    has: (key: string, now: number): boolean => {
+      const at = seen.get(key);
+      return at !== undefined && at + ttlMs > now;
+    },
+    add: (key: string, now: number): void => {
+      if (seen.size >= maxKeys) seen.clear();
+      seen.set(key, now);
+    },
+  };
+}

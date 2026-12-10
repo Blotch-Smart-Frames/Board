@@ -3,6 +3,8 @@ import { onRequest } from "firebase-functions/v2/https";
 import { createApiApp, type ApiApp } from "../api/app";
 import { getDb } from "../firebase";
 import { APP_URL, createMcpConfig } from "../mcp/config";
+import { parseHookHosts } from "../rooms/hook-url";
+import { FRAME_HOOK_HOSTS } from "../rooms/params";
 import { DOOR_TOKEN_SECRET } from "../rooms/secrets";
 import { sendWebResponse, toWebRequest } from "./web-adapter";
 
@@ -21,7 +23,12 @@ export const api = onRequest(
   async (req, res) => {
     if (!app) {
       origin = createMcpConfig(APP_URL.value()).appUrl;
-      app = createApiApp({ db: getDb(), appUrl: origin, doorSecret: DOOR_TOKEN_SECRET.value() });
+      app = createApiApp({
+        db: getDb(),
+        appUrl: origin,
+        doorSecret: DOOR_TOKEN_SECRET.value(),
+        hookHosts: parseHookHosts(FRAME_HOOK_HOSTS.value()),
+      });
       logger.info("API app initialized");
     }
     await sendWebResponse(res, await app(toWebRequest(req, origin)));

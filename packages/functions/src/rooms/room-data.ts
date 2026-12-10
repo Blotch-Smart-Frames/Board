@@ -39,3 +39,23 @@ export async function requireMembership(
   }
   return { office, role };
 }
+
+/**
+ * Deletes a top-level collection's documents for a whole office, or one room
+ * in it, by their `officeId` and `roomId` fields. Returns how many went.
+ */
+export async function deleteRoomScoped(
+  db: Firestore,
+  collection: string,
+  scope: { officeId: string; roomId?: string },
+): Promise<number> {
+  let query = db.collection(collection).where("officeId", "==", scope.officeId);
+  if (scope.roomId) query = query.where("roomId", "==", scope.roomId);
+  const snapshot = await query.get();
+  for (let i = 0; i < snapshot.docs.length; i += 400) {
+    const batch = db.batch();
+    for (const doc of snapshot.docs.slice(i, i + 400)) batch.delete(doc.ref);
+    await batch.commit();
+  }
+  return snapshot.size;
+}

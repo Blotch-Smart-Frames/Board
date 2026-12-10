@@ -7,6 +7,7 @@ import {
 import type { Firestore } from "firebase-admin/firestore";
 import { getDb } from "../firebase";
 import { deleteDisplayKeys } from "../rooms/display-keys";
+import { deleteFrameHooks } from "../rooms/frame-hooks";
 import { bookingsRef } from "../rooms/room-data";
 
 export type CleanupRoomDeps = {
@@ -18,8 +19,8 @@ const BATCH_SIZE = 400;
 
 /**
  * Deletes a removed room's bookings, which sit beside the room under the
- * office rather than inside it, and its display keys. Errors propagate so the
- * trigger retries.
+ * office rather than inside it, and its display keys and push addresses.
+ * Errors propagate so the trigger retries.
  */
 export async function runCleanupDeletedRoom(
   event: FirestoreEvent<
@@ -44,7 +45,8 @@ export async function runCleanupDeletedRoom(
     deleted += page.size;
   }
   const keys = await deleteDisplayKeys(db, { officeId, roomId });
-  logger.info("Room cleanup finished", { officeId, roomId, deleted, keys });
+  const hooks = await deleteFrameHooks(db, { officeId, roomId });
+  logger.info("Room cleanup finished", { officeId, roomId, deleted, keys, hooks });
 }
 
 export const cleanupDeletedRoom = onDocumentDeleted(
