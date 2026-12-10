@@ -302,6 +302,19 @@ export async function completeGoogleConnect(
 }
 
 /**
+ * Marks the office as needing to connect again, unless its connection has
+ * changed since `connection` was read: a refusal of an account that's since
+ * been replaced or disconnected says nothing about what's there now.
+ */
+async function markReauthRequired(db: Firestore, officeId: string, connection: GoogleConnectionDoc): Promise<void> {
+  await db.runTransaction(async (tx) => {
+    const current = (await tx.get(connectionRef(db, officeId))).data() as GoogleConnectionDoc | undefined;
+    if (current?.refreshToken !== connection.refreshToken) return;
+    tx.update(officeRef(db, officeId), { "google.status": "reauth_required" });
+  });
+}
+
+/**
  * A fresh access token for the office's Google account. When Google refuses
  * the stored grant, the office is marked as needing to connect again.
  */
@@ -317,7 +330,7 @@ export async function googleAccessToken(deps: GoogleDeps, officeId: string): Pro
       .access_token;
   } catch (error) {
     if (!(error instanceof InvalidGrantError)) throw error;
-    await officeRef(deps.db, officeId).update({ "google.status": "reauth_required" });
+    await markReauthRequired(deps.db, officeId, connection);
     logger.warn("Google stopped accepting an office's access", { officeId });
     throw new RoomsError(
       "failed-precondition",

@@ -358,6 +358,29 @@ describe("googleAccessToken", () => {
     expect(db.read("offices/o1")?.["google"]).toEqual({ email: "rooms@example.com", status: "reauth_required" });
   });
 
+  it("leaves an account connected or disconnected while Google was refusing the one before", async () => {
+    const google1 = { email: "rooms@example.com", status: "connected" };
+    for (const meanwhile of ["reconnected", "disconnected"]) {
+      seedConnection("o1", "rooms@example.com", "rt-old");
+      db.seed("offices/o1", { ...db.read("offices/o1"), google: google1 });
+      google.refresh.mockImplementationOnce(() => {
+        if (meanwhile === "reconnected") {
+          seedConnection("o1", "new@example.com", "rt-new");
+          db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "new@example.com", status: "connected" } });
+        } else {
+          void db.doc(`${GOOGLE_CONNECTIONS}/o1`).delete();
+          db.seed("offices/o1", { ...db.read("offices/o1"), google: null });
+        }
+        return json({ error: "invalid_grant" }, 400);
+      });
+
+      await expect(googleAccessToken(deps(), "o1")).rejects.toMatchObject({ code: "failed-precondition" });
+      expect(db.read("offices/o1")?.["google"]).toEqual(
+        meanwhile === "reconnected" ? { email: "new@example.com", status: "connected" } : null,
+      );
+    }
+  });
+
   it("passes on other failures", async () => {
     seedConnection("o1", "rooms@example.com");
     google.refresh.mockReturnValueOnce(json({}, 503));
