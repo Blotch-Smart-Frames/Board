@@ -353,6 +353,15 @@ export type RoomsBookingRequest =
     }
   | { action: 'cancel'; officeId: string; bookingId: string }
   | { action: 'extend'; officeId: string; bookingId: string; end: number }
+  /** Moves or resizes a booking; renames it too when `title` is given. */
+  | {
+      action: 'update';
+      officeId: string;
+      bookingId: string;
+      start: number;
+      end: number;
+      title?: string;
+    }
   | { action: 'end'; officeId: string; bookingId: string }
   | { action: 'checkIn'; officeId: string; bookingId: string }
   | { action: 'setAgenda'; officeId: string; bookingId: string; agenda: AgendaInput | null }

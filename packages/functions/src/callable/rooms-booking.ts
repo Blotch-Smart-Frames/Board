@@ -16,6 +16,7 @@ import {
   endBooking,
   extendBooking,
   setAgenda,
+  updateBooking,
   type BookingDeps,
   type UserActor,
 } from "../rooms/booking-service";
@@ -40,6 +41,14 @@ const requestSchema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("cancel"), officeId: id, bookingId: id }),
   z.object({ action: z.literal("extend"), officeId: id, bookingId: id, end: time }),
+  z.object({
+    action: z.literal("update"),
+    officeId: id,
+    bookingId: id,
+    start: time,
+    end: time,
+    title: z.string().max(500).optional(),
+  }),
   z.object({ action: z.literal("end"), officeId: id, bookingId: id }),
   z.object({ action: z.literal("checkIn"), officeId: id, bookingId: id }),
   z.object({
@@ -72,7 +81,7 @@ function actorOf(request: CallableRequest<unknown>): UserActor {
 }
 
 /**
- * Books, cancels, extends, ends early and checks in to meeting rooms, and
+ * Books, moves, cancels, extends, ends early and checks in to meeting rooms, and
  * links meetings to Board tasks: an agenda, and action items. Every
  * booking change goes through here, never straight to Firestore, so clashes
  * are checked in a transaction.
@@ -100,6 +109,9 @@ export async function runRoomsBooking(
         break;
       case "extend":
         bookingId = await extendBooking(resolved, actor, input);
+        break;
+      case "update":
+        bookingId = await updateBooking(resolved, actor, input);
         break;
       case "end":
         bookingId = await endBooking(resolved, actor, input);

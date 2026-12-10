@@ -1,8 +1,18 @@
 import type { Booking, BookingStatus } from '../../../shared/types/board';
 import {
+  DAY_MINUTES,
+  dayHeading,
+  dayKeysFrom,
+  daysBetween,
   describeRoomState,
   formatDay,
+  formatDayRange,
+  hourLabels,
+  instantAt,
+  minutesIntoDay,
   roomStatuses,
+  slotDraft,
+  weekStartKey,
   suggestedSlot,
   timeFormatter,
   toSlots,
@@ -36,6 +46,97 @@ describe('timeFormatter', () => {
   it('formats in the office time zone with a plain space', () => {
     expect(time(NOW)).toBe('10:00 AM');
     expect(timeFormatter('en-GB', 'America/New_York')(NOW)).toMatch(/^0?5:00$/);
+  });
+});
+
+describe('weeks and days', () => {
+  it('starts weeks on Monday', () => {
+    expect(weekStartKey('2026-10-13')).toBe('2026-10-12');
+    expect(weekStartKey('2026-10-12')).toBe('2026-10-12');
+    expect(weekStartKey('2026-10-18')).toBe('2026-10-12');
+    expect(weekStartKey('2026-11-01')).toBe('2026-10-26');
+  });
+
+  it('lists days and counts the days between two', () => {
+    expect(dayKeysFrom('2026-10-30', 3)).toEqual(['2026-10-30', '2026-10-31', '2026-11-01']);
+    expect(daysBetween('2026-10-12', '2026-10-18')).toBe(6);
+    expect(daysBetween('2026-10-18', '2026-10-12')).toBe(-6);
+    // The clocks go back in London on 25 October; days still count whole.
+    expect(daysBetween('2026-10-24', '2026-10-26')).toBe(2);
+  });
+
+  it('names a column and a range of days', () => {
+    expect(dayHeading('en-US', 'Europe/London', '2026-10-13')).toEqual({
+      weekday: 'Tue',
+      date: '13',
+    });
+    expect(formatDayRange('en-US', 'Europe/London', '2026-10-12', '2026-10-18')).toBe(
+      'Oct 12 – 18, 2026',
+    );
+    expect(formatDayRange('en-US', 'Europe/London', '2026-10-13', '2026-10-13')).toBe(
+      'Oct 13, 2026',
+    );
+  });
+
+  it("names the hours in the locale's way", () => {
+    expect(hourLabels('en-US').slice(8, 14)).toEqual([
+      '8 AM',
+      '9 AM',
+      '10 AM',
+      '11 AM',
+      '12 PM',
+      '1 PM',
+    ]);
+    expect(hourLabels('en-GB')[9]).toBe('09');
+  });
+});
+
+describe('minutesIntoDay and instantAt', () => {
+  const zone = 'Europe/London';
+
+  it('turn wall-clock minutes into instants and back, in the office time zone', () => {
+    // 10:00 in London (BST) is 09:00 UTC.
+    expect(minutesIntoDay('2026-10-13', NOW, zone)).toBe(600);
+    expect(instantAt('2026-10-13', 600, zone)).toBe(NOW);
+  });
+
+  it('hold minutes to the day for instants on other days', () => {
+    expect(minutesIntoDay('2026-10-13', NOW - 24 * HOUR, zone)).toBe(0);
+    expect(minutesIntoDay('2026-10-13', NOW + 24 * HOUR, zone)).toBe(DAY_MINUTES);
+  });
+
+  it('run on into the next and previous days', () => {
+    expect(instantAt('2026-10-12', DAY_MINUTES + 600, zone)).toBe(NOW);
+    expect(instantAt('2026-10-14', -DAY_MINUTES + 600, zone)).toBe(NOW);
+  });
+
+  it('follow the wall clock across a change of the clocks', () => {
+    // On 25 October the clocks go back an hour, so noon is 12:00 UTC, not 11:00.
+    expect(instantAt('2026-10-25', 12 * 60, zone)).toBe(Date.UTC(2026, 9, 25, 12, 0));
+    expect(minutesIntoDay('2026-10-25', Date.UTC(2026, 9, 25, 12, 0), zone)).toBe(12 * 60);
+  });
+});
+
+describe('slotDraft', () => {
+  it("gives a booking's day and wall-clock times", () => {
+    expect(slotDraft(NOW, NOW + 90 * 60_000, 'Europe/London')).toEqual({
+      date: '2026-10-13',
+      start: '10:00',
+      end: '11:30',
+    });
+  });
+
+  it('gives a booking that runs past midnight the time it ends the next day', () => {
+    expect(slotDraft(NOW + 13 * HOUR, NOW + 15 * HOUR, 'Europe/London')).toEqual({
+      date: '2026-10-13',
+      start: '23:00',
+      end: '01:00',
+    });
+    expect(slotDraft(NOW + 13.75 * HOUR, NOW + 14 * HOUR, 'Europe/London')).toEqual({
+      date: '2026-10-13',
+      start: '23:45',
+      end: '00:00',
+    });
   });
 });
 

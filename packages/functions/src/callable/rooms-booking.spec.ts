@@ -257,6 +257,11 @@ describe("roomsBooking", () => {
         "failed-precondition",
         message,
       );
+      await expectError(
+        call(as("u-admin", { action: "update", officeId: "o1", bookingId: "b1", start: NOW + 90 * MINUTE, end: NOW + 150 * MINUTE })),
+        "failed-precondition",
+        message,
+      );
     });
 
     it("can still be ended early in Board, to free the room", async () => {
@@ -348,6 +353,86 @@ describe("roomsBooking", () => {
 
       seedBooking("b1", { roomId: "r2", checkedInAt: Timestamp.fromMillis(NOW), checkInDeadline: null });
       await call(as("u-alice", extend(150)));
+      expect(booking("b1")).toMatchObject({ checkInDeadline: null });
+    });
+  });
+
+  describe("update", () => {
+    const update = (start: number, end: number, fields: Record<string, unknown> = {}) => ({
+      action: "update",
+      officeId: "o1",
+      bookingId: "b1",
+      start: NOW + start * MINUTE,
+      end: NOW + end * MINUTE,
+      ...fields,
+    });
+
+    it("moves a booking to another time, keeping its title unless given a new one", async () => {
+      seedBooking("b1");
+      await call(as("u-alice", update(24 * 60, 24 * 60 + 90)));
+      expect(booking("b1")).toMatchObject({ title: "Planning", status: "confirmed" });
+      expect(millis(booking("b1")["start"])).toBe(NOW + 24 * 60 * MINUTE);
+      expect(millis(booking("b1")["end"])).toBe(NOW + (24 * 60 + 90) * MINUTE);
+      expect(db.read(`${OFFICE}/rooms/r1`)).toMatchObject({ bookingSeq: 1 });
+
+      await call(as("u-alice", update(30, 45, { title: "  Retro  " })));
+      expect(booking("b1")).toMatchObject({ title: "Retro" });
+      await expectError(
+        call(as("u-alice", update(30, 45, { title: "x".repeat(121) }))),
+        "invalid-argument",
+        "Keep the title under 120 characters.",
+      );
+    });
+
+    it("refuses a clash, but not with the booking itself or across a back-to-back edge", async () => {
+      seedBooking("b1");
+      seedBooking("next", { start: Timestamp.fromMillis(NOW + 180 * MINUTE), end: Timestamp.fromMillis(NOW + 240 * MINUTE) });
+      await expectError(call(as("u-alice", update(150, 200))), "failed-precondition", "The room is already booked for part of that time.");
+      await expect(call(as("u-alice", update(90, 180)))).resolves.toBeDefined();
+    });
+
+    it("checks the new times as it would for a new booking", async () => {
+      seedBooking("b1");
+      await expectError(call(as("u-alice", update(90, 90))), "invalid-argument", "A booking must end after it starts.");
+      await expectError(call(as("u-alice", update(30, 30 + 12 * 60 + 1))), "invalid-argument", "A booking can be at most 12 hours long.");
+      await expectError(call(as("u-alice", update(-10, 30))), "invalid-argument", "A booking can't start in the past.");
+      await expectError(call(as("u-alice", update(367 * 24 * 60, 367 * 24 * 60 + 30))), "invalid-argument", "Rooms can be booked up to a year ahead.");
+    });
+
+    it("moves only the end of a meeting that's on now", async () => {
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW - 10 * MINUTE), end: Timestamp.fromMillis(NOW + 20 * MINUTE) });
+      await expectError(call(as("u-alice", update(0, 40))), "failed-precondition", "This meeting has started, so only its end can move.");
+      await expectError(call(as("u-alice", update(-10, 0))), "invalid-argument", "To finish the meeting now, end it instead.");
+      await expectError(call(as("u-alice", update(-10, 12 * 60))), "invalid-argument", "A booking can be at most 12 hours long.");
+      await call(as("u-alice", update(-10, 5)));
+      expect(millis(booking("b1")["end"])).toBe(NOW + 5 * MINUTE);
+      expect(millis(booking("b1")["start"])).toBe(NOW - 10 * MINUTE);
+    });
+
+    it("refuses a meeting that's over, and other members' bookings", async () => {
+      seedBooking("b1");
+      await expectError(call(as("u-bob", update(90, 150))), "permission-denied");
+      await expect(call(as("u-admin", update(90, 150)))).resolves.toBeDefined();
+      seedBooking("b1", { start: Timestamp.fromMillis(NOW - 60 * MINUTE), end: Timestamp.fromMillis(NOW) });
+      await expectError(call(as("u-alice", update(30, 60))), "failed-precondition", "This meeting is already over.");
+    });
+
+    it("carries a check-in deadline with the start, keeping the grace it was booked with", async () => {
+      // Set while the room's grace was 5 minutes, not the 10 it is now.
+      seedBooking("b1", { roomId: "r2", checkInDeadline: Timestamp.fromMillis(NOW + 65 * MINUTE) });
+      await call(as("u-alice", update(120, 180)));
+      expect(millis(booking("b1")["checkInDeadline"])).toBe(NOW + 125 * MINUTE);
+      // Shortened to less than the grace: the deadline is cut to the end…
+      await call(as("u-alice", update(120, 123)));
+      expect(millis(booking("b1")["checkInDeadline"])).toBe(NOW + 123 * MINUTE);
+      // …and worked out again, with the room's grace now, once it's longer again.
+      await call(as("u-alice", update(150, 210)));
+      expect(millis(booking("b1")["checkInDeadline"])).toBe(NOW + 160 * MINUTE);
+    });
+
+    it("leaves no deadline where none is due", async () => {
+      seedBooking("b1", { roomId: "r2", checkedInAt: Timestamp.fromMillis(NOW), checkInDeadline: null });
+      await call(as("u-alice", update(90, 150)));
       expect(booking("b1")).toMatchObject({ checkInDeadline: null });
     });
   });

@@ -394,6 +394,20 @@ describe('OfficeStore', () => {
       expect(narrowed.constraints[0]).toEqual({ where: ['roomId', '==', 'r1'] });
     });
 
+    it('can cover a week, ending with its last day', () => {
+      const store = setUp();
+      emitOffice();
+      vi.mocked(where).mockClear();
+
+      store.bookingsQuery('2026-10-12', 7, 'r1');
+      // The 18th is still on summer time; the clocks go back on the 25th.
+      expect(where).toHaveBeenCalledWith(
+        'start',
+        '<',
+        expect.objectContaining({ millis: Date.UTC(2026, 9, 18, 23) }),
+      );
+    });
+
     it('has no statuses before anything loads', () => {
       const store = TestBed.inject(OfficeStore);
       expect(store.roomStatuses().size).toBe(0);
@@ -456,6 +470,7 @@ describe('OfficeStore', () => {
       await store.cancelBooking('b1');
       await store.endBooking('b1');
       await store.extendBooking('b1', NOW + 2 * HOUR);
+      await store.updateBooking('b1', { start: NOW + HOUR, end: NOW + 2 * HOUR, title: 'Retro' });
       await store.checkIn('b1');
       await store.setAgenda('b1', { boardId: 'board1', taskIds: ['t1'], showOnDisplay: true });
       await store.captureActionItems('b1', { boardId: null, list: 'l1', titles: ['Ship it'] });
@@ -472,6 +487,14 @@ describe('OfficeStore', () => {
         { action: 'cancel', officeId: 'hq', bookingId: 'b1' },
         { action: 'end', officeId: 'hq', bookingId: 'b1' },
         { action: 'extend', officeId: 'hq', bookingId: 'b1', end: NOW + 2 * HOUR },
+        {
+          action: 'update',
+          officeId: 'hq',
+          bookingId: 'b1',
+          start: NOW + HOUR,
+          end: NOW + 2 * HOUR,
+          title: 'Retro',
+        },
         { action: 'checkIn', officeId: 'hq', bookingId: 'b1' },
         {
           action: 'setAgenda',

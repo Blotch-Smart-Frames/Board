@@ -117,6 +117,17 @@ export function touchRoom(tx: Transaction, ref: DocumentReference): void {
   tx.update(ref, { bookingSeq: FieldValue.increment(1) });
 }
 
+function cleanTitle(title: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length > MAX_TITLE_LENGTH) {
+    throw new RoomsError(
+      "invalid-argument",
+      `Keep the title under ${MAX_TITLE_LENGTH} characters.`,
+    );
+  }
+  return trimmed;
+}
+
 /** Books a room and resolves with the new booking's id. */
 export async function createBooking(
   deps: BookingDeps,
@@ -126,13 +137,7 @@ export async function createBooking(
   const { db } = deps;
   const now = deps.now();
   validateSpan(input.start, input.end, now);
-  const title = input.title.trim();
-  if (title.length > MAX_TITLE_LENGTH) {
-    throw new RoomsError(
-      "invalid-argument",
-      `Keep the title under ${MAX_TITLE_LENGTH} characters.`,
-    );
-  }
+  const title = cleanTitle(input.title);
   await requireMembership(db, input.officeId, actor.uid);
   const agenda = input.agenda ? await resolveAgenda(db, actor.uid, input.agenda) : null;
 
@@ -296,6 +301,78 @@ export function extendBooking(
       ...(cut && { checkInDeadline: Timestamp.fromMillis(deadline) }),
     };
   });
+}
+
+export type UpdateBookingInput = BookingRef & { start: number; end: number; title?: string };
+
+/**
+ * Moves a booking, changes how long it is, or renames it. A meeting that's
+ * on now keeps its start: only its end can move, as with extending it.
+ */
+export function updateBooking(deps: BookingDeps, actor: UserActor, input: UpdateBookingInput) {
+  const title = input.title === undefined ? undefined : cleanTitle(input.title);
+  return changeBooking(deps, actor, input, async (change) => {
+    requireOrganizerOrAdmin(actor, change);
+    requireBoardBooking(change);
+    const { booking, room, now, tx } = change;
+    const start = booking.start.toMillis();
+    const end = booking.end.toMillis();
+    if (end <= now) {
+      throw new RoomsError("failed-precondition", "This meeting is already over.");
+    }
+    if (start <= now) {
+      if (input.start !== start) {
+        throw new RoomsError(
+          "failed-precondition",
+          "This meeting has started, so only its end can move.",
+        );
+      }
+      if (input.end <= now) {
+        throw new RoomsError("invalid-argument", "To finish the meeting now, end it instead.");
+      }
+      if (input.end - start > MAX_BOOKING_MS) {
+        throw new RoomsError(
+          "invalid-argument",
+          `A booking can be at most ${MAX_BOOKING_MINUTES / 60} hours long.`,
+        );
+      }
+    } else {
+      validateSpan(input.start, input.end, now);
+    }
+    if (
+      await hasClash(tx, deps.db, input.officeId, booking.roomId, input.start, input.end, input.bookingId)
+    ) {
+      throw clash();
+    }
+    return {
+      start: Timestamp.fromMillis(input.start),
+      end: Timestamp.fromMillis(input.end),
+      ...(title !== undefined && { title }),
+      ...(booking.checkInDeadline && {
+        checkInDeadline: Timestamp.fromMillis(
+          movedDeadline(booking.checkInDeadline.toMillis(), { start, end }, input, room),
+        ),
+      }),
+    };
+  });
+}
+
+/**
+ * Where a check-in deadline goes when its booking moves. One the old end cut
+ * short is worked out again, as for a new booking; any other moves with the
+ * start, keeping the grace the room gave when it was booked. Never after the end.
+ */
+function movedDeadline(
+  deadline: number,
+  from: { start: number; end: number },
+  to: { start: number; end: number },
+  room: RoomDoc,
+): number {
+  const moved =
+    deadline === from.end
+      ? to.start + room.checkIn.releaseAfterMinutes * MINUTE
+      : deadline + (to.start - from.start);
+  return Math.min(moved, to.end);
 }
 
 /** Confirms someone is in the room, so it isn't released. Any member can. */
