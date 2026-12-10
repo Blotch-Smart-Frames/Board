@@ -235,6 +235,30 @@ describe('RoomSchedule', () => {
     expect(screen.getByRole('button', { name: 'End now' })).toBeEnabled();
   });
 
+  it('keeps each booking busy until its own change finishes', async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    const finish: Record<string, () => void> = {};
+    store.extendBooking.mockImplementation(
+      (id: string) => new Promise((resolve) => (finish[id] = () => resolve(id))),
+    );
+    await setUp(store, [booking('a', -10, 20), booking('b', 30, 60)]);
+    const extend = (title: string) =>
+      within(bookingItem(title)).getByRole('button', { name: 'Extend 15 min' });
+
+    await user.click(extend('Meeting a'));
+    await user.click(extend('Meeting b'));
+    expect(extend('Meeting a')).toBeDisabled();
+    expect(extend('Meeting b')).toBeDisabled();
+
+    finish['a']!();
+    await waitFor(() => expect(extend('Meeting a')).toBeEnabled());
+    expect(extend('Meeting b')).toBeDisabled();
+
+    finish['b']!();
+    await waitFor(() => expect(extend('Meeting b')).toBeEnabled());
+  });
+
   it('books the room and shows the day it was booked for', async () => {
     const user = userEvent.setup();
     const { store } = await setUp(makeStore(), []);

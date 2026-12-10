@@ -165,7 +165,7 @@ function noteFor(booking: Booking): string | null {
                       hlmBtn
                       size="sm"
                       type="button"
-                      [disabled]="busyId() === item.booking.id"
+                      [disabled]="busyIds().has(item.booking.id)"
                       (click)="checkIn(item.booking)"
                     >
                       Check in
@@ -177,7 +177,7 @@ function noteFor(booking: Booking): string | null {
                       variant="outline"
                       size="sm"
                       type="button"
-                      [disabled]="busyId() === item.booking.id"
+                      [disabled]="busyIds().has(item.booking.id)"
                       (click)="extend(item.booking)"
                     >
                       Extend {{ extendMinutes }} min
@@ -189,7 +189,7 @@ function noteFor(booking: Booking): string | null {
                       variant="outline"
                       size="sm"
                       type="button"
-                      [disabled]="busyId() === item.booking.id"
+                      [disabled]="busyIds().has(item.booking.id)"
                       (click)="end(item.booking)"
                     >
                       End now
@@ -202,7 +202,7 @@ function noteFor(booking: Booking): string | null {
                       size="sm"
                       type="button"
                       class="relative isolate overflow-hidden"
-                      [disabled]="busyId() === item.booking.id"
+                      [disabled]="busyIds().has(item.booking.id)"
                       appHoldToConfirm
                       (confirmed)="cancel(item.booking)"
                     >
@@ -249,7 +249,8 @@ export class RoomSchedule {
 
   /** The day on show, as `YYYY-MM-DD`; back to today when the date changes. */
   protected readonly day = linkedSignal(() => this.store.today());
-  protected readonly busyId = signal<string | null>(null);
+  /** Bookings with a change on its way, each until its own change finishes. */
+  protected readonly busyIds = signal<ReadonlySet<string>>(new Set());
 
   protected readonly room = computed(() =>
     this.store.rooms()?.find((room) => room.id === this.store.roomId()),
@@ -331,13 +332,17 @@ export class RoomSchedule {
   }
 
   private async run(booking: Booking, action: () => Promise<unknown>): Promise<void> {
-    this.busyId.set(booking.id);
+    this.busyIds.update((ids) => new Set(ids).add(booking.id));
     try {
       await action();
     } catch (err) {
       toast.error(bookingErrorMessage(err));
     } finally {
-      this.busyId.set(null);
+      this.busyIds.update((ids) => {
+        const rest = new Set(ids);
+        rest.delete(booking.id);
+        return rest;
+      });
     }
   }
 }
