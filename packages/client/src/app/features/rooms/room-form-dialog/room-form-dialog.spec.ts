@@ -186,6 +186,31 @@ describe('RoomFormDialog', () => {
     expect(screen.getByRole('checkbox', { name: 'Thing 20' })).toBeEnabled();
   });
 
+  it('counts only facilities the office still has toward the limit', async () => {
+    const facilities = Object.fromEntries(
+      Array.from({ length: 21 }, (_, i) => [`f-${i}`, `Thing ${String(i).padStart(2, '0')}`]),
+    );
+    const { fixture } = await open(
+      room({
+        name: 'Huddle',
+        capacity: 4,
+        floor: null,
+        amenities: [],
+        customFacilities: Object.keys(facilities).slice(0, 20),
+      }),
+      undefined,
+      facilities,
+    );
+    expect(screen.getByRole('checkbox', { name: 'Thing 20' })).toBeDisabled();
+
+    // Another manager removes one of the room's facilities while the form is open.
+    const { ['f-0']: _removed, ...rest } = facilities;
+    fixture.componentRef.setInput('facilities', rest);
+    fixture.detectChanges();
+
+    expect(screen.getByRole('checkbox', { name: 'Thing 20' })).toBeEnabled();
+  });
+
   it('needs a name and a sensible number of seats', async () => {
     const user = userEvent.setup();
     const { saveHandler } = await open(

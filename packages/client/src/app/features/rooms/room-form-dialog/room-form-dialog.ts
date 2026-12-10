@@ -332,9 +332,16 @@ export class RoomFormDialog {
     return isBuiltIn(key) ? room.amenities.includes(key) : room.customFacilities.includes(key);
   }
 
-  /** Whether the room already has as many of the office's own facilities as the rules allow. */
+  /**
+   * Whether the room already has as many of the office's own facilities as
+   * the rules allow. Only ones the office still has count: any removed while
+   * the form is open are left out when it's saved.
+   */
   protected atCustomLimit(key: string): boolean {
-    return !isBuiltIn(key) && this.model().customFacilities.length >= MAX_ROOM_CUSTOM_FACILITIES;
+    if (isBuiltIn(key)) return false;
+    const facilities = this.facilities();
+    const kept = this.model().customFacilities.filter((id) => id in facilities);
+    return kept.length >= MAX_ROOM_CUSTOM_FACILITIES;
   }
 
   protected toggleFacility(key: string): void {
