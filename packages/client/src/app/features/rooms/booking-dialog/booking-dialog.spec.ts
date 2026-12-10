@@ -58,6 +58,21 @@ describe('BookingDialog', () => {
     expect(saveHandler).not.toHaveBeenCalled();
   });
 
+  it('books a slot that runs to midnight, or past it, as ending the next day', async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open({ date: '2026-10-13', start: '23:45', end: '00:00' });
+
+    expect(await screen.findByText('Ends the next day.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+
+    // 23:45 on 13 October to midnight, in London's summer time.
+    expect(saveHandler).toHaveBeenCalledWith({
+      title: '',
+      start: Date.UTC(2026, 9, 13, 22, 45),
+      end: Date.UTC(2026, 9, 13, 23, 0),
+    });
+  });
+
   it('needs a date and times, and keeps the title short', async () => {
     await open({ date: '', start: '', end: '' });
 
@@ -234,6 +249,57 @@ describe('BookingDialog', () => {
         title: 'Planning',
         start: Date.UTC(2026, 9, 14, 9, 0),
         end: Date.UTC(2026, 9, 14, 9, 30),
+        bookingId: 'b1',
+      });
+    });
+
+    it('moves a booking that runs past midnight to another day whole', async () => {
+      const user = userEvent.setup();
+      // 23:00 on 13 October to 01:00 on the 14th, in London.
+      const { saveHandler } = await edit({
+        ...EDIT,
+        start: Date.UTC(2026, 9, 13, 22, 0),
+        end: Date.UTC(2026, 9, 14, 0, 0),
+      });
+
+      expect(await screen.findByLabelText('End')).toHaveValue('01:00');
+      expect(screen.getByText('Ends the next day.')).toBeInTheDocument();
+      const date = screen.getByLabelText('Date');
+      await user.clear(date);
+      await user.type(date, '2026-10-15');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(saveHandler).toHaveBeenCalledWith({
+        title: 'Planning',
+        start: Date.UTC(2026, 9, 15, 22, 0),
+        end: Date.UTC(2026, 9, 16, 0, 0),
+        bookingId: 'b1',
+      });
+    });
+
+    it('saves a booking in the hour the clocks go back over without moving it', async () => {
+      const user = userEvent.setup();
+      // 01:45 summer time to 01:15 winter time on 25 October: half an hour.
+      const booking = {
+        ...EDIT,
+        start: Date.UTC(2026, 9, 25, 0, 45),
+        end: Date.UTC(2026, 9, 25, 1, 15),
+      };
+      const { saveHandler } = await edit(booking);
+
+      expect(await screen.findByLabelText('Start')).toHaveValue('01:45');
+      expect(screen.getByLabelText('End')).toHaveValue('01:15');
+      expect(screen.queryByText('The meeting must end after it starts')).not.toBeInTheDocument();
+      expect(screen.queryByText('Ends the next day.')).not.toBeInTheDocument();
+      const title = screen.getByLabelText("What's it for?");
+      await user.clear(title);
+      await user.type(title, 'Retro');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(saveHandler).toHaveBeenCalledWith({
+        title: 'Retro',
+        start: booking.start,
+        end: booking.end,
         bookingId: 'b1',
       });
     });

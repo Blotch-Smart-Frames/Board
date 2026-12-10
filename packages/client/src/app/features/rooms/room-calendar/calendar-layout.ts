@@ -1,5 +1,5 @@
 import { MAX_BOOKING_MINUTES, dayKeyBounds, type Booking } from '../../../shared/types/board';
-import { minutesIntoDay } from '../data/room-time';
+import { DAY_MINUTES, minutesIntoDay } from '../data/room-time';
 
 /** How tall an hour is on the calendar. */
 export const HOUR_PX = 48;
@@ -45,14 +45,22 @@ export function layoutSpans(
     const bounds = dayKeyBounds(day, timeZone);
     const placed = spans
       .filter((span) => span.start < bounds.end && span.end > bounds.start)
-      .map((span): Placed => ({
-        ...span,
-        column,
-        top: minutesIntoDay(day, span.start, timeZone),
-        bottom: minutesIntoDay(day, span.end, timeZone),
-        startsHere: span.start >= bounds.start,
-        endsHere: span.end <= bounds.end,
-      }))
+      .map((span): Placed => {
+        const top = minutesIntoDay(day, span.start, timeZone);
+        const bottom = minutesIntoDay(day, span.end, timeZone);
+        // In the hour the clocks go back over, a later instant can show an
+        // earlier wall time: such a booking hangs below its top for as long as it lasts.
+        const minutes =
+          (Math.min(span.end, bounds.end) - Math.max(span.start, bounds.start)) / MINUTE;
+        return {
+          ...span,
+          column,
+          top,
+          bottom: bottom > top ? bottom : Math.min(top + minutes, DAY_MINUTES),
+          startsHere: span.start >= bounds.start,
+          endsHere: span.end <= bounds.end,
+        };
+      })
       .sort((a, b) => a.top - b.top || b.bottom - a.bottom);
     return inLanes(placed);
   });

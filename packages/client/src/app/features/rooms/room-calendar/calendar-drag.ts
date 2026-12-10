@@ -132,16 +132,14 @@ export class CalendarDrag {
         const from = Math.min(state.down.point.minutes, point.minutes);
         const to = Math.max(state.down.point.minutes, point.minutes);
         const start = floorSnap(from);
-        return {
-          start: at(state.column, start),
-          end: at(state.column, Math.max(ceilSnap(to), start + MIN_MINUTES)),
-        };
+        return this.slot(state.column, start, Math.max(ceilSnap(to), start + MIN_MINUTES));
       }
       case 'move': {
-        const moved = snap(this.gridMinutes(point) - this.gridMinutes(state.down.point));
+        // The start lands on a quarter hour, even for a booking made at 10:07.
+        const moved = this.gridMinutes(point) - this.gridMinutes(state.down.point);
         const start = instantAt(
           this.hooks.firstDay(),
-          this.gridMinutesAt(origin.start) + moved,
+          snap(this.gridMinutesAt(origin.start) + moved),
           this.hooks.timeZone(),
         );
         return { start, end: start + (origin.end - origin.start) };
@@ -162,13 +160,21 @@ export class CalendarDrag {
   /** The half hour from the quarter hour clicked, cut short at midnight. */
   private clickedSlot(column: number, minutes: number): { start: number; end: number } {
     const start = floorSnap(minutes);
-    const end = Math.min(start + CLICKED_SLOT_MINUTES, DAY_MINUTES);
+    return this.slot(column, start, Math.min(start + CLICKED_SLOT_MINUTES, DAY_MINUTES));
+  }
+
+  /**
+   * The instants from `from` to `to` minutes into a column's day. On the night
+   * the clocks go forward, the hour they skip names the same instants as the
+   * hour after it, so a slot that would come out empty or backwards keeps the
+   * length picked from its start instead.
+   */
+  private slot(column: number, from: number, to: number): { start: number; end: number } {
     const first = this.hooks.firstDay();
     const zone = this.hooks.timeZone();
-    return {
-      start: instantAt(first, column * DAY_MINUTES + start, zone),
-      end: instantAt(first, column * DAY_MINUTES + end, zone),
-    };
+    const start = instantAt(first, column * DAY_MINUTES + from, zone);
+    const end = instantAt(first, column * DAY_MINUTES + to, zone);
+    return { start, end: end > start ? end : start + (to - from) * MINUTE };
   }
 
   private gridMinutes({ column, minutes }: GridPoint): number {

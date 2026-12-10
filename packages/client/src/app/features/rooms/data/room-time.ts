@@ -184,17 +184,17 @@ const pad = (value: number) => String(value).padStart(2, '0');
 const hhmm = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 
 /**
- * A booking's times as the form holds them: its day, and the times on the
- * wall clock in `timeZone`. The form holds one day, so a booking that runs
- * past midnight shows as ending at 23:59.
+ * A booking's times as the form holds them: the day it starts, and the times
+ * on the wall clock in `timeZone`. A booking that runs past midnight shows
+ * the time it ends the next day, as the form reads an end that isn't after
+ * the start.
  */
 export function slotDraft(start: number, end: number, timeZone: string): BookingSlotDraft {
-  const date = dayKeyAt(timeZone, start);
-  return {
-    date,
-    start: hhmm(minutesIntoDay(date, start, timeZone)),
-    end: hhmm(Math.min(minutesIntoDay(date, end, timeZone), DAY_MINUTES - 1)),
+  const clock = (instant: number) => {
+    const { hour, minute } = zonedParts(timeZone, instant);
+    return hhmm(hour * 60 + minute);
   };
+  return { date: dayKeyAt(timeZone, start), start: clock(start), end: clock(end) };
 }
 
 /** Latest start the form suggests, so a 30-minute default still ends the same day. */

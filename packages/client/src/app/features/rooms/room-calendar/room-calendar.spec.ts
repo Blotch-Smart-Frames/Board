@@ -377,6 +377,43 @@ describe('RoomCalendar', () => {
     expect(day('Wednesday, October 14')).toContainElement(block('mine'));
   });
 
+  it('keeps showing a later move when an earlier one is answered after it', async () => {
+    const store = makeStore();
+    const answers: { resolve: () => void; reject: (err: unknown) => void }[] = [];
+    store.updateBooking.mockImplementation(
+      () => new Promise<void>((resolve, reject) => answers.push({ resolve, reject })),
+    );
+    const { fixture, setBookings } = await setUp([mine], { store });
+    /** Lets the calendar take an answer in and draw what it does. */
+    const drawn = async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+      await fixture.whenStable();
+    };
+
+    // To Friday; the booking catches up before the server answers, so it can move again.
+    drag(block('mine'), [2, 9, 10], [4, 11, 10]);
+    fireEvent.pointerUp(block('mine'), pointer(4, 11, 10));
+    await setBookings([booking('mine', at(16, 11), at(16, 12), { version: 2 })]);
+    // On to Thursday, then the move to Friday is answered.
+    drag(block('mine'), [4, 11, 10], [3, 11, 10]);
+    fireEvent.pointerUp(block('mine'), pointer(3, 11, 10));
+    answers[0]!.resolve();
+    await drawn();
+    expect(day('Thursday, October 15')).toContainElement(block('mine'));
+    expect(block('mine')).toHaveClass('motion-safe:animate-pulse');
+
+    // On to Saturday, then the move to Thursday is refused.
+    await setBookings([booking('mine', at(15, 11), at(15, 12), { version: 3 })]);
+    drag(block('mine'), [3, 11, 10], [5, 11, 10]);
+    fireEvent.pointerUp(block('mine'), pointer(5, 11, 10));
+    answers[1]!.reject({ code: 'functions/failed-precondition', message: 'That room is busy.' });
+    await drawn();
+    expect(toast.error).toHaveBeenCalledWith('That room is busy.');
+    expect(day('Saturday, October 17')).toContainElement(block('mine'));
+    expect(block('mine')).toHaveClass('motion-safe:animate-pulse');
+    expect(store.updateBooking).toHaveBeenCalledTimes(3);
+  });
+
   it('puts a booking back, and says why, when the server refuses the move', async () => {
     const store = makeStore();
     store.updateBooking.mockRejectedValue({

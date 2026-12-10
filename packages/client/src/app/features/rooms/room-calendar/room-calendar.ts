@@ -186,7 +186,7 @@ const TONES = {
             @for (block of blocksByColumn()[column]; track block.key) {
               <button
                 type="button"
-                class="focus-visible:ring-ring absolute flex overflow-hidden rounded-md px-1.5 text-left text-xs leading-tight outline-none focus-visible:ring-2 motion-safe:transition-[box-shadow,background-color]"
+                class="focus-visible:ring-ring absolute flex overflow-hidden rounded-md px-1.5 text-left text-xs leading-tight outline-none focus-visible:ring-2"
                 [class]="block.tone"
                 [class.flex-col]="!block.compact"
                 [class.gap-1]="block.compact"
@@ -518,15 +518,26 @@ export class RoomCalendar {
     this.setPending(booking.id, { version, target, settled: false });
     try {
       await this.store.updateBooking(booking.id, target);
-      this.setPending(booking.id, { version, target, settled: true });
+      this.setPending(booking.id, { version, target, settled: true }, target);
     } catch (err) {
-      this.setPending(booking.id, null);
+      this.setPending(booking.id, null, target);
       toast.error(bookingErrorMessage(err));
     }
   }
 
-  private setPending(bookingId: string, change: Pending | null): void {
+  /**
+   * Shows `change` for a booking, or stops showing one. An answer passes the
+   * `target` it answers: once the booking has caught up with a change it can
+   * be dragged again, and a late answer for the earlier change mustn't touch
+   * the later one.
+   */
+  private setPending(
+    bookingId: string,
+    change: Pending | null,
+    answering?: Pending['target'],
+  ): void {
     this.pending.update((pending) => {
+      if (answering && pending.get(bookingId)?.target !== answering) return pending;
       const next = new Map(pending);
       if (change) next.set(bookingId, change);
       else next.delete(bookingId);

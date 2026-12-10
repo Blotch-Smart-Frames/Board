@@ -15,7 +15,12 @@ import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
-import { zonedTimeToUtc } from '../../../shared/types/board';
+import {
+  MAX_BOOKING_MINUTES,
+  addDays,
+  dayKeyAt,
+  zonedTimeToUtc,
+} from '../../../shared/types/board';
 import { slotDraft, type BookingSlotDraft } from '../data/room-time';
 
 /**
@@ -86,6 +91,9 @@ type BookingFormModel = BookingSlotDraft & { title: string };
               <input hlmInput id="booking-end" type="time" [formField]="bookingForm.end" />
             </div>
           </div>
+          @if (endsNextDay()) {
+            <p class="text-muted-foreground -mt-2 text-sm">Ends the next day.</p>
+          }
           @for (err of bookingForm.end().errors(); track err.kind) {
             <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
           }
@@ -145,6 +153,35 @@ export class BookingDialog {
   /** The booking being edited, or null when making a new one. */
   protected readonly editing = signal<BookingEdit | null>(null);
   protected readonly model = signal<BookingFormModel>({ title: '', date: '', start: '', end: '' });
+  /**
+   * The times in the form as instants, or null while one is missing. An end
+   * that isn't after the start is the next day's, as on Google Calendar, when
+   * that keeps the meeting within the longest booking. A field left as it was
+   * keeps the booking's own instant: a walk-up meeting starts mid-minute and the
+   * server won't let that start move, and around the clocks going back a wall
+   * time can name either of two instants.
+   */
+  private readonly span = computed(() => {
+    const { date, start, end } = this.model();
+    if (!date || !start || !end) return null;
+    const editing = this.editing();
+    const opened = editing && slotDraft(editing.start, editing.end, this.timeZone());
+    const kept = (field: 'start' | 'end', time: string) =>
+      editing && opened!.date === date && opened![field] === time ? editing[field] : null;
+    const startAt = kept('start', start) ?? this.toInstant(date, start);
+    let endAt = kept('end', end) ?? this.toInstant(date, end);
+    if (endAt <= startAt) {
+      const nextDay = this.toInstant(addDays(date, 1), end);
+      if (nextDay - startAt <= MAX_BOOKING_MINUTES * 60_000) endAt = nextDay;
+    }
+    return { start: startAt, end: endAt };
+  });
+  protected readonly endsNextDay = computed(() => {
+    const span = this.span();
+    return (
+      !!span && span.end > span.start && dayKeyAt(this.timeZone(), span.end) !== this.model().date
+    );
+  });
   protected readonly bookingForm = form(this.model, (path) => {
     // Sets the input's maxlength, so the title can't get too long to save.
     maxLength(path.title, 120);
@@ -154,11 +191,12 @@ export class BookingDialog {
     required(path.date, { message: 'Pick a date' });
     required(path.start, { message: 'Pick a start time' });
     required(path.end, { message: 'Pick an end time' });
-    validate(path.end, ({ value, valueOf }) =>
-      value() && valueOf(path.start) && value() <= valueOf(path.start)
+    validate(path.end, () => {
+      const span = this.span();
+      return span && span.end <= span.start
         ? { kind: 'order', message: 'The meeting must end after it starts' }
-        : null,
-    );
+        : null;
+    });
   });
   /**
    * The form's own submitting state, not one reset on reopening: while an earlier
@@ -204,19 +242,13 @@ export class BookingDialog {
       const current = () => session === this.session;
       this.error.set(null);
       try {
-        const { title, date, start, end } = this.model();
         const editing = this.editing();
-        // A time left as it was keeps its seconds: a walk-up meeting under way
-        // starts mid-minute, and the server won't let that start move.
-        const opened = editing && slotDraft(editing.start, editing.end, this.timeZone());
-        const instant = (field: 'start' | 'end', time: string) =>
-          editing && opened!.date === date && opened![field] === time
-            ? editing[field]
-            : this.toInstant(date, time);
+        // The form is valid to get here, so every time is filled in.
+        const { start, end } = this.span()!;
         await this.saveHandler()({
-          title: title.trim(),
-          start: instant('start', start),
-          end: instant('end', end),
+          title: this.model().title.trim(),
+          start,
+          end,
           ...(editing && { bookingId: editing.bookingId }),
         });
         if (current()) this.dialog().close(undefined);

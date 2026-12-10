@@ -63,6 +63,16 @@ describe('layoutSpans', () => {
     ]);
   });
 
+  it('keeps a booking in the hour the clocks go back over the right way up', () => {
+    // 01:45 summer time to 01:15 winter time on Sunday 25 October: half an hour.
+    const [segment] = layoutSpans(
+      [span('late', Date.UTC(2026, 9, 25, 0, 45), Date.UTC(2026, 9, 25, 1, 15))],
+      ['2026-10-25'],
+      ZONE,
+    );
+    expect(segment).toMatchObject({ top: 105, bottom: 135, lane: 0, lanes: 1 });
+  });
+
   it('leaves out bookings on other days', () => {
     expect(layoutSpans([span('next', at(19, 9), at(19, 10))], DAYS, ZONE)).toEqual([]);
   });
