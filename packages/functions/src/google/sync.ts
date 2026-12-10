@@ -150,16 +150,16 @@ export function closeFields(booking: BookingDoc, now: number): Record<string, un
  * refresh, even if a later batch fails. Returns how many writes it left out
  * because their booking changed after the sync read it.
  *
- * Given the calendar the writes came from, each batch first checks that
- * the room still uses it: once the room is unlinked, and its Google
- * bookings cleared, a sync still under way writes nothing more, and this
- * returns null.
+ * Given the calendar the writes came from, or null for none, each batch
+ * first checks that the room still uses it: once the room is unlinked, and
+ * its Google bookings cleared, a sync still under way writes nothing more,
+ * and this returns null.
  */
 export async function commitWrites(
   db: Firestore,
   room: RoomRef,
   writes: Write[],
-  calendarId?: string,
+  calendarId?: string | null,
 ): Promise<number | null> {
   const roomDoc = roomRef(db, room.officeId, room.roomId);
   let stale = 0;
@@ -168,7 +168,7 @@ export async function commitWrites(
     const left = await db.runTransaction(async (tx) => {
       if (calendarId !== undefined) {
         const current = (await tx.get(roomDoc)).data() as RoomDoc | undefined;
-        if (current?.calendar?.id !== calendarId) return null;
+        if ((current?.calendar?.id ?? null) !== calendarId) return null;
       }
       const changed = new Set<Write>();
       for (const write of batch) {
@@ -510,7 +510,8 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
  * ones still to come are deleted, and one under way ends now. Given `keep`,
  * the calendar the room uses now, it leaves that calendar's alone and takes
  * every other one's, including those of a calendar whose change was skipped
- * as out of date (see runWatchRoomCalendar).
+ * as out of date (see runWatchRoomCalendar); and it writes nothing once the
+ * room no longer uses `keep`, as the newer change takes over.
  */
 export async function removeGoogleBookings(
   db: Firestore,
@@ -530,6 +531,5 @@ export async function removeGoogleBookings(
     if (booking.start.toMillis() > now) writes.push({ ref: doc.ref, remove: true });
     else if (booking.status === "confirmed") writes.push({ ref: doc.ref, data: closeFields(booking, now)! });
   }
-  await commitWrites(db, room, writes);
-  return writes.length;
+  return (await commitWrites(db, room, writes, keep)) === null ? 0 : writes.length;
 }

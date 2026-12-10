@@ -174,8 +174,12 @@ describe("watchRoomCalendar", () => {
     expect(google.fetch).not.toHaveBeenCalled();
     expect(db.read(SYNC_PATH)).toBeUndefined();
 
-    // Moved on while this change was being handled: the newer one already set the room up.
+    // Moved on while this change was being handled: the newer one already set the room up,
+    // and sees to the old calendar's bookings.
     await change(room(null), room(writableCalendar));
+    const link = { calendarId: CALENDAR_ID, eventId: "board-event" };
+    db.seed("offices/o1/bookings/g1", bookingDoc({ source: "google", google: { calendarId: CALENDAR_ID, eventId: "e" } }));
+    db.seed("offices/o1/bookings/b1", bookingDoc({ google: link }));
     const newer = { ...ROOM, calendarId: OTHER.id, channel: null, leaseUntil: 0, dirty: false };
     db.seed(ROOM_PATH, room(null));
     const fetch = google.fetch;
@@ -193,6 +197,38 @@ describe("watchRoomCalendar", () => {
 
     expect(db.read(SYNC_PATH)).toEqual(newer);
     expect(enqueueSync).not.toHaveBeenCalled();
+    expect(db.read("offices/o1/bookings/g1")).toBeDefined();
+    expect(db.read("offices/o1/bookings/b1")?.["google"]).toEqual(link);
+    expect(logger.info).toHaveBeenLastCalledWith("Room calendar unlinked", { ...ROOM, removed: 0, released: 0 });
+  });
+
+  it("leaves the channel of a calendar linked just after it checked the room to that newer change", async () => {
+    await change(room(null), room(writableCalendar));
+    const newer = {
+      ...ROOM,
+      calendarId: OTHER.id,
+      channel: { id: "other-channel", resourceId: "other-resource", expiration: NOW + 24 * HOUR },
+      leaseUntil: 0,
+      dirty: false,
+    };
+    db.seed(ROOM_PATH, room(null));
+    // The room is linked to OTHER, and its channel recorded, right after this unlink first reads the room.
+    const snapshot = db.snapshot.bind(db);
+    let checked = false;
+    vi.spyOn(db, "snapshot").mockImplementation((ref) => {
+      const snap = snapshot(ref);
+      if (ref.path === ROOM_PATH && !checked) {
+        checked = true;
+        db.seed(ROOM_PATH, room(OTHER));
+        db.seed(SYNC_PATH, newer);
+      }
+      return snap;
+    });
+
+    await runWatchRoomCalendar(ROOM, room(writableCalendar), room(null), { enqueueSync });
+
+    expect(google.stopped).toEqual([]);
+    expect(db.read(SYNC_PATH)).toEqual(newer);
   });
 
   it("stops watching a deleted room's calendar, leaving its bookings to the room's cleanup", async () => {
