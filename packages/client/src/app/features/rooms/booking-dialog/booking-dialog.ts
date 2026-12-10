@@ -1,4 +1,4 @@
-import { Component, computed, input, signal, viewChild } from '@angular/core';
+import { Component, LOCALE_ID, computed, inject, input, signal, viewChild } from '@angular/core';
 import {
   FormField,
   disabled,
@@ -9,6 +9,7 @@ import {
   validate,
 } from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
+import { HlmDatePickerImports } from '@spartan-ng/helm/date-picker';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
@@ -22,6 +23,8 @@ import {
   zonedTimeToUtc,
 } from '../../../shared/types/board';
 import { slotDraft, type BookingSlotDraft } from '../data/room-time';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
+import { parseDateInput, toDateInputValue } from '../../../shared/utils/date-input';
 
 /**
  * What the dialog hands its `saveHandler`: a new booking, or a change to the
@@ -53,11 +56,13 @@ type BookingFormModel = BookingSlotDraft & { title: string };
   imports: [
     HlmDialogImports,
     HlmButton,
+    HlmDatePickerImports,
     HlmFieldImports,
     HlmInput,
     HlmSpinner,
     FormField,
     HoldToConfirm,
+    DialogBody,
   ],
   template: `
     <hlm-dialog #dialog>
@@ -67,45 +72,58 @@ type BookingFormModel = BookingSlotDraft & { title: string };
           <p hlmDialogDescription>Times are in {{ timeZone() }}.</p>
         </hlm-dialog-header>
 
-        <form class="flex flex-col gap-4 py-2" (submit)="$event.preventDefault(); save()">
-          <div hlmField>
-            <label hlmFieldLabel for="booking-title">What's it for?</label>
-            <input
-              hlmInput
-              id="booking-title"
-              placeholder="e.g. Sprint planning"
-              [formField]="bookingForm.title"
-            />
-          </div>
-          <div hlmField>
-            <label hlmFieldLabel for="booking-date">Date</label>
-            <input hlmInput id="booking-date" type="date" [formField]="bookingForm.date" />
-          </div>
-          <div class="grid grid-cols-2 gap-3">
+        <form class="flex min-h-0 flex-col gap-4" (submit)="$event.preventDefault(); save()">
+          <div appDialogBody class="flex flex-col gap-4 py-2">
             <div hlmField>
-              <label hlmFieldLabel for="booking-start">Start</label>
-              <input hlmInput id="booking-start" type="time" [formField]="bookingForm.start" />
+              <label hlmFieldLabel for="booking-title">What's it for?</label>
+              <input
+                hlmInput
+                id="booking-title"
+                placeholder="e.g. Sprint planning"
+                [formField]="bookingForm.title"
+              />
             </div>
             <div hlmField>
-              <label hlmFieldLabel for="booking-end">End</label>
-              <input hlmInput id="booking-end" type="time" [formField]="bookingForm.end" />
+              <label hlmFieldLabel for="booking-date">Date</label>
+              <hlm-date-picker
+                align="start"
+                autoCloseOnSelect
+                [date]="pickedDate()"
+                [formatDate]="formatDate"
+                [disabled]="bookingForm.date().disabled()"
+                (dateChange)="pickDate($event)"
+              >
+                <hlm-date-picker-trigger buttonId="booking-date" class="w-full"
+                  >Pick a date</hlm-date-picker-trigger
+                >
+              </hlm-date-picker>
             </div>
-          </div>
-          @if (endsNextDay()) {
-            <p class="text-muted-foreground -mt-2 text-sm">Ends the next day.</p>
-          }
-          @for (err of bookingForm.end().errors(); track err.kind) {
-            <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
-          }
-          @if (error()) {
-            <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
-          }
+            <div class="grid grid-cols-2 gap-3">
+              <div hlmField>
+                <label hlmFieldLabel for="booking-start">Start</label>
+                <input hlmInput id="booking-start" type="time" [formField]="bookingForm.start" />
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel for="booking-end">End</label>
+                <input hlmInput id="booking-end" type="time" [formField]="bookingForm.end" />
+              </div>
+            </div>
+            @if (endsNextDay()) {
+              <p class="text-muted-foreground -mt-2 text-sm">Ends the next day.</p>
+            }
+            @for (err of bookingForm.end().errors(); track err.kind) {
+              <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+            }
+            @if (error()) {
+              <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
+            }
 
-          @if (editing()?.startLocked) {
-            <p class="text-muted-foreground text-sm">
-              This meeting has started, so only its end can change.
-            </p>
-          }
+            @if (editing()?.startLocked) {
+              <p class="text-muted-foreground text-sm">
+                This meeting has started, so only its end can change.
+              </p>
+            }
+          </div>
 
           <hlm-dialog-footer>
             @if (editing()?.canCancel && cancelHandler()) {
@@ -153,6 +171,24 @@ export class BookingDialog {
   /** The booking being edited, or null when making a new one. */
   protected readonly editing = signal<BookingEdit | null>(null);
   protected readonly model = signal<BookingFormModel>({ title: '', date: '', start: '', end: '' });
+
+  /**
+   * The date as the picker holds it: a local `Date` for the `YYYY-MM-DD` day,
+   * or `undefined` for none (its calendar can't take `null`).
+   */
+  protected readonly pickedDate = computed(() => parseDateInput(this.model().date) ?? undefined);
+  private readonly dateFormat = new Intl.DateTimeFormat(inject(LOCALE_ID), {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  protected readonly formatDate = (date: Date): string => this.dateFormat.format(date);
+
+  /** Picking the chosen day again clears it, which leaves the booking needing a date. */
+  protected pickDate(date: Date | null): void {
+    this.bookingForm.date().value.set(date ? toDateInputValue(date) : '');
+  }
   /**
    * The times in the form as instants, or null while one is missing. An end
    * that isn't after the start is the next day's, as on Google Calendar, when

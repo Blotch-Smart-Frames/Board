@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { render, screen, waitFor, within } from '@testing-library/angular';
-import userEvent from '@testing-library/user-event';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import type { Booking, List, MeetingActionItem } from '../../../shared/types/board';
 import { UserBoardsStore } from '../../boards/data/user-boards.store';
@@ -38,6 +38,12 @@ const BOARD1_LISTS = [
   list('todo', 'To do', 'a1'),
 ];
 
+/** Opens `select` and picks its option named `name`. */
+async function pick(user: UserEvent, select: HTMLElement, name: string): Promise<void> {
+  await user.click(select);
+  await user.click(await screen.findByRole('option', { name }));
+}
+
 const booking = (fields: Partial<Booking> = {}) =>
   ({ id: 'b1', agenda: null, ...fields }) as Booking;
 const items = (count: number): MeetingActionItem[] =>
@@ -71,22 +77,22 @@ describe('ActionItemsDialog', () => {
       booking({ agenda: { boardId: 'board1', items: [], showOnDisplay: false } }),
     );
 
-    expect(within(dialog).getByLabelText('Board')).toHaveValue('board1');
+    expect(within(dialog).getByLabelText('Board')).toHaveTextContent('Product');
     expect(within(dialog).queryByLabelText('List')).not.toBeInTheDocument();
     emitLists('board1', BOARD1_LISTS);
     const listSelect = await within(dialog).findByLabelText('List');
-    expect(listSelect).toHaveValue('todo');
+    expect(listSelect).toHaveTextContent('To do');
+    await user.click(listSelect);
     expect(
-      within(listSelect)
-        .getAllByRole('option')
-        .map((option) => option.textContent?.trim()),
+      (await screen.findAllByRole('option')).map((option) => option.textContent?.trim()),
     ).toEqual(['Archive', 'To do', 'Doing']);
+    await user.keyboard('{Escape}');
     expect(within(dialog).getByRole('button', { name: 'Add tasks' })).toBeDisabled();
 
     await user.type(within(dialog).getByLabelText('Action items'), 'Send the notes');
     expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeEnabled();
     await user.type(within(dialog).getByLabelText('Action items'), '{Enter}{Enter}  Book a venue ');
-    await user.selectOptions(listSelect, 'doing');
+    await pick(user, listSelect, 'Doing');
     await user.click(within(dialog).getByRole('button', { name: 'Add tasks' }));
 
     expect(saveHandler).toHaveBeenCalledWith('b1', {
@@ -102,19 +108,19 @@ describe('ActionItemsDialog', () => {
     const { open } = await setUp();
     const dialog = await open(booking());
 
-    expect(within(dialog).getByLabelText('Board')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Board')).toHaveTextContent('Choose a board');
     await user.type(within(dialog).getByLabelText('Action items'), 'Send the notes');
     expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeDisabled();
 
-    await user.selectOptions(within(dialog).getByLabelText('Board'), 'board2');
+    await pick(user, within(dialog).getByLabelText('Board'), 'Marketing');
     emitLists('board2', []);
     expect(await within(dialog).findByText('This board has no lists yet.')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Add task' })).toBeDisabled();
 
     // Every list is an archive: the tasks go to the first one, archived.
     emitLists('board2', [list('old', 'Old', 'a0')]);
-    expect(await within(dialog).findByLabelText('List')).toHaveValue('old');
-    await user.selectOptions(within(dialog).getByLabelText('Board'), '');
+    expect(await within(dialog).findByLabelText('List')).toHaveTextContent('Old');
+    await pick(user, within(dialog).getByLabelText('Board'), 'Choose a board');
     expect(within(dialog).queryByLabelText('List')).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -127,7 +133,7 @@ describe('ActionItemsDialog', () => {
       booking({ agenda: { boardId: 'board1', items: [], showOnDisplay: false } }),
     );
     emitLists('board1', BOARD1_LISTS);
-    await user.selectOptions(await within(dialog).findByLabelText('List'), 'doing');
+    await pick(user, await within(dialog).findByLabelText('List'), 'Doing');
 
     // Someone renames, moves and adds lists while the dialog is open.
     emitLists('board1', [
@@ -136,16 +142,12 @@ describe('ActionItemsDialog', () => {
       list('doing', 'In progress', 'a3'),
     ]);
     await waitFor(() =>
-      expect(within(dialog).getByRole('option', { name: 'In progress' })).toBeInTheDocument(),
+      expect(within(dialog).getByLabelText('List')).toHaveTextContent('In progress'),
     );
-    expect(within(dialog).getByLabelText('List')).toHaveValue('doing');
 
     // The picked list is deleted: back to the first one that isn't an archive.
     emitLists('board1', [list('review', 'Review', 'a2'), list('todo', 'Next up', 'a1')]);
-    await waitFor(() =>
-      expect(within(dialog).queryByRole('option', { name: 'In progress' })).not.toBeInTheDocument(),
-    );
-    expect(within(dialog).getByLabelText('List')).toHaveValue('todo');
+    await waitFor(() => expect(within(dialog).getByLabelText('List')).toHaveTextContent('Next up'));
     await user.type(within(dialog).getByLabelText('Action items'), 'Send the notes');
     await user.click(within(dialog).getByRole('button', { name: 'Add task' }));
     expect(saveHandler).toHaveBeenCalledWith('b1', {

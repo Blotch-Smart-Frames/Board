@@ -91,15 +91,21 @@ type TabId = 'details' | 'sprint' | 'history' | 'advanced';
               <button hlmTabsTrigger="advanced">Advanced</button>
             </hlm-tabs-list>
 
-            <div hlmTabsContent="details" class="flex flex-col gap-5 overflow-y-auto py-3">
+            <div
+              hlmTabsContent="details"
+              class="flex flex-col gap-5 scroll-fade overflow-y-auto py-3"
+            >
               <app-task-details-tab [task]="task" [boardId]="boardId()" />
             </div>
 
-            <div hlmTabsContent="sprint" class="flex flex-col gap-5 overflow-y-auto py-3">
+            <div
+              hlmTabsContent="sprint"
+              class="flex flex-col gap-5 scroll-fade overflow-y-auto py-3"
+            >
               <app-task-sprint-tab [task]="task" [boardId]="boardId()" />
             </div>
 
-            <div hlmTabsContent="history" class="overflow-y-auto py-2">
+            <div hlmTabsContent="history" class="scroll-fade overflow-y-auto py-2">
               @if (activeTab() === 'history') {
                 <app-history-section
                   [boardId]="boardId()"
@@ -111,7 +117,7 @@ type TabId = 'details' | 'sprint' | 'history' | 'advanced';
               }
             </div>
 
-            <div hlmTabsContent="advanced" class="overflow-y-auto py-2">
+            <div hlmTabsContent="advanced" class="scroll-fade overflow-y-auto py-2">
               @if (activeTab() === 'advanced') {
                 <app-task-migrate-form
                   [sourceBoardId]="boardId()"

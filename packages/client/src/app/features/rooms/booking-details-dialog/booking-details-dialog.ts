@@ -3,6 +3,7 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import type { Booking } from '../../../shared/types/board';
 import { MeetingTasks } from '../meeting-tasks/meeting-tasks';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /** A booking, and when it is, worded for the person looking. */
 export type BookingDetails = { booking: Booking; when: string };
@@ -18,7 +19,7 @@ type Shown = {
 /** A booking someone can see but not change: who has the room, and when. */
 @Component({
   selector: 'app-booking-details-dialog',
-  imports: [HlmDialogImports, HlmButton, MeetingTasks],
+  imports: [HlmDialogImports, HlmButton, MeetingTasks, DialogBody],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="sm:max-w-sm">
@@ -28,7 +29,7 @@ type Shown = {
           <h3 hlmDialogTitle>{{ details.title }}</h3>
           <p hlmDialogDescription>{{ details.when }}</p>
         </hlm-dialog-header>
-        <div class="flex flex-col gap-2 py-2 text-sm">
+        <div appDialogBody class="flex flex-col gap-2 py-2 text-sm">
           <p>{{ details.organizer }}</p>
           @if (details.note) {
             <p class="text-muted-foreground">{{ details.note }}</p>

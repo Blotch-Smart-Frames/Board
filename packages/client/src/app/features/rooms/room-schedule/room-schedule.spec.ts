@@ -389,8 +389,8 @@ describe('RoomSchedule', () => {
 
     await user.click(screen.getByRole('button', { name: 'Book' }));
     const date = await screen.findByLabelText('Date');
-    await user.clear(date);
-    await user.type(date, '2026-10-15');
+    await user.click(date);
+    await user.click(await screen.findByRole('gridcell', { name: '15' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -425,8 +425,8 @@ describe('RoomSchedule', () => {
     await user.click(screen.getByRole('button', { name: 'Book' }));
     expect(await screen.findByLabelText('Start')).toHaveValue('10:00');
     const date = screen.getByLabelText('Date');
-    await user.clear(date);
-    await user.type(date, '2026-10-15');
+    await user.click(date);
+    await user.click(await screen.findByRole('gridcell', { name: '15' }));
     await user.type(screen.getByLabelText("What's it for?"), 'Offsite prep');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
 
@@ -517,7 +517,7 @@ describe('RoomSchedule', () => {
         end: Date.UTC(2026, 9, 15, 13, 30),
       });
       expect(await screen.findByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Date')).toHaveValue('2026-10-15');
+      expect(screen.getByLabelText('Date')).toHaveTextContent('Thu, Oct 15, 2026');
       expect(screen.getByLabelText('Start')).toHaveValue('14:00');
       expect(screen.getByLabelText('End')).toHaveValue('14:30');
 

@@ -4,6 +4,7 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { collectionSignal } from '../../../core/interop/signal-interop';
@@ -16,6 +17,7 @@ import {
 } from '../../../shared/types/board';
 import { compareOrder } from '../../../shared/utils/ordering';
 import { UserBoardsStore } from '../../boards/data/user-boards.store';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 /**
  * Turns a meeting's action items into tasks on a board, one per line, at the
@@ -23,10 +25,18 @@ import { UserBoardsStore } from '../../boards/data/user-boards.store';
  */
 @Component({
   selector: 'app-action-items-dialog',
-  imports: [HlmDialogImports, HlmButton, HlmFieldImports, HlmInput, HlmSpinner],
+  imports: [
+    HlmDialogImports,
+    HlmButton,
+    HlmFieldImports,
+    HlmInput,
+    HlmSelectImports,
+    HlmSpinner,
+    DialogBody,
+  ],
   template: `
     <hlm-dialog #dialog>
-      <hlm-dialog-content *hlmDialogPortal class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <hlm-dialog-content *hlmDialogPortal class="sm:max-w-md">
         <hlm-dialog-header>
           <h3 hlmDialogTitle>Action items</h3>
           <p hlmDialogDescription>
@@ -34,60 +44,76 @@ import { UserBoardsStore } from '../../boards/data/user-boards.store';
           </p>
         </hlm-dialog-header>
 
-        <form class="flex flex-col gap-4 py-2" (submit)="$event.preventDefault(); save()">
-          <div hlmField>
-            <label hlmFieldLabel for="action-items-board">Board</label>
-            <select hlmInput id="action-items-board" (change)="chooseBoard($event)">
-              <option value="" [selected]="!boardId()">Choose a board</option>
-              @for (board of boards(); track board.id) {
-                <option [value]="board.id" [selected]="board.id === boardId()">
-                  {{ board.title }}
-                </option>
-              }
-            </select>
-          </div>
+        <form class="flex min-h-0 flex-col gap-4" (submit)="$event.preventDefault(); save()">
+          <div appDialogBody class="flex flex-col gap-4 py-2">
+            <div hlmField>
+              <label hlmFieldLabel for="action-items-board">Board</label>
+              <hlm-select
+                [value]="boardId() ?? ''"
+                [itemToString]="boardTitle"
+                (valueChange)="chooseBoard($event!)"
+              >
+                <hlm-select-trigger buttonId="action-items-board" class="w-full">
+                  <hlm-select-value placeholder="Choose a board" />
+                </hlm-select-trigger>
+                <hlm-select-content *hlmSelectPortal>
+                  <hlm-select-item value="">Choose a board</hlm-select-item>
+                  @for (board of boards(); track board.id) {
+                    <hlm-select-item [value]="board.id">{{ board.title }}</hlm-select-item>
+                  }
+                </hlm-select-content>
+              </hlm-select>
+            </div>
 
-          @if (boardId()) {
-            @if (lists(); as lists) {
-              @if (lists.length === 0) {
-                <p class="text-muted-foreground text-sm">This board has no lists yet.</p>
+            @if (boardId()) {
+              @if (lists(); as lists) {
+                @if (lists.length === 0) {
+                  <p class="text-muted-foreground text-sm">This board has no lists yet.</p>
+                } @else {
+                  <div hlmField>
+                    <label hlmFieldLabel for="action-items-list">List</label>
+                    <hlm-select
+                      [value]="listId()"
+                      [itemToString]="listTitle"
+                      (valueChange)="listId.set($event!)"
+                    >
+                      <hlm-select-trigger buttonId="action-items-list" class="w-full">
+                        <hlm-select-value />
+                      </hlm-select-trigger>
+                      <hlm-select-content *hlmSelectPortal>
+                        @for (list of lists; track list.id) {
+                          <hlm-select-item [value]="list.id">{{ list.title }}</hlm-select-item>
+                        }
+                      </hlm-select-content>
+                    </hlm-select>
+                  </div>
+                }
               } @else {
-                <div hlmField>
-                  <label hlmFieldLabel for="action-items-list">List</label>
-                  <select hlmInput id="action-items-list" (change)="chooseList($event)">
-                    @for (list of lists; track list.id) {
-                      <option [value]="list.id" [selected]="list.id === listId()">
-                        {{ list.title }}
-                      </option>
-                    }
-                  </select>
-                </div>
+                <hlm-spinner class="size-5" />
               }
-            } @else {
-              <hlm-spinner class="size-5" />
             }
-          }
 
-          <div hlmField>
-            <label hlmFieldLabel for="action-items-text">Action items</label>
-            <textarea
-              hlmInput
-              id="action-items-text"
-              class="min-h-28"
-              placeholder="One per line"
-              [value]="text()"
-              (input)="onText($event)"
-            ></textarea>
-            @if (tooMany()) {
-              <hlm-field-error forceShow>
-                A meeting can have at most {{ maxItems }} action items.
-              </hlm-field-error>
+            <div hlmField>
+              <label hlmFieldLabel for="action-items-text">Action items</label>
+              <textarea
+                hlmInput
+                id="action-items-text"
+                class="min-h-28"
+                placeholder="One per line"
+                [value]="text()"
+                (input)="onText($event)"
+              ></textarea>
+              @if (tooMany()) {
+                <hlm-field-error forceShow>
+                  A meeting can have at most {{ maxItems }} action items.
+                </hlm-field-error>
+              }
+            </div>
+
+            @if (error()) {
+              <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
             }
           </div>
-
-          @if (error()) {
-            <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
-          }
 
           <hlm-dialog-footer>
             <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="close()">
@@ -190,16 +216,19 @@ export class ActionItemsDialog {
     this.dialog().close(undefined);
   }
 
-  protected chooseBoard(event: Event): void {
-    this.boardId.set((event.target as HTMLSelectElement).value || null);
+  /** `''` is "Choose a board". */
+  protected chooseBoard(boardId: string): void {
+    this.boardId.set(boardId || null);
   }
+
+  protected readonly boardTitle = (id: string): string =>
+    this.boards().find((board) => board.id === id)?.title ?? '';
+  // The list picker only shows once the lists have loaded, and only holds one of them.
+  protected readonly listTitle = (id: string): string =>
+    this.lists()!.find((list) => list.id === id)!.title;
 
   protected onText(event: Event): void {
     this.text.set((event.target as HTMLTextAreaElement).value);
-  }
-
-  protected chooseList(event: Event): void {
-    this.listId.set((event.target as HTMLSelectElement).value);
   }
 
   protected async save(): Promise<void> {

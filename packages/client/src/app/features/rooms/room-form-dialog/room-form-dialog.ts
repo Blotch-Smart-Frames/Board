@@ -12,10 +12,14 @@ import {
   validate,
 } from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
+import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
+import { HlmLabelImports } from '@spartan-ng/helm/label';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import { NumberStepper } from '../../../shared/components/number-stepper/number-stepper';
 import {
   DEFAULT_ROOM_CHECK_IN,
   DEFAULT_ROOM_PRIVACY,
@@ -31,6 +35,7 @@ import {
   type RoomSettingsInput,
   type WalkUpMinutes,
 } from '../../../shared/types/board';
+import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 
 type RoomFormModel = Omit<RoomSettingsInput, 'floor'> & { floor: string };
 
@@ -70,180 +75,209 @@ function minutesWithin(value: number | null, low: number, high: number, fallback
     HlmDialogImports,
     HlmButton,
     HlmFieldImports,
+    HlmCheckboxImports,
     HlmInput,
+    HlmLabelImports,
+    HlmSelectImports,
     HlmSpinner,
     FormField,
+    NumberStepper,
+    DialogBody,
     NgTemplateOutlet,
   ],
   template: `
     <hlm-dialog #dialog>
-      <hlm-dialog-content *hlmDialogPortal class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <hlm-dialog-content *hlmDialogPortal class="sm:max-w-md">
         <hlm-dialog-header>
           <h3 hlmDialogTitle>{{ heading() }}</h3>
         </hlm-dialog-header>
 
-        <form class="flex flex-col gap-4 py-2" (submit)="$event.preventDefault(); save()">
-          <div hlmField>
-            <label hlmFieldLabel for="room-name">Name</label>
-            <input
-              hlmInput
-              id="room-name"
-              placeholder="e.g. Boardroom"
-              [formField]="roomForm.name"
-            />
-            @if (roomForm.name().touched()) {
-              @for (err of roomForm.name().errors(); track err.kind) {
-                <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
-              }
-            }
-          </div>
-          <div class="grid grid-cols-2 gap-3">
+        <form class="flex min-h-0 flex-col gap-4" (submit)="$event.preventDefault(); save()">
+          <div appDialogBody class="flex flex-col gap-4 py-2">
             <div hlmField>
-              <label hlmFieldLabel for="room-capacity">Seats</label>
-              <input hlmInput id="room-capacity" type="number" [formField]="roomForm.capacity" />
-            </div>
-            <div hlmField>
-              <label hlmFieldLabel for="room-floor">Location</label>
+              <label hlmFieldLabel for="room-name">Name</label>
               <input
                 hlmInput
-                id="room-floor"
-                placeholder="e.g. 2nd floor"
-                [formField]="roomForm.floor"
+                id="room-name"
+                placeholder="e.g. Boardroom"
+                [formField]="roomForm.name"
               />
-            </div>
-          </div>
-          @for (err of roomForm.capacity().errors(); track err.kind) {
-            <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
-          }
-          <fieldset>
-            <legend class="mb-2 text-sm font-medium">Facilities</legend>
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              @for (option of builtInOptions; track option.key) {
-                <ng-container
-                  [ngTemplateOutlet]="facilityBox"
-                  [ngTemplateOutletContext]="{ $implicit: option }"
-                />
+              @if (roomForm.name().touched()) {
+                @for (err of roomForm.name().errors(); track err.kind) {
+                  <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+                }
               }
             </div>
-            @if (customOptions().length > 0) {
-              <p class="text-muted-foreground mt-3 mb-2 text-xs font-medium">This office's own</p>
+            <div class="grid grid-cols-2 gap-3">
+              <div hlmField>
+                <label hlmFieldLabel for="room-capacity">Seats</label>
+                <app-number-stepper class="w-full">
+                  <input
+                    hlmInput
+                    id="room-capacity"
+                    type="number"
+                    [formField]="roomForm.capacity"
+                  />
+                </app-number-stepper>
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel for="room-floor">Location</label>
+                <input
+                  hlmInput
+                  id="room-floor"
+                  placeholder="e.g. 2nd floor"
+                  [formField]="roomForm.floor"
+                />
+              </div>
+            </div>
+            @for (err of roomForm.capacity().errors(); track err.kind) {
+              <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+            }
+            <fieldset>
+              <legend class="mb-2 text-sm font-medium">Facilities</legend>
               <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                @for (option of customOptions(); track option.key) {
+                @for (option of builtInOptions; track option.key) {
                   <ng-container
                     [ngTemplateOutlet]="facilityBox"
                     [ngTemplateOutletContext]="{ $implicit: option }"
                   />
                 }
               </div>
-            } @else {
-              <p class="text-muted-foreground mt-2 text-xs">
-                Add the office's own, like a Zoom Room, from its Facilities.
-              </p>
-            }
-            <ng-template #facilityBox let-option>
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="accent-primary size-4"
-                  [checked]="has(option.key)"
-                  [disabled]="!has(option.key) && atCustomLimit(option.key)"
-                  (change)="toggleFacility(option.key)"
-                />
-                {{ option.label }}
-              </label>
-            </ng-template>
-          </fieldset>
-          <fieldset class="flex flex-col gap-2">
-            <legend class="mb-2 text-sm font-medium">
-              Door displays and the room's QR code show
-            </legend>
-            @for (option of privacyOptions; track option.value) {
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="room-privacy"
-                  class="accent-primary size-4"
-                  [value]="option.value"
-                  [checked]="model().privacy === option.value"
-                  (change)="setPrivacy(option.value)"
-                />
-                {{ option.label }}
-              </label>
-            }
-          </fieldset>
-          <fieldset class="flex flex-col gap-3">
-            <legend class="mb-2 text-sm font-medium">Check-in</legend>
-            <label class="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                class="accent-primary size-4"
-                [formField]="roomForm.checkIn.required"
-              />
-              Give the room back if nobody checks in
-            </label>
-            @if (model().checkIn.required) {
-              <div class="grid grid-cols-2 gap-3">
-                <div hlmField>
-                  <label hlmFieldLabel for="room-release">Release after (minutes)</label>
-                  <input
-                    hlmInput
-                    id="room-release"
-                    type="number"
-                    [formField]="roomForm.checkIn.releaseAfterMinutes"
-                  />
-                </div>
-                <div hlmField>
-                  <label hlmFieldLabel for="room-check-in-opens">Opens before (minutes)</label>
-                  <input
-                    hlmInput
-                    id="room-check-in-opens"
-                    type="number"
-                    [formField]="roomForm.checkIn.opensMinutesBefore"
-                  />
-                </div>
-              </div>
-              @for (err of roomForm.checkIn.releaseAfterMinutes().errors(); track err.kind) {
-                <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
-              }
-              @for (err of roomForm.checkIn.opensMinutesBefore().errors(); track err.kind) {
-                <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
-              }
-            }
-          </fieldset>
-          <fieldset class="flex flex-col gap-3">
-            <legend class="mb-2 text-sm font-medium">Booking at the door</legend>
-            <label class="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                class="accent-primary size-4"
-                [formField]="roomForm.walkUp.enabled"
-              />
-              Let people book from the room's QR code
-            </label>
-            @if (model().walkUp.enabled) {
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  class="accent-primary size-4"
-                  [formField]="roomForm.walkUp.anonymous"
-                />
-                Without signing in to Board
-              </label>
-              <div hlmField>
-                <label hlmFieldLabel for="room-walk-up-max">Longest booking</label>
-                <select hlmInput id="room-walk-up-max" (change)="setWalkUpMax($event)">
-                  @for (minutes of walkUpMinutes; track minutes) {
-                    <option [value]="minutes" [selected]="model().walkUp.maxMinutes === minutes">
-                      {{ minutes }} minutes
-                    </option>
+              @if (customOptions().length > 0) {
+                <p class="text-muted-foreground mt-3 mb-2 text-xs font-medium">This office's own</p>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  @for (option of customOptions(); track option.key) {
+                    <ng-container
+                      [ngTemplateOutlet]="facilityBox"
+                      [ngTemplateOutletContext]="{ $implicit: option }"
+                    />
                   }
-                </select>
-              </div>
+                </div>
+              } @else {
+                <p class="text-muted-foreground mt-2 text-xs">
+                  Add the office's own, like a Zoom Room, from its Facilities.
+                </p>
+              }
+              <ng-template #facilityBox let-option>
+                <label hlmLabel class="font-normal">
+                  <hlm-checkbox
+                    [checked]="has(option.key)"
+                    [disabled]="!has(option.key) && atCustomLimit(option.key)"
+                    (checkedChange)="toggleFacility(option.key)"
+                  />
+                  {{ option.label }}
+                </label>
+              </ng-template>
+            </fieldset>
+            <fieldset class="flex flex-col gap-2">
+              <legend class="mb-2 text-sm font-medium">
+                Door displays and the room's QR code show
+              </legend>
+              @for (option of privacyOptions; track option.value) {
+                <label class="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="room-privacy"
+                    class="accent-primary size-4"
+                    [value]="option.value"
+                    [checked]="model().privacy === option.value"
+                    (change)="setPrivacy(option.value)"
+                  />
+                  {{ option.label }}
+                </label>
+              }
+            </fieldset>
+            <fieldset class="flex flex-col">
+              <legend class="mb-2 text-sm font-medium">Check-in</legend>
+              <label hlmLabel class="leading-snug">
+                <hlm-checkbox [formField]="roomForm.checkIn.required" />
+                Give the room back if nobody checks in
+              </label>
+              @if (model().checkIn.required) {
+                <div class="expand" animate.enter="expand-enter" animate.leave="expand-leave">
+                  <div>
+                    <div class="flex flex-col gap-3 pt-3">
+                      <div class="grid grid-cols-2 gap-3">
+                        <div hlmField>
+                          <label hlmFieldLabel for="room-release">Release after (minutes)</label>
+                          <app-number-stepper class="w-full">
+                            <input
+                              hlmInput
+                              id="room-release"
+                              type="number"
+                              [formField]="roomForm.checkIn.releaseAfterMinutes"
+                            />
+                          </app-number-stepper>
+                        </div>
+                        <div hlmField>
+                          <label hlmFieldLabel for="room-check-in-opens"
+                            >Opens before (minutes)</label
+                          >
+                          <app-number-stepper class="w-full">
+                            <input
+                              hlmInput
+                              id="room-check-in-opens"
+                              type="number"
+                              [formField]="roomForm.checkIn.opensMinutesBefore"
+                            />
+                          </app-number-stepper>
+                        </div>
+                      </div>
+                      @for (
+                        err of roomForm.checkIn.releaseAfterMinutes().errors();
+                        track err.kind
+                      ) {
+                        <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+                      }
+                      @for (err of roomForm.checkIn.opensMinutesBefore().errors(); track err.kind) {
+                        <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
+                      }
+                    </div>
+                  </div>
+                </div>
+              }
+            </fieldset>
+            <fieldset class="flex flex-col">
+              <legend class="mb-2 text-sm font-medium">Booking at the door</legend>
+              <label hlmLabel class="leading-snug">
+                <hlm-checkbox [formField]="roomForm.walkUp.enabled" />
+                Let people book from the room's QR code
+              </label>
+              @if (model().walkUp.enabled) {
+                <div class="expand" animate.enter="expand-enter" animate.leave="expand-leave">
+                  <div>
+                    <div class="flex flex-col gap-3 pt-3">
+                      <label hlmLabel class="leading-snug">
+                        <hlm-checkbox [formField]="roomForm.walkUp.anonymous" />
+                        Without signing in to Board
+                      </label>
+                      <div hlmField>
+                        <label hlmFieldLabel for="room-walk-up-max">Longest booking</label>
+                        <hlm-select
+                          [formField]="roomForm.walkUp.maxMinutes"
+                          [itemToString]="minutesLabel"
+                        >
+                          <hlm-select-trigger buttonId="room-walk-up-max" class="w-full">
+                            <hlm-select-value />
+                          </hlm-select-trigger>
+                          <hlm-select-content *hlmSelectPortal>
+                            @for (minutes of walkUpMinutes; track minutes) {
+                              <hlm-select-item [value]="minutes">{{
+                                minutesLabel(minutes)
+                              }}</hlm-select-item>
+                            }
+                          </hlm-select-content>
+                        </hlm-select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              }
+            </fieldset>
+            @if (error()) {
+              <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
             }
-          </fieldset>
-          @if (error()) {
-            <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
-          }
+          </div>
 
           <hlm-dialog-footer>
             <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="close()">
@@ -278,6 +312,7 @@ export class RoomFormDialog {
   );
   protected readonly privacyOptions = ROOM_PRIVACY_OPTIONS;
   protected readonly walkUpMinutes = WALK_UP_MINUTES;
+  protected readonly minutesLabel = (minutes: WalkUpMinutes): string => `${minutes} minutes`;
 
   protected readonly model = signal<RoomFormModel>(EMPTY_ROOM);
   protected readonly roomForm = form(this.model, (path) => {
@@ -361,11 +396,6 @@ export class RoomFormDialog {
 
   protected setPrivacy(privacy: RoomPrivacy): void {
     this.model.update((room) => ({ ...room, privacy }));
-  }
-
-  protected setWalkUpMax(event: Event): void {
-    const maxMinutes = Number((event.target as HTMLSelectElement).value) as WalkUpMinutes;
-    this.model.update((room) => ({ ...room, walkUp: { ...room.walkUp, maxMinutes } }));
   }
 
   protected async save(): Promise<void> {

@@ -2,26 +2,29 @@ import { Component, computed, input, linkedSignal, output, signal } from '@angul
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
+import { NumberStepper } from '../../../../shared/components/number-stepper/number-stepper';
 
 export const DEFAULT_SPRINT_DURATION_DAYS = 14;
 
 @Component({
   selector: 'app-sprint-duration-config',
-  imports: [HlmButton, HlmFieldImports, HlmInput],
+  imports: [HlmButton, HlmFieldImports, HlmInput, NumberStepper],
   template: `
     <div hlmField>
       <label hlmFieldLabel for="sprint-duration">Default sprint duration</label>
       <div class="flex items-center gap-2">
-        <input
-          hlmInput
-          id="sprint-duration"
-          type="number"
-          min="1"
-          max="365"
-          class="w-24"
-          [value]="durationDays()"
-          (input)="durationDays.set($any($event.target).value)"
-        />
+        <app-number-stepper>
+          <input
+            hlmInput
+            id="sprint-duration"
+            type="number"
+            min="1"
+            max="365"
+            class="w-16"
+            [value]="durationDays()"
+            (input)="durationDays.set($any($event.target).value)"
+          />
+        </app-number-stepper>
         <span class="text-sm">days</span>
         <button
           hlmBtn
