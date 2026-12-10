@@ -596,6 +596,32 @@ describe("roomsBooking", () => {
         ]);
       });
 
+      it("checks the meeting's limit again as it records them, and takes back the tasks of a capture that lost", async () => {
+        const items = Array.from({ length: 29 }, (_, index) => ({ boardId: "board1", taskId: `x${index}`, title: "x" }));
+        seedBooking("b1", { actionItems: items });
+        // Another capture adds the thirtieth item while this one creates its task.
+        const batch = db.batch.bind(db);
+        vi.spyOn(db, "batch").mockImplementationOnce(() => {
+          const tasks = batch();
+          const commit = tasks.commit.bind(tasks);
+          tasks.commit = async () => {
+            const result = await commit();
+            const path = `${OFFICE}/bookings/b1`;
+            db.seed(path, { ...db.read(path), actionItems: [...items, { boardId: "board1", taskId: "y", title: "y" }] });
+            return result;
+          };
+          return tasks;
+        });
+
+        await expectError(
+          call(as("u-alice", capture({ boardId: "board1", titles: ["One more"] }))),
+          "invalid-argument",
+          "A meeting can have at most 30 action items, and this one has 30.",
+        );
+        expect(booking("b1")["actionItems"]).toHaveLength(30);
+        expect(tasksOf("board1").find((task) => task["title"] === "One more")).toBeUndefined();
+      });
+
       it("says how many fit when there's room for some", async () => {
         for (let index = 0; index < 16; index += 1) {
           db.seed(`boards/board1/tasks/full${index}`, { title: "Busy", listId: "todo", order: `b${index}`, archive: false });

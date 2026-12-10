@@ -15,6 +15,7 @@ import {
   isArchivalList,
   isMember,
   loadLists,
+  taskDoc,
 } from "../mcp/board-data";
 import { escapeHtml } from "../mcp/format";
 import { RoomsError } from "./errors";
@@ -117,4 +118,14 @@ export async function createActionItemTasks(
     if (error instanceof ToolError) throw new RoomsError("failed-precondition", error.message);
     throw error;
   }
+}
+
+/** Takes back the tasks of action items that couldn't be added to their meeting. */
+export async function removeActionItemTasks(
+  db: Firestore,
+  items: MeetingActionItem[],
+): Promise<void> {
+  const batch = db.batch();
+  for (const item of items) batch.delete(taskDoc(db, item.boardId, item.taskId));
+  await batch.commit();
 }
