@@ -63,7 +63,7 @@ export async function mirrorBooking(
   const booking = (after ?? before) as BookingDoc;
   if (booking.source === "google") return null;
   // The sync copied this change from Google. Sending it back could undo a later edit there.
-  if ((after?.google?.syncedAt ?? null) !== (before?.google?.syncedAt ?? null)) return null;
+  if (after && (after.google?.syncedAt ?? null) !== (before?.google?.syncedAt ?? null)) return null;
   const link = after?.google ?? before?.google ?? null;
   const client = async () => createCalendarClient(deps.fetch, await googleAccessToken(deps, officeId));
 

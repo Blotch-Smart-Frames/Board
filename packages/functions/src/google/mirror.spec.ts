@@ -142,4 +142,10 @@ describe("mirrorBooking", () => {
     await expect(mirror(linked(), undefined)).resolves.toBe("deleted");
     expect(google.writes()).toEqual([`DELETE /calendars/${CALENDAR_ID}/events/${EVENT_ID}`]);
   });
+
+  it("removes the event of a deleted booking the sync once updated from Google", async () => {
+    const edited = linked({ google: { ...link, syncedAt: NOW - HOUR } });
+    await expect(mirror(edited, undefined)).resolves.toBe("deleted");
+    expect(google.event(CALENDAR_ID, EVENT_ID)?.status).toBe("cancelled");
+  });
 });
