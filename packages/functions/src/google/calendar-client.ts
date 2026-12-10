@@ -1,3 +1,4 @@
+import { logger } from "firebase-functions/v2";
 import type { GoogleCalendarAccess, GoogleCalendarOption } from "@blotch/model";
 
 export const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
@@ -73,6 +74,8 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
         pageToken = body.nextPageToken;
         if (!pageToken) break;
       }
+      // Bounded so a misbehaving list can't keep the request going, but not silently.
+      if (pageToken) logger.warn("Google's calendar list ran past what Board reads", { listed: calendars.length });
       return calendars.sort(
         (a, b) => Number(b.isResource) - Number(a.isResource) || a.name.localeCompare(b.name),
       );
