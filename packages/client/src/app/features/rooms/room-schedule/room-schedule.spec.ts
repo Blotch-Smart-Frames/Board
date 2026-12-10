@@ -1,14 +1,19 @@
+import { BreakpointObserver } from '@angular/cdk/layout';
 import { signal } from '@angular/core';
+import type { ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { onSnapshot } from 'firebase/firestore';
+import { of } from 'rxjs';
 import { toast } from '@spartan-ng/brain/sonner';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import type { Booking, BookingStatus, Room } from '../../../shared/types/board';
 import { UserBoardsStore } from '../../boards/data/user-boards.store';
 import { OfficeStore } from '../data/office.store';
 import { timeFormatter, type RoomStatus } from '../data/room-time';
+import { RoomCalendar } from '../room-calendar/room-calendar';
 import { RoomSchedule } from './room-schedule';
 
 vi.mock('firebase/firestore', () => ({
@@ -58,6 +63,7 @@ function booking(
     organizer: { uid: fields.organizer ?? 'alice', name: 'Alice', email: null },
     start: ts(NOW + startMinutes * MINUTE),
     end: ts(NOW + endMinutes * MINUTE),
+    updatedAt: ts(NOW),
     status: fields.status ?? 'confirmed',
     source: fields.source ?? 'board',
     checkInDeadline:
@@ -82,8 +88,13 @@ function makeStore() {
     roomStatuses: signal(
       new Map<string, RoomStatus>([['r1', { tone: 'free', label: 'Free until 11:00 AM' }]]),
     ),
-    dayBookingsQuery: vi.fn((day: string, roomId: string) => ({ day, roomId })),
+    bookingsQuery: vi.fn((first: string, days: number, roomId: string) => ({
+      first,
+      days,
+      roomId,
+    })),
     bookRoom: vi.fn().mockResolvedValue('new'),
+    updateBooking: vi.fn().mockResolvedValue('b1'),
     cancelBooking: vi.fn().mockResolvedValue('b1'),
     endBooking: vi.fn().mockResolvedValue('b1'),
     extendBooking: vi.fn().mockResolvedValue('b1'),
@@ -95,7 +106,15 @@ function makeStore() {
 
 let emit: (bookings: Booking[]) => void;
 
-async function setUp(store = makeStore(), bookings?: Booking[]) {
+/**
+ * Renders the schedule. It opens on the week's calendar; most of these tests
+ * are about the day's list, so they switch to it.
+ */
+async function setUp(
+  store = makeStore(),
+  bookings?: Booking[],
+  { view = 'list', phone = false }: { view?: 'list' | 'calendar'; phone?: boolean } = {},
+) {
   vi.mocked(onSnapshot).mockImplementation((query: unknown, next: unknown) => {
     if ((query as { board?: boolean }).board) return vi.fn();
     emit = (list) =>
@@ -105,15 +124,28 @@ async function setUp(store = makeStore(), bookings?: Booking[]) {
     if (bookings) emit(bookings);
     return vi.fn();
   });
-  const view = await render(RoomSchedule, {
+  const rendered = await render(RoomSchedule, {
     providers: [
       provideRouter([]),
       { provide: OfficeStore, useValue: store },
       { provide: FIRESTORE_DB, useValue: {} },
       { provide: UserBoardsStore, useValue: { boards: signal([]) } },
+      ...(phone
+        ? [
+            {
+              provide: BreakpointObserver,
+              useValue: { observe: () => of({ matches: true }), isMatched: () => true },
+            },
+          ]
+        : []),
     ],
   });
-  return { ...view, store };
+  const list = screen.queryByRole('button', { name: 'List' });
+  if (view === 'list' && list) {
+    fireEvent.click(list);
+    await rendered.fixture.whenStable();
+  }
+  return { ...rendered, store };
 }
 
 function bookingItem(title: string): HTMLElement {
@@ -181,14 +213,14 @@ describe('RoomSchedule', () => {
   it('moves between days', async () => {
     const user = userEvent.setup();
     const { store } = await setUp(makeStore(), []);
-    expect(store.dayBookingsQuery).toHaveBeenLastCalledWith('2026-10-13', 'r1');
+    expect(store.bookingsQuery).toHaveBeenLastCalledWith('2026-10-13', 1, 'r1');
 
     await user.click(screen.getByRole('button', { name: 'Next day' }));
-    expect(store.dayBookingsQuery).toHaveBeenLastCalledWith('2026-10-14', 'r1');
+    expect(store.bookingsQuery).toHaveBeenLastCalledWith('2026-10-14', 1, 'r1');
     expect(screen.getByRole('heading', { name: 'Wednesday, October 14' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Today' }));
-    expect(store.dayBookingsQuery).toHaveBeenLastCalledWith('2026-10-13', 'r1');
+    expect(store.bookingsQuery).toHaveBeenLastCalledWith('2026-10-13', 1, 'r1');
 
     await user.click(screen.getByRole('button', { name: 'Previous day' }));
     expect(screen.getByRole('heading', { name: 'Monday, October 12' })).toBeInTheDocument();
@@ -415,7 +447,7 @@ describe('RoomSchedule', () => {
     await setUp(store, []);
 
     expect(screen.getByText('Room not found')).toBeInTheDocument();
-    expect(store.dayBookingsQuery).not.toHaveBeenCalled();
+    expect(store.bookingsQuery).not.toHaveBeenCalled();
   });
 
   it('shows a spinner while the rooms load', async () => {
@@ -425,5 +457,133 @@ describe('RoomSchedule', () => {
 
     expect(screen.queryByText('Room not found')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Boardroom' })).not.toBeInTheDocument();
+  });
+
+  describe('on the calendar', () => {
+    const calendar = (fixture: ComponentFixture<RoomSchedule>): RoomCalendar =>
+      fixture.debugElement.query(By.directive(RoomCalendar)).componentInstance;
+
+    it('shows the week, a week at a time, and switches to the list', async () => {
+      const user = userEvent.setup();
+      const { store } = await setUp(makeStore(), [], { view: 'calendar' });
+
+      expect(screen.getByRole('heading', { name: 'Oct 12 – 18, 2026' })).toBeInTheDocument();
+      expect(store.bookingsQuery).toHaveBeenLastCalledWith('2026-10-12', 7, 'r1');
+      expect(
+        screen.getByRole('region', {
+          name: 'Bookings from Monday, October 12 to Sunday, October 18',
+        }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('navigation', { name: 'Choose a week' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: 'Today' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'Next week' }));
+      expect(store.bookingsQuery).toHaveBeenLastCalledWith('2026-10-19', 7, 'r1');
+      expect(screen.getByRole('heading', { name: 'Oct 19 – 25, 2026' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Today' })).toBeEnabled();
+      await user.click(screen.getByRole('button', { name: 'Previous week' }));
+      await user.click(screen.getByRole('button', { name: 'Previous week' }));
+      expect(screen.getByRole('heading', { name: 'Oct 5 – 11, 2026' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Today' }));
+
+      await user.click(screen.getByRole('button', { name: 'List' }));
+      expect(screen.getByRole('heading', { name: 'Tuesday, October 13' })).toBeInTheDocument();
+      expect(screen.queryByRole('region')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Week' }));
+      expect(screen.getByRole('region')).toBeInTheDocument();
+    });
+
+    it('shows a day at a time on a phone', async () => {
+      const user = userEvent.setup();
+      const { store } = await setUp(makeStore(), [], { view: 'calendar', phone: true });
+
+      expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(screen.getByRole('heading', { name: 'Tuesday, October 13' })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Bookings on Tuesday, October 13' })).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Next day' }));
+      expect(store.bookingsQuery).toHaveBeenLastCalledWith('2026-10-14', 1, 'r1');
+    });
+
+    it('books a slot picked on it', async () => {
+      const user = userEvent.setup();
+      const { store, fixture } = await setUp(makeStore(), [], { view: 'calendar' });
+
+      calendar(fixture).slotPicked.emit({
+        start: Date.UTC(2026, 9, 15, 13, 0),
+        end: Date.UTC(2026, 9, 15, 13, 30),
+      });
+      expect(await screen.findByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Date')).toHaveValue('2026-10-15');
+      expect(screen.getByLabelText('Start')).toHaveValue('14:00');
+      expect(screen.getByLabelText('End')).toHaveValue('14:30');
+
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
+      expect(store.bookRoom).toHaveBeenCalledWith(
+        'r1',
+        '',
+        Date.UTC(2026, 9, 15, 13, 0),
+        Date.UTC(2026, 9, 15, 13, 30),
+      );
+    });
+
+    it('edits a booking of yours opened on it', async () => {
+      const user = userEvent.setup();
+      const later = booking('later', 60, 90);
+      const { store, fixture } = await setUp(makeStore(), [later], { view: 'calendar' });
+
+      calendar(fixture).bookingOpened.emit(later);
+      expect(await screen.findByRole('heading', { name: 'Edit booking' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Start')).toBeEnabled();
+      const title = screen.getByLabelText("What's it for?");
+      await user.clear(title);
+      await user.type(title, 'Retro');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(store.updateBooking).toHaveBeenCalledWith('later', {
+        start: NOW + 60 * MINUTE,
+        end: NOW + 90 * MINUTE,
+        title: 'Retro',
+      });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('cancels a booking from its dialog', async () => {
+      const later = booking('later', 60, 90);
+      const { store, fixture } = await setUp(makeStore(), [later], { view: 'calendar' });
+
+      calendar(fixture).bookingOpened.emit(later);
+      fireEvent.click(await screen.findByRole('button', { name: 'Hold to cancel booking' }), {
+        detail: 0,
+      });
+
+      await waitFor(() => expect(store.cancelBooking).toHaveBeenCalledWith('later'));
+    });
+
+    it('keeps the start of a meeting of yours that is on now', async () => {
+      const now = booking('now', -10, 20);
+      const { fixture } = await setUp(makeStore(), [now], { view: 'calendar' });
+
+      calendar(fixture).bookingOpened.emit(now);
+      expect(await screen.findByLabelText('Start')).toBeDisabled();
+      expect(screen.getByLabelText('End')).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'Hold to cancel booking' })).toBeNull();
+    });
+
+    it("shows who has the room for someone else's booking", async () => {
+      const store = makeStore();
+      store.currentUserId.set('bob');
+      const later = booking('later', 60, 90);
+      const { fixture } = await setUp(store, [later], { view: 'calendar' });
+
+      calendar(fixture).bookingOpened.emit(later);
+      expect(await screen.findByRole('heading', { name: 'Meeting later' })).toBeInTheDocument();
+      expect(screen.getByText('Tuesday, October 13, 11:00 AM – 11:30 AM')).toBeInTheDocument();
+      expect(screen.getByText('Booked by Alice')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Start')).not.toBeInTheDocument();
+    });
   });
 });

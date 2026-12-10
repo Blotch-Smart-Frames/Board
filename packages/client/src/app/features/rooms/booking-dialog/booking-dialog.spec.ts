@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/angular';
+import { fireEvent, render, screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
-import { BookingDialog, type BookingRequest } from './booking-dialog';
+import { BookingDialog, type BookingEdit, type BookingRequest } from './booking-dialog';
 import type { BookingSlotDraft } from '../data/room-time';
 
 const SLOT: BookingSlotDraft = { date: '2026-10-13', start: '10:00', end: '10:30' };
@@ -146,5 +146,187 @@ describe('BookingDialog', () => {
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Book Boardroom' })).not.toBeInTheDocument(),
     );
+  });
+
+  describe('editing a booking', () => {
+    /** 10:00 to 10:30 in London on 13 October, as a walk-up meeting would start: mid-minute. */
+    const EDIT: BookingEdit = {
+      bookingId: 'b1',
+      title: 'Planning',
+      start: Date.UTC(2026, 9, 13, 9, 0, 20),
+      end: Date.UTC(2026, 9, 13, 9, 30, 20),
+      startLocked: false,
+      canCancel: true,
+    };
+
+    async function edit(
+      booking: BookingEdit = EDIT,
+      {
+        saveHandler = vi.fn().mockResolvedValue('b1'),
+        cancelHandler = vi.fn().mockResolvedValue('b1'),
+      }: {
+        saveHandler?: (booking: BookingRequest) => Promise<unknown>;
+        cancelHandler?: ((bookingId: string) => Promise<unknown>) | null;
+      } = {},
+    ) {
+      const view = await render(BookingDialog, {
+        inputs: {
+          roomName: 'Boardroom',
+          timeZone: 'Europe/London',
+          saveHandler,
+          ...(cancelHandler && { cancelHandler }),
+        },
+      });
+      view.fixture.componentInstance.edit(booking);
+      view.fixture.detectChanges();
+      await view.fixture.whenStable();
+      return { ...view, saveHandler, cancelHandler };
+    }
+
+    const hold = () => screen.getByRole('button', { name: 'Hold to cancel booking' });
+
+    it('opens on the booking', async () => {
+      await edit();
+
+      expect(await screen.findByRole('heading', { name: 'Edit booking' })).toBeInTheDocument();
+      expect(screen.getByLabelText("What's it for?")).toHaveValue('Planning');
+      expect(screen.getByLabelText('Date')).toHaveValue('2026-10-13');
+      expect(screen.getByLabelText('Start')).toHaveValue('10:00');
+      expect(screen.getByLabelText('End')).toHaveValue('10:30');
+      expect(screen.getByLabelText('Start')).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+      expect(hold()).toBeEnabled();
+      expect(screen.queryByText(/only its end can change/)).not.toBeInTheDocument();
+    });
+
+    it('saves the changes, keeping a time left alone to the second', async () => {
+      const user = userEvent.setup();
+      const { saveHandler } = await edit();
+
+      const title = await screen.findByLabelText("What's it for?");
+      await user.clear(title);
+      await user.type(title, 'Roadmap');
+      await user.clear(screen.getByLabelText('End'));
+      await user.type(screen.getByLabelText('End'), '11:00');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(saveHandler).toHaveBeenCalledWith({
+        title: 'Roadmap',
+        start: EDIT.start,
+        end: Date.UTC(2026, 9, 13, 10, 0),
+        bookingId: 'b1',
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole('heading', { name: 'Edit booking' })).not.toBeInTheDocument(),
+      );
+    });
+
+    it('moves the booking to another day', async () => {
+      const user = userEvent.setup();
+      const { saveHandler } = await edit();
+
+      const date = await screen.findByLabelText('Date');
+      await user.clear(date);
+      await user.type(date, '2026-10-14');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(saveHandler).toHaveBeenCalledWith({
+        title: 'Planning',
+        start: Date.UTC(2026, 9, 14, 9, 0),
+        end: Date.UTC(2026, 9, 14, 9, 30),
+        bookingId: 'b1',
+      });
+    });
+
+    it('keeps the start of a meeting that is on now', async () => {
+      const user = userEvent.setup();
+      const { saveHandler } = await edit({ ...EDIT, startLocked: true, canCancel: false });
+
+      expect(await screen.findByText(/only its end can change/)).toBeInTheDocument();
+      expect(screen.getByLabelText('Date')).toBeDisabled();
+      expect(screen.getByLabelText('Start')).toBeDisabled();
+      expect(screen.getByLabelText('End')).toBeEnabled();
+      expect(screen.queryByRole('button', { name: 'Hold to cancel booking' })).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect(saveHandler).toHaveBeenCalledWith({
+        title: 'Planning',
+        start: EDIT.start,
+        end: EDIT.end,
+        bookingId: 'b1',
+      });
+    });
+
+    it("can't cancel without somewhere to send it", async () => {
+      await edit(EDIT, { cancelHandler: null });
+
+      expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Hold to cancel booking' })).toBeNull();
+    });
+
+    it('cancels the booking when held, and closes', async () => {
+      const { cancelHandler } = await edit();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Hold to cancel booking' }), {
+        detail: 0,
+      });
+
+      expect(cancelHandler).toHaveBeenCalledWith('b1');
+      await waitFor(() =>
+        expect(screen.queryByRole('heading', { name: 'Edit booking' })).not.toBeInTheDocument(),
+      );
+    });
+
+    it("says why it couldn't be cancelled", async () => {
+      await edit(EDIT, {
+        cancelHandler: vi.fn().mockRejectedValue({
+          code: 'functions/failed-precondition',
+          message: 'This meeting has started.',
+        }),
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Hold to cancel booking' }), {
+        detail: 0,
+      });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('This meeting has started.');
+      expect(hold()).toBeEnabled();
+    });
+
+    describe('when reopened while a cancel is still on its way', () => {
+      async function reopenDuringCancel(finish: Promise<unknown>) {
+        const view = await edit(EDIT, { cancelHandler: vi.fn().mockReturnValueOnce(finish) });
+        fireEvent.click(await screen.findByRole('button', { name: 'Hold to cancel booking' }), {
+          detail: 0,
+        });
+        expect(hold()).toBeDisabled();
+        view.fixture.componentInstance.close();
+        view.fixture.componentInstance.open(SLOT);
+        view.fixture.detectChanges();
+        await view.fixture.whenStable();
+        return view;
+      }
+
+      it('leaves the new draft open when the cancel finishes', async () => {
+        let finish!: () => void;
+        const view = await reopenDuringCancel(new Promise<void>((resolve) => (finish = resolve)));
+
+        finish();
+        await view.fixture.whenStable();
+
+        expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
+      });
+
+      it("doesn't show the cancel's error in the new draft", async () => {
+        let fail!: (error: unknown) => void;
+        const view = await reopenDuringCancel(new Promise((_resolve, reject) => (fail = reject)));
+
+        fail({ code: 'functions/failed-precondition', message: 'Already over.' });
+        await view.fixture.whenStable();
+
+        expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      });
+    });
   });
 });

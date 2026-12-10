@@ -1,31 +1,64 @@
 import { Component, computed, input, signal, viewChild } from '@angular/core';
-import { FormField, form, maxLength, required, submit, validate } from '@angular/forms/signals';
+import {
+  FormField,
+  disabled,
+  form,
+  maxLength,
+  required,
+  submit,
+  validate,
+} from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
+import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
 import { zonedTimeToUtc } from '../../../shared/types/board';
-import type { BookingSlotDraft } from '../data/room-time';
+import { slotDraft, type BookingSlotDraft } from '../data/room-time';
 
-/** What the dialog hands its `saveHandler`. Times are epoch milliseconds. */
-export type BookingRequest = { title: string; start: number; end: number };
+/**
+ * What the dialog hands its `saveHandler`: a new booking, or a change to the
+ * one being edited when there's a `bookingId`. Times are epoch milliseconds.
+ */
+export type BookingRequest = { title: string; start: number; end: number; bookingId?: string };
+
+/** A booking being edited, with its times in epoch milliseconds. */
+export type BookingEdit = {
+  bookingId: string;
+  title: string;
+  start: number;
+  end: number;
+  /** It's under way, so only its end can change. */
+  startLocked: boolean;
+  /** It hasn't started, so it can be called off. */
+  canCancel: boolean;
+};
 
 type BookingFormModel = BookingSlotDraft & { title: string };
 
 /**
- * Books a room. The times are wall-clock times in the office's zone, which is
- * shown, so someone booking from another country gets the slot they mean.
+ * Books a room, or edits a booking. The times are wall-clock times in the
+ * office's zone, which is shown, so someone booking from another country gets
+ * the slot they mean.
  */
 @Component({
   selector: 'app-booking-dialog',
-  imports: [HlmDialogImports, HlmButton, HlmFieldImports, HlmInput, HlmSpinner, FormField],
+  imports: [
+    HlmDialogImports,
+    HlmButton,
+    HlmFieldImports,
+    HlmInput,
+    HlmSpinner,
+    FormField,
+    HoldToConfirm,
+  ],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="sm:max-w-sm">
         <hlm-dialog-header>
-          <h3 hlmDialogTitle>Book {{ roomName() }}</h3>
+          <h3 hlmDialogTitle>{{ editing() ? 'Edit booking' : 'Book ' + roomName() }}</h3>
           <p hlmDialogDescription>Times are in {{ timeZone() }}.</p>
         </hlm-dialog-header>
 
@@ -60,15 +93,38 @@ type BookingFormModel = BookingSlotDraft & { title: string };
             <p class="text-destructive text-sm" role="alert">{{ error() }}</p>
           }
 
+          @if (editing()?.startLocked) {
+            <p class="text-muted-foreground text-sm">
+              This meeting has started, so only its end can change.
+            </p>
+          }
+
           <hlm-dialog-footer>
+            @if (editing()?.canCancel && cancelHandler()) {
+              <button
+                hlmBtn
+                variant="outline"
+                type="button"
+                class="relative isolate overflow-hidden sm:mr-auto"
+                [disabled]="saving() || cancelling()"
+                appHoldToConfirm
+                (confirmed)="cancelBooking()"
+              >
+                <span
+                  class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
+                  aria-hidden="true"
+                ></span>
+                Hold to cancel booking
+              </button>
+            }
             <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="close()">
-              Cancel
+              {{ editing() ? 'Close' : 'Cancel' }}
             </button>
             <button hlmBtn type="submit" [disabled]="bookingForm().invalid() || saving()">
               @if (saving()) {
                 <hlm-spinner class="size-4" />
               } @else {
-                Book
+                {{ editing() ? 'Save' : 'Book' }}
               }
             </button>
           </hlm-dialog-footer>
@@ -81,13 +137,20 @@ export class BookingDialog {
   readonly roomName = input('room');
   readonly timeZone = input.required<string>();
   readonly saveHandler = input.required<(booking: BookingRequest) => Promise<unknown>>();
+  /** Calls off the booking being edited. Without one, there's no way to from here. */
+  readonly cancelHandler = input<(bookingId: string) => Promise<unknown>>();
 
   private readonly dialog = viewChild.required<HlmDialog>('dialog');
 
+  /** The booking being edited, or null when making a new one. */
+  protected readonly editing = signal<BookingEdit | null>(null);
   protected readonly model = signal<BookingFormModel>({ title: '', date: '', start: '', end: '' });
   protected readonly bookingForm = form(this.model, (path) => {
     // Sets the input's maxlength, so the title can't get too long to save.
     maxLength(path.title, 120);
+    // A meeting under way keeps its start: the server won't move it.
+    disabled(path.date, () => !!this.editing()?.startLocked);
+    disabled(path.start, () => !!this.editing()?.startLocked);
     required(path.date, { message: 'Pick a date' });
     required(path.start, { message: 'Pick a start time' });
     required(path.end, { message: 'Pick an end time' });
@@ -103,6 +166,7 @@ export class BookingDialog {
    */
   protected readonly saving = computed(() => this.bookingForm().submitting());
   protected readonly error = signal<string | null>(null);
+  protected readonly cancelling = signal(false);
   /**
    * Counts openings. The dialog can be closed and reopened while a booking is
    * still being made, and that one must not close or show its error in the new one.
@@ -110,8 +174,22 @@ export class BookingDialog {
   private session = 0;
 
   open(slot: BookingSlotDraft): void {
-    this.model.set({ title: '', ...slot });
+    this.show(null, { title: '', ...slot });
+  }
+
+  /** Opens on an existing booking, to change its title and times. */
+  edit(booking: BookingEdit): void {
+    this.show(booking, {
+      title: booking.title,
+      ...slotDraft(booking.start, booking.end, this.timeZone()),
+    });
+  }
+
+  private show(editing: BookingEdit | null, model: BookingFormModel): void {
+    this.editing.set(editing);
+    this.model.set(model);
     this.error.set(null);
+    this.cancelling.set(false);
     this.session += 1;
     this.dialog().open();
   }
@@ -127,16 +205,40 @@ export class BookingDialog {
       this.error.set(null);
       try {
         const { title, date, start, end } = this.model();
+        const editing = this.editing();
+        // A time left as it was keeps its seconds: a walk-up meeting under way
+        // starts mid-minute, and the server won't let that start move.
+        const opened = editing && slotDraft(editing.start, editing.end, this.timeZone());
+        const instant = (field: 'start' | 'end', time: string) =>
+          editing && opened!.date === date && opened![field] === time
+            ? editing[field]
+            : this.toInstant(date, time);
         await this.saveHandler()({
           title: title.trim(),
-          start: this.toInstant(date, start),
-          end: this.toInstant(date, end),
+          start: instant('start', start),
+          end: instant('end', end),
+          ...(editing && { bookingId: editing.bookingId }),
         });
         if (current()) this.dialog().close(undefined);
       } catch (err) {
         if (current()) this.error.set(bookingErrorMessage(err));
       }
     });
+  }
+
+  protected async cancelBooking(): Promise<void> {
+    const session = this.session;
+    const current = () => session === this.session;
+    this.cancelling.set(true);
+    this.error.set(null);
+    try {
+      await this.cancelHandler()!(this.editing()!.bookingId);
+      if (current()) this.dialog().close(undefined);
+    } catch (err) {
+      if (current()) this.error.set(bookingErrorMessage(err));
+    } finally {
+      if (current()) this.cancelling.set(false);
+    }
   }
 
   /** Date and time inputs only ever hold `YYYY-MM-DD` and `HH:mm`. */

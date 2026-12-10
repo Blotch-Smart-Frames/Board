@@ -23,6 +23,49 @@ export type TimeFormatter = (instant: number) => string;
 /** Bookings never run longer than this, so a day's query looks back this far for ones still on. */
 export const LOOK_BACK_MS = 12 * 60 * 60_000;
 
+/** Minutes on a wall clock from one midnight to the next. */
+export const DAY_MINUTES = 24 * 60;
+
+/** The Monday of the week `dayKey` is in, as `YYYY-MM-DD`. */
+export function weekStartKey(dayKey: string): string {
+  const weekday = new Date(`${dayKey}T00:00:00Z`).getUTCDay();
+  return addDays(dayKey, -((weekday + 6) % 7));
+}
+
+/** The `count` days from `first` on, as `YYYY-MM-DD`. */
+export function dayKeysFrom(first: string, count: number): string[] {
+  return Array.from({ length: count }, (_, index) => addDays(first, index));
+}
+
+/** Whole days from `from` to `to`, both `YYYY-MM-DD`; negative when `to` comes first. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * How far into `dayKey` the wall clock in `timeZone` is at `instant`, in
+ * minutes: 0 at the day's start, {@link DAY_MINUTES} at its end, and held to
+ * those for instants on other days.
+ */
+export function minutesIntoDay(dayKey: string, instant: number, timeZone: string): number {
+  const { start, end } = dayKeyBounds(dayKey, timeZone);
+  if (instant <= start) return 0;
+  if (instant >= end) return DAY_MINUTES;
+  const { hour, minute } = zonedParts(timeZone, instant);
+  return hour * 60 + minute;
+}
+
+/**
+ * When the wall clock in `timeZone` shows `minutes` past midnight on
+ * `dayKey`. Past a day's worth, or below zero, it runs into the days after or before.
+ */
+export function instantAt(dayKey: string, minutes: number, timeZone: string): number {
+  const days = Math.floor(minutes / DAY_MINUTES);
+  const rest = minutes - days * DAY_MINUTES;
+  const day = parseDayKey(addDays(dayKey, days)) as { year: number; month: number; day: number };
+  return zonedTimeToUtc({ ...day, hour: Math.floor(rest / 60), minute: rest % 60 }, timeZone);
+}
+
 /**
  * "9:30 AM" (or "09:30", by locale) in `timeZone`. Newer ICU puts a narrow
  * no-break space before AM/PM; a plain space reads the same and is easier to test.
@@ -30,6 +73,47 @@ export const LOOK_BACK_MS = 12 * 60 * 60_000;
 export function timeFormatter(locale: string, timeZone: string): TimeFormatter {
   const format = new Intl.DateTimeFormat(locale, { timeZone, hour: 'numeric', minute: '2-digit' });
   return (instant) => format.format(instant).replace(/ /g, ' ');
+}
+
+/**
+ * "Oct 12 – 18, 2026" for the days from `first` to `last`, both `YYYY-MM-DD`.
+ * ICU puts thin spaces around the dash; plain ones read the same.
+ */
+export function formatDayRange(
+  locale: string,
+  timeZone: string,
+  first: string,
+  last: string,
+): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+    .formatRange(dayKeyBounds(first, timeZone).start, dayKeyBounds(last, timeZone).start)
+    .replace(/[\u2009\u202f]/g, ' ');
+}
+
+/** Each hour of the day as a calendar's gutter names it: "9 AM", or "09" in 24-hour locales. */
+export function hourLabels(locale: string): string[] {
+  const format = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', hour: 'numeric' });
+  return Array.from({ length: 24 }, (_, hour) =>
+    format.format(Date.UTC(2026, 0, 1, hour)).replace(/ /g, ' '),
+  );
+}
+
+/** The short weekday and the day of the month, "Mon" and "12", for a calendar's column. */
+export function dayHeading(
+  locale: string,
+  timeZone: string,
+  dayKey: string,
+): { weekday: string; date: string } {
+  const at = dayKeyBounds(dayKey, timeZone).start;
+  return {
+    weekday: new Intl.DateTimeFormat(locale, { timeZone, weekday: 'short' }).format(at),
+    date: new Intl.DateTimeFormat(locale, { timeZone, day: 'numeric' }).format(at),
+  };
 }
 
 /** "Tuesday, October 13" for a `YYYY-MM-DD` day in `timeZone`. */
@@ -99,6 +183,20 @@ export type BookingSlotDraft = { date: string; start: string; end: string };
 const pad = (value: number) => String(value).padStart(2, '0');
 const hhmm = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 
+/**
+ * A booking's times as the form holds them: its day, and the times on the
+ * wall clock in `timeZone`. The form holds one day, so a booking that runs
+ * past midnight shows as ending at 23:59.
+ */
+export function slotDraft(start: number, end: number, timeZone: string): BookingSlotDraft {
+  const date = dayKeyAt(timeZone, start);
+  return {
+    date,
+    start: hhmm(minutesIntoDay(date, start, timeZone)),
+    end: hhmm(Math.min(minutesIntoDay(date, end, timeZone), DAY_MINUTES - 1)),
+  };
+}
+
 /** Latest start the form suggests, so a 30-minute default still ends the same day. */
 const LAST_SUGGESTED_START = 23 * 60 + 15;
 const MORNING = 9 * 60;
@@ -141,9 +239,7 @@ function freeFrom(
   bookings: readonly BookingSpan[],
   timeZone: string,
 ): number {
-  const day = parseDayKey(date) as { year: number; month: number; day: number };
-  const at = (minutes: number) =>
-    zonedTimeToUtc({ ...day, hour: Math.floor(minutes / 60), minute: minutes % 60 }, timeZone);
+  const at = (minutes: number) => instantAt(date, minutes, timeZone);
   for (let start = from; start <= LAST_SUGGESTED_START;) {
     const [slotStart, slotEnd] = [at(start), at(start + SLOT_MINUTES)];
     const clash = bookings.find((booking) => booking.start < slotEnd && booking.end > slotStart);

@@ -21,6 +21,7 @@ import { UserService } from '../../../core/services/user.service';
 import { collectionSignal, docSignal } from '../../../core/interop/signal-interop';
 import { getOrderAtEnd } from '../../../shared/utils/ordering';
 import {
+  addDays,
   dayKeyAt,
   dayKeyBounds,
   officeRoleOf,
@@ -115,13 +116,15 @@ export class OfficeStore {
   private readonly officeLoaded = computed(() => !!this.office());
 
   /**
-   * Bookings that overlap `dayKey` in the office, for one room or all of them.
-   * Null until the office (and so its time zone) has loaded.
+   * Bookings that overlap the `days` days from `firstDay` in the office, for
+   * one room or all of them. Null until the office (and so its time zone) has loaded.
    */
-  dayBookingsQuery(dayKey: string, roomId?: string): Query | null {
+  bookingsQuery(firstDay: string, days: number, roomId?: string): Query | null {
     const officeId = this.officeId();
     if (!officeId || !this.officeLoaded()) return null;
-    const { start, end } = dayKeyBounds(dayKey, this.timeZone());
+    const zone = this.timeZone();
+    const start = dayKeyBounds(firstDay, zone).start;
+    const end = dayKeyBounds(addDays(firstDay, days - 1), zone).end;
     const constraints: QueryConstraint[] = [
       where('start', '>=', Timestamp.fromMillis(start - LOOK_BACK_MS)),
       where('start', '<', Timestamp.fromMillis(end)),
@@ -129,6 +132,11 @@ export class OfficeStore {
     ];
     if (roomId) constraints.unshift(where('roomId', '==', roomId));
     return query(collection(this.db, 'offices', officeId, 'bookings'), ...constraints);
+  }
+
+  /** Bookings that overlap `dayKey`, for one room or all of them. */
+  dayBookingsQuery(dayKey: string, roomId?: string): Query | null {
+    return this.bookingsQuery(dayKey, 1, roomId);
   }
 
   /** Today's bookings across the office, cancelled ones included. */
@@ -246,6 +254,15 @@ export class OfficeStore {
   extendBooking(bookingId: string, end: number): Promise<string> {
     const officeId = this.requireOfficeId();
     return this.bookingService.send({ action: 'extend', officeId, bookingId, end });
+  }
+
+  /** Moves or resizes a booking, and renames it when given a title. Times are epoch milliseconds. */
+  updateBooking(
+    bookingId: string,
+    change: { start: number; end: number; title?: string },
+  ): Promise<string> {
+    const officeId = this.requireOfficeId();
+    return this.bookingService.send({ action: 'update', officeId, bookingId, ...change });
   }
 
   checkIn(bookingId: string): Promise<string> {

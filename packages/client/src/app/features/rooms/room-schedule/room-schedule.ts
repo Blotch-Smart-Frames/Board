@@ -21,6 +21,8 @@ import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
+import { isMobileSignal } from '../../../core/interop/breakpoint-signal';
 import { collectionSignal } from '../../../core/interop/signal-interop';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
@@ -32,17 +34,30 @@ import {
   type AgendaInput,
   type Booking,
 } from '../../../shared/types/board';
+import { bookingAccess } from '../data/booking-access';
 import { OfficeStore } from '../data/office.store';
-import { formatDay, suggestedSlot } from '../data/room-time';
+import {
+  dayKeysFrom,
+  formatDay,
+  formatDayRange,
+  slotDraft,
+  suggestedSlot,
+  weekStartKey,
+} from '../data/room-time';
 import { ActionItemsDialog } from '../action-items-dialog/action-items-dialog';
+import { BookingDetailsDialog } from '../booking-details-dialog/booking-details-dialog';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
 import { MeetingAgendaDialog } from '../meeting-agenda-dialog/meeting-agenda-dialog';
 import { MeetingTasks } from '../meeting-tasks/meeting-tasks';
+import { RoomCalendar, type PickedSlot } from '../room-calendar/room-calendar';
 import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
 
 const MINUTE = 60_000;
 /** How much "Extend" adds. */
 export const EXTEND_MINUTES = 15;
+
+/** The week on a calendar, or one day's bookings in a list with what can be done about each. */
+export type ScheduleView = 'week' | 'day';
 
 type ScheduleItem = {
   booking: Booking;
@@ -64,20 +79,26 @@ function noteFor(booking: Booking): string | null {
   return null;
 }
 
-/** One room's bookings, a day at a time (`rooms/:officeId/:roomId`). */
+/**
+ * One room's bookings (`rooms/:officeId/:roomId`): a week on a calendar, a
+ * day on a phone, or a day's list with check-in and the rest.
+ */
 @Component({
   selector: 'app-room-schedule',
   imports: [
     ActionItemsDialog,
+    BookingDetailsDialog,
     BookingDialog,
     HlmBadge,
     HlmButton,
     HlmEmptyImports,
     HlmSpinner,
+    HlmToggleGroupImports,
     HoldToConfirm,
     MeetingAgendaDialog,
     MeetingTasks,
     NgIcon,
+    RoomCalendar,
     RoomStatusBadge,
     RouterLink,
   ],
@@ -116,14 +137,14 @@ function noteFor(booking: Booking): string | null {
         </button>
       </header>
 
-      <nav class="mt-6 flex flex-wrap items-center gap-2" aria-label="Choose a day">
+      <nav class="mt-6 flex flex-wrap items-center gap-2" [attr.aria-label]="'Choose a ' + unit()">
         <button
           hlmBtn
           variant="outline"
           size="icon"
           type="button"
-          aria-label="Previous day"
-          (click)="shiftDay(-1)"
+          [attr.aria-label]="'Previous ' + unit()"
+          (click)="shiftDay(-step())"
         >
           <ng-icon name="lucideChevronLeft" />
         </button>
@@ -131,7 +152,7 @@ function noteFor(booking: Booking): string | null {
           hlmBtn
           variant="outline"
           type="button"
-          [disabled]="day() === store.today()"
+          [disabled]="shownDays().includes(store.today())"
           (click)="day.set(store.today())"
         >
           Today
@@ -141,15 +162,36 @@ function noteFor(booking: Booking): string | null {
           variant="outline"
           size="icon"
           type="button"
-          aria-label="Next day"
-          (click)="shiftDay(1)"
+          [attr.aria-label]="'Next ' + unit()"
+          (click)="shiftDay(step())"
         >
           <ng-icon name="lucideChevronRight" />
         </button>
-        <h2 class="ml-2 text-lg font-medium" aria-live="polite">{{ dayLabel() }}</h2>
+        <h2 class="ml-2 text-lg font-medium" aria-live="polite">{{ heading() }}</h2>
+        <div
+          hlmToggleGroup
+          type="single"
+          size="sm"
+          class="ml-auto"
+          aria-label="Show"
+          [nullable]="false"
+          [value]="view()"
+          (valueChange)="view.set($event === 'day' ? 'day' : 'week')"
+        >
+          <button hlmToggleGroupItem value="week">{{ mobile() ? 'Calendar' : 'Week' }}</button>
+          <button hlmToggleGroupItem value="day">List</button>
+        </div>
       </nav>
 
-      @if (items(); as items) {
+      @if (view() === 'week') {
+        <app-room-calendar
+          class="mt-4"
+          [days]="shownDays()"
+          [bookings]="bookings()"
+          (slotPicked)="openBookingAt($event)"
+          (bookingOpened)="openExisting($event)"
+        />
+      } @else if (items(); as items) {
         @if (items.length === 0) {
           <hlm-empty class="mt-6">
             <hlm-empty-header>
@@ -276,7 +318,9 @@ function noteFor(booking: Booking): string | null {
       [roomName]="room()?.name ?? 'room'"
       [timeZone]="store.timeZone()"
       [saveHandler]="book"
+      [cancelHandler]="cancelFromDialog"
     />
+    <app-booking-details-dialog #detailsDialog />
     <app-meeting-agenda-dialog #agendaDialog [saveHandler]="saveAgenda" />
     <app-action-items-dialog #actionItemsDialog [saveHandler]="addActionItems" />
   `,
@@ -285,26 +329,41 @@ export class RoomSchedule {
   protected readonly store = inject(OfficeStore);
   private readonly locale = inject(LOCALE_ID);
   private readonly bookingDialog = viewChild.required<BookingDialog>('bookingDialog');
+  private readonly detailsDialog = viewChild.required<BookingDetailsDialog>('detailsDialog');
   private readonly agendaDialog = viewChild.required<MeetingAgendaDialog>('agendaDialog');
   private readonly actionItemsDialog = viewChild.required<ActionItemsDialog>('actionItemsDialog');
 
   protected readonly extendMinutes = EXTEND_MINUTES;
 
-  /** The day on show, as `YYYY-MM-DD`; back to today when the date changes. */
+  /** The day on show, or in the week on show, as `YYYY-MM-DD`; back to today when the date changes. */
   protected readonly day = linkedSignal(() => this.store.today());
+  protected readonly view = signal<ScheduleView>('week');
+  protected readonly mobile = isMobileSignal();
+  /** The calendar shows a week, but a phone has room for only a day. */
+  private readonly weekly = computed(() => this.view() === 'week' && !this.mobile());
+  protected readonly step = computed(() => (this.weekly() ? 7 : 1));
+  protected readonly unit = computed(() => (this.weekly() ? 'week' : 'day'));
+  protected readonly shownDays = computed(() =>
+    this.weekly() ? dayKeysFrom(weekStartKey(this.day()), 7) : [this.day()],
+  );
   /** Bookings with a change on its way, each until its own change finishes. */
   protected readonly busyIds = signal<ReadonlySet<string>>(new Set());
 
   protected readonly room = computed(() =>
     this.store.rooms()?.find((room) => room.id === this.store.roomId()),
   );
-  protected readonly dayLabel = computed(() =>
-    formatDay(this.locale, this.store.timeZone(), this.day()),
-  );
+  protected readonly heading = computed(() => {
+    const days = this.shownDays();
+    const zone = this.store.timeZone();
+    return days.length === 1
+      ? formatDay(this.locale, zone, days[0]!)
+      : formatDayRange(this.locale, zone, days[0]!, days[days.length - 1]!);
+  });
 
-  private readonly bookings = collectionSignal<Booking>(() => {
+  protected readonly bookings = collectionSignal<Booking>(() => {
     const roomId = this.store.roomId();
-    return roomId ? this.store.dayBookingsQuery(this.day(), roomId) : null;
+    const days = this.shownDays();
+    return roomId ? this.store.bookingsQuery(days[0]!, days.length, roomId) : null;
   });
 
   protected readonly items = computed<ScheduleItem[] | undefined>(() => {
@@ -314,15 +373,18 @@ export class RoomSchedule {
     const dayStart = dayKeyBounds(this.day(), this.store.timeZone()).start;
     const now = this.store.now();
     const time = this.store.formatTime();
-    const userId = this.store.currentUserId();
-    const canManage = this.store.canManage();
+    const viewer = {
+      userId: this.store.currentUserId(),
+      canManage: this.store.canManage(),
+      now,
+    };
     return bookings
       .filter((booking) => booking.status !== 'cancelled' && booking.end.toMillis() > dayStart)
       .map((booking): ScheduleItem => {
         const start = booking.start.toMillis();
         const end = booking.end.toMillis();
         const live = booking.status === 'confirmed';
-        const canChange = canManage || booking.organizer.uid === userId;
+        const { canChange } = bookingAccess(booking, viewer);
         // A meeting from Google Calendar is moved or called off there.
         const fromBoard = booking.source !== 'google';
         const deadline = booking.checkInDeadline?.toMillis();
@@ -363,10 +425,43 @@ export class RoomSchedule {
     );
   }
 
-  protected readonly book = async ({ title, start, end }: BookingRequest): Promise<void> => {
+  /** Books a slot picked on the calendar. */
+  protected openBookingAt({ start, end }: PickedSlot): void {
+    this.bookingDialog().open(slotDraft(start, end, this.store.timeZone()));
+  }
+
+  /** Edits a booking the person can change; otherwise shows who has the room. */
+  protected openExisting(booking: Booking): void {
+    const zone = this.store.timeZone();
+    const start = booking.start.toMillis();
+    const end = booking.end.toMillis();
+    const access = bookingAccess(booking, {
+      userId: this.store.currentUserId(),
+      canManage: this.store.canManage(),
+      now: this.store.now(),
+    });
+    if (access.canEdit) {
+      this.bookingDialog().edit({
+        bookingId: booking.id,
+        title: booking.title,
+        start,
+        end,
+        startLocked: !access.canMove,
+        canCancel: access.canMove,
+      });
+      return;
+    }
+    const time = this.store.formatTime();
+    const day = formatDay(this.locale, zone, slotDraft(start, end, zone).date);
+    this.detailsDialog().open({ booking, when: `${day}, ${time(start)} – ${time(end)}` });
+  }
+
+  protected readonly book = async ({ bookingId, title, start, end }: BookingRequest) => {
     const shown = this.day();
-    await this.store.bookRoom(this.room()!.id, title, start, end);
-    // Show the day it was booked for, unless someone picked another day while it was being made.
+    await (bookingId
+      ? this.store.updateBooking(bookingId, { start, end, title })
+      : this.store.bookRoom(this.room()!.id, title, start, end));
+    // Show the day it's booked for, unless someone picked another day while it was being saved.
     if (this.day() === shown) this.day.set(dayKeyAt(this.store.timeZone(), start));
   };
 
@@ -377,6 +472,8 @@ export class RoomSchedule {
   protected openActionItems(booking: Booking): void {
     this.actionItemsDialog().open(booking);
   }
+
+  protected readonly cancelFromDialog = (bookingId: string) => this.store.cancelBooking(bookingId);
 
   protected readonly saveAgenda = (bookingId: string, agenda: AgendaInput | null) =>
     this.store.setAgenda(bookingId, agenda);
