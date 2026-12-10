@@ -107,6 +107,18 @@ describe("GET /api/v1/rooms/display", () => {
     expect((await display({ "if-none-match": etag })).status).toBe(200);
   });
 
+  it("sends a fresh QR code link once the room's door links are replaced", async () => {
+    const etag = (await display()).headers.get("etag") as string;
+    db.seed(ROOM, { ...db.read(ROOM), doorTokenVersion: 1 });
+
+    const replaced = await display({ "if-none-match": etag });
+
+    expect(replaced.status).toBe(200);
+    const { actionUrl } = (await replaced.json()) as RoomDisplayPayload;
+    const token = new URL(actionUrl).searchParams.get("t") as string;
+    expect(verifyDoorToken({ secret: "door-secret", officeId: "o1", roomId: "r1", version: 1 }, token, NOW)).toBe(true);
+  });
+
   it("refreshes the ETag each hour as the window moves", async () => {
     const etag = (await display()).headers.get("etag") as string;
     now = NOW + HOUR;

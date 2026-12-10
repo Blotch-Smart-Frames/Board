@@ -117,8 +117,9 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
         .catch((error: unknown) => logger.warn("Couldn't record display key use", { error }));
     }
 
-    // Changes whenever a booking, the room or the office does, and each hour as the window moves.
-    const etag = `W/"${room.bookingSeq ?? 0}-${room.updatedAt.toMillis()}-${office.updatedAt.toMillis()}-${Math.floor(at / HOUR)}"`;
+    // Changes whenever a booking, the room or the office does, when the room's door links are
+    // replaced (only doorTokenVersion changes then), and each hour as the window moves.
+    const etag = `W/"${room.bookingSeq ?? 0}-${room.updatedAt.toMillis()}-${office.updatedAt.toMillis()}-${room.doorTokenVersion ?? 0}-${Math.floor(at / HOUR)}"`;
     const cacheHeaders = { etag, "cache-control": "private, max-age=30" };
     if (request.headers.get("if-none-match") === etag) {
       return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ...cacheHeaders } });
