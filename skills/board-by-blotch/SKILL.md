@@ -50,7 +50,7 @@ Then authenticate with `/mcp`: a browser opens where the user signs in to Board 
 | See a board as the team does                        | `get_board`                                                                                         |
 | Find tasks by person, list, label, text or due date | `search_tasks`: filters combine; `assignee: "unassigned"`, `overdue: true`, `includeArchived: true` |
 | Read a task with its comments and history           | `get_task` with `includeHistory: true`                                                              |
-| Create a task                                       | `create_task`: at the bottom of the list, or of the board's first list                              |
+| Create a task                                       | `create_task`: at the bottom of the list, or of the board's first list that isn't archival          |
 | Change a title, description, dates or card color    | `update_task`: `null` clears a date or the color                                                    |
 | Assign people or label it                           | `assign_task`, `label_task` with `add` and `remove`                                                 |
 | Move it along the board, reorder or archive it      | `move_task`; `index` reorders within a list                                                         |

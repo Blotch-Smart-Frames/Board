@@ -58,7 +58,7 @@ A new task at the bottom of a list. A list that isn't archival holds at most 20 
 
 - `boardId`
 - `title`: up to 500 characters.
-- `list` _optional_: the list's name or id. Default: the board's first list.
+- `list` _optional_: the list's name or id. Default: the board's first list that isn't archival.
 - `description` _optional_: plain text or light Markdown.
 - `assignees` _optional_: board members by name, email or id.
 - `labels` _optional_: the board's labels by name or id.
@@ -102,7 +102,7 @@ Moves a task, with its comments and history, to a list on another board. It gets
 - `boardId`: the board it's on now.
 - `taskId`
 - `targetBoardId`
-- `targetList` _optional_: a list on the target board. Default: its first list.
+- `targetList` _optional_: a list on the target board. Default: its first list that isn't archival.
 
 ### `delete_task`
 
@@ -220,5 +220,5 @@ Adds a meeting's action items to a board as new tasks, at the bottom of a list, 
 - `bookingId`
 - `items`: one task title for each action item, up to 30.
 - `boardId` _optional_: default the board of the meeting's agenda.
-- `list` _optional_: default the board's first list.
+- `list` _optional_: default the board's first list that isn't archival.
 - `officeId` _optional_
