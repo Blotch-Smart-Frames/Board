@@ -134,15 +134,20 @@ export class OfficeStore {
   /** Today's bookings across the office, cancelled ones included. */
   readonly todayBookings = collectionSignal<Booking>(() => this.dayBookingsQuery(this.today()));
 
-  /** Each room's status now: free, busy or waiting for check-in. */
-  readonly roomStatuses = computed<Map<string, RoomStatus>>(() =>
-    roomStatuses(
+  /**
+   * Each room's status now: free, busy or waiting for check-in. Empty until
+   * today's bookings have loaded, so a busy room never shows as free meanwhile.
+   */
+  readonly roomStatuses = computed<Map<string, RoomStatus>>(() => {
+    const bookings = this.todayBookings();
+    if (!bookings) return new Map();
+    return roomStatuses(
       (this.rooms() ?? []).map((room) => room.id),
-      this.todayBookings() ?? [],
+      bookings,
       this.now(),
       this.formatTime(),
-    ),
-  );
+    );
+  });
 
   private readonly profiles = resource({
     params: () => {

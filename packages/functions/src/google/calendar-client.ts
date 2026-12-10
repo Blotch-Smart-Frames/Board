@@ -1,3 +1,4 @@
+import { logger } from "firebase-functions/v2";
 import type { GoogleCalendarAccess, GoogleCalendarOption } from "@blotch/model";
 
 export const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
@@ -116,13 +117,38 @@ function toOption(entry: CalendarListEntry): GoogleCalendarOption {
 }
 
 /**
+ * A response's JSON. A broken one from a failed request reads as `{}`, as it
+ * only needs its status, and so does an empty one when the caller doesn't read
+ * the answer (a 204 to a delete). A broken or empty answer to a request that
+ * worked, from a call that reads it, is an error: read as `{}`, a listing cut
+ * off midway would look like an empty calendar.
+ */
+async function readBody(response: Response, needed: boolean): Promise<unknown> {
+  try {
+    const text = await response.text();
+    if (text) return JSON.parse(text);
+    if (needed && response.ok) throw new Error("Google sent an empty answer");
+    return {};
+  } catch (error) {
+    if (response.ok) throw error;
+    return {};
+  }
+}
+
+/**
  * Google Calendar's REST API through `fetch`, as the account an access token
  * belongs to. Kept to plain requests so tests can stand in for Google.
  */
 export function createCalendarClient(fetchFn: typeof fetch, accessToken: string): CalendarClient {
   async function request<T>(
     url: URL | string,
-    init: { method?: string; body?: unknown; allow?: number[] } = {},
+    init: {
+      method?: string;
+      body?: unknown;
+      allow?: number[];
+      /** The caller ignores Google's answer, so an empty one is fine. */
+      ignoreAnswer?: boolean;
+    } = {},
   ): Promise<T> {
     const response = await fetchFn(url, {
       method: init.method ?? "GET",
@@ -133,9 +159,7 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
       ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const body = (await response.json().catch(() => ({}))) as T & {
-      error?: { errors?: { reason?: string }[] };
-    };
+    const body = (await readBody(response, !init.ignoreAnswer)) as T & { error?: { errors?: { reason?: string }[] } };
     if (!response.ok && !init.allow?.includes(response.status)) {
       throw new GoogleApiError(response.status, body.error?.errors?.[0]?.reason);
     }
@@ -157,6 +181,8 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
         pageToken = body.nextPageToken;
         if (!pageToken) break;
       }
+      // Bounded so a misbehaving list can't keep the request going, but not silently.
+      if (pageToken) logger.warn("Google's calendar list ran past what Board reads", { listed: calendars.length });
       return calendars.sort(
         (a, b) => Number(b.isResource) - Number(a.isResource) || a.name.localeCompare(b.name),
       );
@@ -180,6 +206,8 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
         pageToken = body.nextPageToken;
         if (!pageToken) break;
       }
+      // Part of a calendar would read as meetings deleted from the rest.
+      if (pageToken) throw new Error("Google's event list ran past what Board reads");
       return events;
     },
 
@@ -192,7 +220,12 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
     },
 
     async insertEvent(calendarId, { id, ...event }) {
-      await request(eventsUrl(calendarId), { method: "POST", body: { id, ...eventBody(event) }, allow: [409] });
+      await request(eventsUrl(calendarId), {
+        method: "POST",
+        body: { id, ...eventBody(event) },
+        allow: [409],
+        ignoreAnswer: true,
+      });
     },
 
     patchEvent: (calendarId, eventId, event) =>
@@ -202,7 +235,7 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
       }),
 
     async deleteEvent(calendarId, eventId) {
-      await request(`${eventsUrl(calendarId)}/${encode(eventId)}`, { method: "DELETE", allow: [404, 410] });
+      await request(`${eventsUrl(calendarId)}/${encode(eventId)}`, { method: "DELETE", allow: [404, 410], ignoreAnswer: true });
     },
 
     async watchEvents(calendarId, { id, token, address, ttlSeconds }) {
@@ -221,6 +254,7 @@ export function createCalendarClient(fetchFn: typeof fetch, accessToken: string)
         method: "POST",
         body: { id, resourceId },
         allow: [404],
+        ignoreAnswer: true,
       });
     },
   };

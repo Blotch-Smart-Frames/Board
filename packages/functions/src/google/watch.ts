@@ -32,8 +32,18 @@ export type CalendarChannelDoc = RoomRef & {
 export const channelRef = (db: Firestore, channelId: string) =>
   db.collection(CALENDAR_CHANNELS).doc(channelId);
 
-/** Asks Google to tell Board whenever the room's calendar changes, and records the channel. */
-export async function startWatch(deps: GoogleDeps, room: RoomRef, calendarId: string): Promise<WatchChannelRef> {
+/**
+ * Asks Google to tell Board whenever the room's calendar changes, and records
+ * the channel in place of `replacing`. If the room moved to another calendar,
+ * or its channel changed, while Google opened this one, it closes it again
+ * and returns null.
+ */
+export async function startWatch(
+  deps: GoogleDeps,
+  room: RoomRef,
+  calendarId: string,
+  replacing: WatchChannelRef | null = null,
+): Promise<WatchChannelRef | null> {
   const id = randomUUID();
   const token = randomBytes(32).toString("base64url");
   const client = createCalendarClient(deps.fetch, await googleAccessToken(deps, room.officeId));
@@ -44,18 +54,24 @@ export async function startWatch(deps: GoogleDeps, room: RoomRef, calendarId: st
     ttlSeconds: CHANNEL_TTL_SECONDS,
   });
   const channel: WatchChannelRef = { id, resourceId, expiration };
-  const batch = deps.db.batch();
-  batch.set(channelRef(deps.db, id), {
-    officeId: room.officeId,
-    roomId: room.roomId,
-    calendarId,
-    tokenHash: hashSecret(token),
-    resourceId,
-    expiresAt: Timestamp.fromMillis(expiration + DAY_MS),
-  } satisfies CalendarChannelDoc);
-  batch.update(calendarSyncRef(deps.db, room), { channel });
-  await batch.commit();
-  return channel;
+  const syncRef = calendarSyncRef(deps.db, room);
+  const recorded = await deps.db.runTransaction(async (tx) => {
+    const state = (await tx.get(syncRef)).data() as CalendarSyncDoc | undefined;
+    if (state?.calendarId !== calendarId || (state.channel?.id ?? null) !== (replacing?.id ?? null)) return false;
+    tx.set(channelRef(deps.db, id), {
+      officeId: room.officeId,
+      roomId: room.roomId,
+      calendarId,
+      tokenHash: hashSecret(token),
+      resourceId,
+      expiresAt: Timestamp.fromMillis(expiration + DAY_MS),
+    } satisfies CalendarChannelDoc);
+    tx.update(syncRef, { channel });
+    return true;
+  });
+  if (recorded) return channel;
+  await stopWatch(deps, room.officeId, channel);
+  return null;
 }
 
 /** Closes a push channel and forgets it. */
@@ -77,7 +93,9 @@ export async function stopWatch(deps: GoogleDeps, officeId: string, channel: Wat
 export async function renewWatch(deps: GoogleDeps, state: CalendarSyncDoc): Promise<boolean> {
   const old = state.channel;
   if (old && old.expiration - deps.now() > RENEW_BEFORE_MS) return false;
-  await startWatch(deps, { officeId: state.officeId, roomId: state.roomId }, state.calendarId);
+  const opened = await startWatch(deps, { officeId: state.officeId, roomId: state.roomId }, state.calendarId, old);
+  // Not recorded: the room changed meanwhile, and whatever changed it saw to the old channel.
+  if (!opened) return false;
   if (old) await stopWatch(deps, state.officeId, old);
   return true;
 }

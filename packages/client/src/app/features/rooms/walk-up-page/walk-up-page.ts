@@ -33,6 +33,27 @@ const TONE_CLASSES = {
 
 const doorTokenKey = (officeId: string, roomId: string) => `board.doorToken:${officeId}/${roomId}`;
 
+/*
+ * A browser can refuse session storage (when storage is blocked, say), and
+ * then throws. The page works without it: the token stays in memory, and only
+ * a reload needs the QR code scanned again.
+ */
+function saveToken(key: string, token: string): void {
+  try {
+    sessionStorage.setItem(key, token);
+  } catch {
+    // Kept in memory only.
+  }
+}
+
+function savedToken(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The page behind a room's QR code, made for phones: what's on, and buttons
  * to book the room now, check in, or extend or end a meeting booked here.
@@ -147,10 +168,17 @@ const doorTokenKey = (officeId: string, roomId: string) => `board.doorToken:${of
             </div>
           </section>
         } @else if (room.signInToBook) {
-          <section class="flex flex-col gap-3">
-            <p class="text-sm">Sign in with your Board account to book this room.</p>
-            <button hlmBtn variant="outline" type="button" (click)="signIn()">Sign in</button>
-          </section>
+          @if (authStore.isAuthenticated()) {
+            <!-- Signed in, but not to an account in the office: signing in again won't help. -->
+            <p class="text-sm">
+              Only members of this office can book this room here. Ask one of its admins to add you.
+            </p>
+          } @else {
+            <section class="flex flex-col gap-3">
+              <p class="text-sm">Sign in with your Board account to book this room.</p>
+              <button hlmBtn variant="outline" type="button" (click)="signIn()">Sign in</button>
+            </section>
+          }
         }
 
         <section class="flex flex-col gap-2" aria-labelledby="later-heading">
@@ -250,7 +278,7 @@ export class WalkUpPage {
     const key = doorTokenKey(officeId, roomId);
     const fromUrl = this.route.snapshot.queryParamMap.get('t');
     if (fromUrl) {
-      sessionStorage.setItem(key, fromUrl);
+      saveToken(key, fromUrl);
       void this.router.navigate([], {
         relativeTo: this.route,
         queryParams: { t: null },
@@ -258,7 +286,7 @@ export class WalkUpPage {
         replaceUrl: true,
       });
     }
-    const token = fromUrl ?? sessionStorage.getItem(key);
+    const token = fromUrl ?? savedToken(key);
     return token ? { officeId, roomId, token } : null;
   }
 

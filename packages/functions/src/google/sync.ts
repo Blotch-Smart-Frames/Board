@@ -1,6 +1,18 @@
 import { logger } from "firebase-functions/v2";
-import { FieldValue, Timestamp, type DocumentReference, type Firestore } from "firebase-admin/firestore";
-import { dayKeyBounds, parseDayKey, WRITABLE_CALENDAR_ACCESS, type BookingOrganizer } from "@blotch/model";
+import {
+  FieldValue,
+  Timestamp,
+  type DocumentReference,
+  type DocumentSnapshot,
+  type Firestore,
+} from "firebase-admin/firestore";
+import {
+  dayKeyBounds,
+  parseDayKey,
+  WRITABLE_CALENDAR_ACCESS,
+  type BookingOrganizer,
+  type FirestoreTimestamp,
+} from "@blotch/model";
 import { hashSecret } from "../oauth/store";
 import { MAX_BOOKING_MS, MINUTE } from "../rooms/booking-service";
 import { bookingsRef, officeRef, roomRef, type BookingDoc, type OfficeDoc, type RoomDoc } from "../rooms/room-data";
@@ -58,7 +70,8 @@ export type SyncCounts = {
 };
 
 export type SyncResult =
-  | { outcome: "synced"; counts: SyncCounts }
+  /** `more`: changes came in during the last round it had, so another sync should follow. */
+  | { outcome: "synced"; counts: SyncCounts; more?: true }
   /** Another sync holds the room, and will go round again. */
   | { outcome: "busy" }
   /** The room isn't linked to a calendar, or the account isn't usable. */
@@ -67,8 +80,17 @@ export type SyncResult =
 type Span = { start: number; end: number };
 type Window = { timeMin: number; timeMax: number };
 type Write =
-  | { ref: DocumentReference; data: Record<string, unknown>; create?: boolean }
+  | {
+      ref: DocumentReference;
+      data: Record<string, unknown>;
+      create?: boolean;
+      /** Made from the booking as it was then: left out if it has changed since. */
+      readAt?: FirestoreTimestamp;
+    }
   | { ref: DocumentReference; remove: true };
+
+const sameTime = (a: FirestoreTimestamp | undefined, b: FirestoreTimestamp) =>
+  a?.seconds === b.seconds && a.nanoseconds === b.nanoseconds;
 
 function timeOf(time: EventTime | undefined, timeZone: string): number {
   if (time?.dateTime) return Date.parse(time.dateTime);
@@ -112,9 +134,11 @@ function organizerOf(event: CalendarEvent): BookingOrganizer {
   return { uid: null, name: event.organizer?.displayName || email || "Google Calendar", email };
 }
 
+const isPrivate = (event: CalendarEvent) => event.visibility === "private" || event.visibility === "confidential";
+
 /** A private event keeps its title to itself. */
 function titleOf(event: CalendarEvent): string {
-  if (event.visibility === "private" || event.visibility === "confidential") return "";
+  if (isPrivate(event)) return "";
   return (event.summary ?? "").trim().slice(0, MAX_TITLE_LENGTH);
 }
 
@@ -127,25 +151,63 @@ export function closeFields(booking: BookingDoc, now: number): Record<string, un
     : { status: "ended", end: at, endedAt: at, checkInDeadline: null };
 }
 
-/** Writes in batches, and counts the change on the room so its displays refresh. */
-export async function commitWrites(db: Firestore, room: RoomRef, writes: Write[]): Promise<void> {
-  if (writes.length === 0) return;
-  for (let i = 0; i < writes.length; i += BATCH_SIZE) {
-    const batch = db.batch();
-    for (const write of writes.slice(i, i + BATCH_SIZE)) {
-      if ("remove" in write) {
-        batch.delete(write.ref);
-        continue;
-      }
-      const stamped = { ...write.data, updatedAt: FieldValue.serverTimestamp() };
-      if (write.create) batch.set(write.ref, stamped);
-      else batch.update(write.ref, stamped);
-    }
-    if (i + BATCH_SIZE >= writes.length) {
-      batch.update(roomRef(db, room.officeId, room.roomId), { bookingSeq: FieldValue.increment(1) });
-    }
-    await batch.commit();
+/**
+ * Writes in batches, each counting the change on the room so its displays
+ * refresh, even if a later batch fails. Returns how many writes it left out
+ * because their booking changed after the sync read it.
+ *
+ * Given the calendar the writes came from, or null for none, each batch
+ * first checks that the room still uses it: once the room is unlinked, and
+ * its Google bookings cleared, a sync still under way writes nothing more,
+ * and this returns null. Given the sync's lease, it also checks the sync
+ * still holds it, which covers the room being unlinked and linked again to
+ * the same calendar, as that starts its sync state afresh. With no writes it
+ * still checks, as the sync's calls to Google wait on the answer.
+ */
+export async function commitWrites(
+  db: Firestore,
+  room: RoomRef,
+  writes: Write[],
+  calendarId?: string | null,
+  lease?: number,
+): Promise<number | null> {
+  const roomDoc = roomRef(db, room.officeId, room.roomId);
+  const syncDoc = calendarSyncRef(db, room);
+  const uses = (snap: DocumentSnapshot) => ((snap.data() as RoomDoc | undefined)?.calendar?.id ?? null) === calendarId;
+  const holds = (snap: DocumentSnapshot) => (snap.data() as CalendarSyncDoc | undefined)?.leaseUntil === lease;
+  if (writes.length === 0) {
+    if (calendarId !== undefined && !uses(await roomDoc.get())) return null;
+    return lease === undefined || holds(await syncDoc.get()) ? 0 : null;
   }
+  let stale = 0;
+  for (let i = 0; i < writes.length; i += BATCH_SIZE) {
+    const batch = writes.slice(i, i + BATCH_SIZE);
+    const left = await db.runTransaction(async (tx) => {
+      if (calendarId !== undefined && !uses(await tx.get(roomDoc))) return null;
+      if (lease !== undefined && !holds(await tx.get(syncDoc))) return null;
+      const changed = new Set<Write>();
+      for (const write of batch) {
+        if ("remove" in write || !write.readAt) continue;
+        const current = (await tx.get(write.ref)).data() as BookingDoc | undefined;
+        if (!sameTime(current?.updatedAt, write.readAt)) changed.add(write);
+      }
+      for (const write of batch) {
+        if (changed.has(write)) continue;
+        if ("remove" in write) {
+          tx.delete(write.ref);
+          continue;
+        }
+        const stamped = { ...write.data, updatedAt: FieldValue.serverTimestamp() };
+        if (write.create) tx.set(write.ref, stamped);
+        else tx.update(write.ref, stamped);
+      }
+      tx.update(roomDoc, { bookingSeq: FieldValue.increment(1) });
+      return changed.size;
+    });
+    if (left === null) return null;
+    stale += left;
+  }
+  return stale;
 }
 
 /**
@@ -157,7 +219,12 @@ export async function commitWrites(db: Firestore, room: RoomRef, writes: Write[]
  *   changes Google missed are sent again: whichever side changed last wins.
  * - Board bookings not yet in Google are added, when Board can write there.
  */
-async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc): Promise<SyncCounts | null> {
+async function syncOnce(
+  deps: GoogleDeps,
+  room: RoomRef,
+  state: CalendarSyncDoc,
+  lease: number,
+): Promise<{ counts: SyncCounts; again: boolean } | null> {
   const { db } = deps;
   const [officeSnap, roomSnap] = await Promise.all([
     officeRef(db, room.officeId).get(),
@@ -186,7 +253,8 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
 
   const counts: SyncCounts = { created: 0, updated: 0, closed: 0, inserted: 0, patched: 0, deleted: 0, failed: 0 };
   const writes: Write[] = [];
-  const calls: (() => Promise<unknown>)[] = [];
+  /** Changes to send Google, each counted once Google takes it. */
+  const calls: { count: "inserted" | "patched" | "deleted"; send: () => Promise<unknown> }[] = [];
   const deadline = (start: number, end: number, whole: boolean) =>
     roomDoc.checkIn.required && whole
       ? Timestamp.fromMillis(Math.min(start + roomDoc.checkIn.releaseAfterMinutes * MINUTE, end))
@@ -218,39 +286,43 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     const start = booking.start.toMillis();
     const end = booking.end.toMillis();
     if (booking.status === "cancelled" || booking.status === "released") {
-      calls.push(() => client.deleteEvent(calendarId, eventId));
-      counts.deleted += 1;
+      calls.push({ count: "deleted", send: () => client.deleteEvent(calendarId, eventId) });
       return;
     }
     const span = eventSpan(event, timeZone);
     if (booking.status === "ended") {
       if (span?.end !== end) {
-        calls.push(() => client.patchEvent(calendarId, eventId, { end }));
-        counts.patched += 1;
+        calls.push({ count: "patched", send: () => client.patchEvent(calendarId, eventId, { end }) });
       }
       return;
     }
+    // A private event's title stays out of Board, and Board leaves it be in Google.
+    const hidden = isPrivate(event);
     const summary = (event.summary ?? "").trim();
-    if (span?.start === start && span.end === end && summary === summaryFor(booking)) return;
+    if (span?.start === start && span.end === end && (hidden || summary === summaryFor(booking))) return;
     const googleWins =
       span !== null &&
       span.end - span.start <= MAX_BOOKING_MS &&
       Date.parse(event.updated ?? "") > booking.updatedAt.toMillis();
     if (!googleWins) {
-      calls.push(() => client.patchEvent(calendarId, eventId, { summary: summaryFor(booking), start, end }));
-      counts.patched += 1;
+      calls.push({
+        count: "patched",
+        send: () =>
+          client.patchEvent(calendarId, eventId, { ...(!hidden && { summary: summaryFor(booking) }), start, end }),
+      });
       return;
     }
     const moved = span.start !== start || span.end !== end;
     writes.push({
       ref: bookings.doc(id),
       data: {
-        title: summary === BOARD_EVENT_SUMMARY ? "" : summary.slice(0, MAX_TITLE_LENGTH),
+        ...(!hidden && { title: summary === BOARD_EVENT_SUMMARY ? "" : summary.slice(0, MAX_TITLE_LENGTH) }),
         start: Timestamp.fromMillis(span.start),
         end: Timestamp.fromMillis(span.end),
         ...(moved && !booking.checkedInAt && { checkInDeadline: deadline(span.start, span.end, true) }),
         "google.syncedAt": now,
       },
+      readAt: booking.updatedAt,
     });
     counts.updated += 1;
   }
@@ -289,7 +361,6 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     const existing = pulled.get(id);
     pulled.delete(id);
     if (!existing) {
-      const checkIn = deadline(next.start, next.end, next.whole);
       writes.push({
         ref: bookings.doc(id),
         create: true,
@@ -302,7 +373,7 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
           status: "confirmed",
           source: "google",
           // A meeting found already under way isn't given back for missing check-in.
-          checkInDeadline: checkIn && checkIn.toMillis() > now ? checkIn : null,
+          checkInDeadline: next.start > now ? deadline(next.start, next.end, next.whole) : null,
           checkedInAt: null,
           endedAt: null,
           google: { calendarId: calendar.id, eventId: next.eventId },
@@ -313,7 +384,7 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
       counts.created += 1;
       continue;
     }
-    const changes = pulledChanges(existing, next, deadline(next.start, next.end, next.whole));
+    const changes = pulledChanges(existing, next, deadline(next.start, next.end, next.whole), now);
     if (changes) {
       writes.push({ ref: bookings.doc(id), data: changes });
       counts.updated += 1;
@@ -324,31 +395,36 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
   for (const [id, booking] of pulled) {
     const fields = booking.status === "confirmed" ? closeFields(booking, now) : null;
     if (!fields) continue;
-    writes.push({ ref: bookings.doc(id), data: fields });
+    writes.push({ ref: bookings.doc(id), data: { ...fields, "google.closedAt": now } });
     counts.closed += 1;
   }
 
   if (WRITABLE_CALENDAR_ACCESS.includes(calendar.access)) {
     for (const { id, booking } of unlinked) {
       if (booking.status !== "confirmed" || booking.end.toMillis() <= now) continue;
-      calls.push(() =>
-        insertBoardEvent(db, client, { officeId: room.officeId, calendarId: calendar.id, bookingId: id }, booking),
-      );
-      counts.inserted += 1;
+      calls.push({
+        count: "inserted",
+        send: () =>
+          insertBoardEvent(db, client, { officeId: room.officeId, calendarId: calendar.id, bookingId: id }, booking),
+      });
     }
   }
 
-  await commitWrites(db, room, writes);
-  for (const call of calls) {
+  const stale = await commitWrites(db, room, writes, calendar.id, lease);
+  if (stale === null) return null;
+  // A booking changed in Board meanwhile: the next round reads it again and settles it.
+  counts.updated -= stale;
+  for (const { count, send } of calls) {
     try {
-      await call();
+      await send();
+      counts[count] += 1;
     } catch (error) {
       // One refused change shouldn't hold up the rest. The next sync tries it again.
       logger.warn("Google refused a change to a room's calendar", { ...room, error });
       counts.failed += 1;
     }
   }
-  return counts;
+  return { counts, again: stale > 0 };
 }
 
 /**
@@ -360,10 +436,12 @@ function pulledChanges(
   existing: BookingDoc,
   next: Span & { title: string; organizer: BookingOrganizer },
   checkInDeadline: Timestamp | null,
+  now: number,
 ): Record<string, unknown> | null {
   const startMoved = existing.start.toMillis() !== next.start;
   const endMoved = existing.end.toMillis() !== next.end;
-  const revive = existing.status === "cancelled" || (existing.status !== "confirmed" && startMoved);
+  const closedBySync = existing.status === "cancelled" || existing.google?.closedAt !== undefined;
+  const revive = existing.status !== "confirmed" && (closedBySync || startMoved);
   if (existing.status !== "confirmed" && !revive) {
     return existing.title === next.title ? null : { title: next.title };
   }
@@ -375,7 +453,14 @@ function pulledChanges(
   if (startMoved || revive) changes.start = Timestamp.fromMillis(next.start);
   if (endMoved || revive) changes.end = Timestamp.fromMillis(next.end);
   if (revive) {
-    Object.assign(changes, { status: "confirmed", checkedInAt: null, endedAt: null, checkInDeadline });
+    Object.assign(changes, {
+      status: "confirmed",
+      checkedInAt: null,
+      endedAt: null,
+      // A meeting already under way isn't given back for missing check-in.
+      checkInDeadline: next.start > now ? checkInDeadline : null,
+      "google.closedAt": FieldValue.delete(),
+    });
   } else if ((startMoved || endMoved) && !existing.checkedInAt) {
     changes.checkInDeadline = checkInDeadline;
   }
@@ -390,6 +475,8 @@ function pulledChanges(
 export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<SyncResult> {
   const { db } = deps;
   const ref = calendarSyncRef(db, room);
+  /** The lease this sync holds. A sync that no longer holds it lets the newer one be. */
+  let lease = 0;
   const claim = await db.runTransaction(async (tx) => {
     const state = (await tx.get(ref)).data() as CalendarSyncDoc | undefined;
     if (!state) return null;
@@ -397,45 +484,62 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
       tx.update(ref, { dirty: true });
       return "busy" as const;
     }
-    tx.update(ref, { leaseUntil: deps.now() + LEASE_MS, dirty: false });
+    lease = deps.now() + LEASE_MS;
+    tx.update(ref, { leaseUntil: lease, dirty: false });
     return state;
   });
   if (!claim) return { outcome: "skipped" };
   if (claim === "busy") return { outcome: "busy" };
 
-  /** Lets go of the room, unless more changes came in and there's a round left. */
-  const goAgain = (round: number) =>
+  /**
+   * Lets go of the room, unless there's more to do and a round left. Says
+   * whether to go round again, or there's more to do with no round left.
+   */
+  const goAgain = (round: number, more = false) =>
     db.runTransaction(async (tx) => {
       const state = (await tx.get(ref)).data() as CalendarSyncDoc | undefined;
-      if (!state) return false;
-      const again = state.dirty && round < MAX_ROUNDS;
-      tx.update(ref, again ? { dirty: false, leaseUntil: deps.now() + LEASE_MS } : { leaseUntil: 0 });
-      return again;
+      // Unlinked, linked afresh, or taken over once the lease ran out: the room is another sync's now.
+      if (state?.leaseUntil !== lease) return "done";
+      const pending = state.dirty || more;
+      const again = pending && round < MAX_ROUNDS;
+      if (again) lease = deps.now() + LEASE_MS;
+      tx.update(ref, again ? { dirty: false, leaseUntil: lease } : { leaseUntil: 0 });
+      return again ? "again" : pending ? "more" : "done";
     });
 
   const total: SyncCounts = { created: 0, updated: 0, closed: 0, inserted: 0, patched: 0, deleted: 0, failed: 0 };
   for (let round = 1; ; round += 1) {
-    let counts: SyncCounts | null;
+    let result: Awaited<ReturnType<typeof syncOnce>>;
     try {
-      counts = await syncOnce(deps, room, claim);
+      result = await syncOnce(deps, room, claim, lease);
     } catch (error) {
       await goAgain(MAX_ROUNDS);
       throw error;
     }
-    if (!counts) {
+    if (!result) {
       await goAgain(MAX_ROUNDS);
       return { outcome: "skipped" };
     }
-    for (const key of Object.keys(total) as (keyof SyncCounts)[]) total[key] += counts[key];
-    if (!(await goAgain(round))) return { outcome: "synced", counts: total };
+    for (const key of Object.keys(total) as (keyof SyncCounts)[]) total[key] += result.counts[key];
+    const next = await goAgain(round, result.again);
+    if (next !== "again") return { outcome: "synced", counts: total, ...(next === "more" && { more: true as const }) };
   }
 }
 
 /**
  * Takes a room's `google` bookings away once it stops using a calendar:
- * ones still to come are deleted, and one under way ends now.
+ * ones still to come are deleted, and one under way ends now. Given `keep`,
+ * the calendar the room uses now, it leaves that calendar's alone and takes
+ * every other one's, including those of a calendar whose change was skipped
+ * as out of date (see runWatchRoomCalendar); and it writes nothing once the
+ * room no longer uses `keep`, as the newer change takes over.
  */
-export async function removeGoogleBookings(db: Firestore, room: RoomRef, now: number): Promise<number> {
+export async function removeGoogleBookings(
+  db: Firestore,
+  room: RoomRef,
+  now: number,
+  keep?: string | null,
+): Promise<number> {
   const stored = await bookingsRef(db, room.officeId)
     .where("roomId", "==", room.roomId)
     .where("start", ">=", Timestamp.fromMillis(now - MAX_BOOKING_MS))
@@ -444,9 +548,9 @@ export async function removeGoogleBookings(db: Firestore, room: RoomRef, now: nu
   for (const doc of stored.docs) {
     const booking = doc.data() as BookingDoc;
     if (booking.source !== "google" || booking.end.toMillis() <= now) continue;
+    if (keep !== undefined && booking.google?.calendarId === keep) continue;
     if (booking.start.toMillis() > now) writes.push({ ref: doc.ref, remove: true });
     else if (booking.status === "confirmed") writes.push({ ref: doc.ref, data: closeFields(booking, now)! });
   }
-  await commitWrites(db, room, writes);
-  return writes.length;
+  return (await commitWrites(db, room, writes, keep)) === null ? 0 : writes.length;
 }

@@ -191,6 +191,7 @@ describe("roomsAdmin", () => {
         email: "rooms@example.com",
         refreshToken: encryptToken("rt", KEY, `${GOOGLE_CONNECTIONS}/o1`),
       });
+      db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "rooms@example.com", status: "connected" } });
     });
 
     it("starts connecting an account", async () => {

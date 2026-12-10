@@ -40,9 +40,9 @@ type OfficeEntry = { id: string; office: OfficeDoc };
 type RoomEntry = { id: string; room: RoomDoc };
 type BookingEntry = BookingDoc & { id: string };
 
-/** A time with an offset or `Z`; one without is the office's local time. */
-const OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
-const LOCAL_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/;
+/** An ISO 8601 date-time. One without an offset (`Z` or ±hh:mm) is the office's local time. */
+const DATE_TIME =
+  /^(?<date>\d{4}-\d{2}-\d{2})[T ](?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d+))?)?(?:(?<utc>Z)|(?<sign>[+-])(?<offsetHours>\d{2}):?(?<offsetMinutes>\d{2}))?$/i;
 
 const officeIdField = z
   .string()
@@ -71,26 +71,20 @@ const timeField = z
 
 /** Reads a tool's time argument, taking a time without an offset as local to `timeZone`. */
 function parseTime(value: string, field: string, timeZone: string): number {
-  const text = value.trim();
-  const local = LOCAL_TIME.exec(text);
-  const at = OFFSET.test(text)
-    ? Date.parse(text)
-    : local
-      ? zonedTimeToUtc(
-          {
-            year: Number(local[1]),
-            month: Number(local[2]),
-            day: Number(local[3]),
-            hour: Number(local[4]),
-            minute: Number(local[5]),
-          },
-          timeZone,
-        )
-      : Number.NaN;
-  if (!Number.isFinite(at)) {
+  const parts = DATE_TIME.exec(value.trim())?.groups ?? {};
+  const read = (part: string) => Number(parts[part] ?? 0);
+  const date = parts.date ? parseDayKey(parts.date) : null;
+  const [hour, minute, second] = [read("hour"), read("minute"), read("second")] as const;
+  // Checked part by part: Date.parse and Date.UTC both roll an impossible date or clock time over,
+  // so 31 February would quietly become 3 March.
+  if (!date || hour > 23 || minute > 59 || second > 59 || read("offsetHours") > 23 || read("offsetMinutes") > 59) {
     throw new ToolError(`${field} must be a date-time like 2026-10-20T14:00, got "${value}".`);
   }
-  return at;
+  // Both conversions below work in whole minutes, so the seconds and their fraction are added after.
+  const precision = second * 1000 + Number((parts.fraction ?? "").slice(0, 3).padEnd(3, "0"));
+  if (!parts.utc && !parts.sign) return zonedTimeToUtc({ ...date, hour, minute }, timeZone) + precision;
+  const offset = (parts.sign === "-" ? -1 : 1) * (read("offsetHours") * 60 + read("offsetMinutes")) * 60_000;
+  return Date.UTC(date.year, date.month - 1, date.day, hour, minute) - offset + precision;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -509,7 +503,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
           .min(1)
           .optional()
           .describe("Board to add them to. Defaults to the board of the meeting's agenda."),
-        list: z.string().min(1).optional().describe("List name or id. Defaults to the board's first list."),
+        list: z.string().min(1).optional().describe("List name or id. Defaults to the board's first list that isn't an archive."),
       }),
       annotations: WRITE,
     },

@@ -51,6 +51,57 @@ describe('zonedTimeToUtc', () => {
       Date.UTC(2026, 9, 25, 1, 30),
     );
   });
+
+  it('gets clock-change days right in a zone behind UTC too', () => {
+    const newYork = (month: number, day: number, hour: number, minute = 0) =>
+      zonedTimeToUtc({ year: 2026, month, day, hour, minute }, 'America/New_York');
+
+    // New York skips 02:00–03:00 on 8 March 2026: before it is UTC−5, after it UTC−4.
+    expect(newYork(3, 8, 1, 30)).toBe(Date.UTC(2026, 2, 8, 6, 30));
+    expect(newYork(3, 8, 2, 30)).toBe(Date.UTC(2026, 2, 8, 7, 30));
+    expect(newYork(3, 8, 3, 30)).toBe(Date.UTC(2026, 2, 8, 7, 30));
+    expect(newYork(3, 8, 5)).toBe(Date.UTC(2026, 2, 8, 9, 0));
+    // It runs 01:00–02:00 twice on 1 November 2026, first at UTC−4, then at UTC−5.
+    expect(newYork(11, 1, 0, 30)).toBe(Date.UTC(2026, 10, 1, 4, 30));
+    expect(newYork(11, 1, 1, 30)).toBe(Date.UTC(2026, 10, 1, 6, 30));
+    expect(newYork(11, 1, 2, 30)).toBe(Date.UTC(2026, 10, 1, 7, 30));
+  });
+
+  it('finds the latest instant showing each time on a clock-change day, or moves a skipped one on an hour', () => {
+    const days: [string, number, number][] = [
+      ['America/New_York', 3, 8],
+      ['America/New_York', 11, 1],
+      [LONDON, 3, 29],
+      [LONDON, 10, 25],
+      ['Australia/Sydney', 4, 5],
+      ['Australia/Sydney', 10, 4],
+    ];
+    const key = ({ hour, minute }: { hour: number; minute: number }) => hour * 60 + minute;
+    for (const [timeZone, month, day] of days) {
+      // Every instant that shows this date on the zone's clocks, latest last, by wall-clock time.
+      const latest = new Map<number, number>();
+      for (
+        let at = Date.UTC(2026, month - 1, day) - hours(24);
+        at < Date.UTC(2026, month - 1, day) + hours(48);
+        at += 900_000
+      ) {
+        const parts = zonedParts(timeZone, at);
+        if (parts.month === month && parts.day === day) latest.set(key(parts), at);
+      }
+      for (let minutes = 0; minutes < 24 * 60; minutes += 15) {
+        const time = {
+          year: 2026,
+          month,
+          day,
+          hour: Math.floor(minutes / 60),
+          minute: minutes % 60,
+        };
+        const at = zonedTimeToUtc(time, timeZone);
+        const expected = latest.get(minutes) ?? latest.get(minutes + 60);
+        expect({ timeZone, minutes, at }).toEqual({ timeZone, minutes, at: expected });
+      }
+    }
+  });
 });
 
 describe('day keys', () => {

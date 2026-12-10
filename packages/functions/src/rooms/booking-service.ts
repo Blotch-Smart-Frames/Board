@@ -14,7 +14,7 @@ import {
   type OfficeRole,
 } from "@blotch/model";
 import { RoomsError } from "./errors";
-import { createActionItemTasks, resolveAgenda } from "./meeting-tasks";
+import { createActionItemTasks, removeActionItemTasks, resolveAgenda } from "./meeting-tasks";
 import {
   bookingsRef,
   requireMembership,
@@ -268,7 +268,7 @@ export function extendBooking(
   return changeBooking(deps, actor, ref, async (change) => {
     requireOrganizerOrAdmin(actor, change);
     requireBoardBooking(change);
-    const { booking, now, tx } = change;
+    const { booking, room, now, tx } = change;
     const start = booking.start.toMillis();
     const end = booking.end.toMillis();
     if (ref.end <= end) {
@@ -286,7 +286,15 @@ export function extendBooking(
     if (await hasClash(tx, deps.db, ref.officeId, booking.roomId, end, ref.end, ref.bookingId)) {
       throw clash();
     }
-    return { end: Timestamp.fromMillis(ref.end) };
+    // A booking shorter than the check-in grace has its deadline cut to its end. That
+    // deadline moves with the end, as for a new booking this long, or the room would be
+    // given back at the old end. A deadline that wasn't cut stays where it is.
+    const cut = booking.checkInDeadline?.toMillis() === end;
+    const deadline = Math.min(start + room.checkIn.releaseAfterMinutes * MINUTE, ref.end);
+    return {
+      end: Timestamp.fromMillis(ref.end),
+      ...(cut && { checkInDeadline: Timestamp.fromMillis(deadline) }),
+    };
   });
 }
 
@@ -364,12 +372,7 @@ export async function captureActionItems(
   const room = (await roomRef(db, ref.officeId, booking.roomId).get()).data() as RoomDoc | undefined;
   if (!room) throw new RoomsError("not-found", "Room not found.");
   const existing = booking.actionItems?.length ?? 0;
-  if (existing + titles.length > MAX_ACTION_ITEMS) {
-    throw new RoomsError(
-      "invalid-argument",
-      `A meeting can have at most ${MAX_ACTION_ITEMS} action items, and this one has ${existing}.`,
-    );
-  }
+  if (existing + titles.length > MAX_ACTION_ITEMS) throw tooManyActionItems(existing);
   const boardId = ref.boardId ?? booking.agenda?.boardId;
   if (!boardId) {
     throw new RoomsError("invalid-argument", "Pick a board to add the action items to.");
@@ -381,9 +384,29 @@ export async function captureActionItems(
     titles,
     meeting: { title: booking.title, roomName: room.name },
   });
-  await bookingRef.update({
-    actionItems: FieldValue.arrayUnion(...items),
-    updatedAt: FieldValue.serverTimestamp(),
+  // Checked again as the items are recorded: two captures that both read the
+  // meeting with room for one more would otherwise both fit. The one that
+  // loses takes its new tasks away again.
+  const full = await db.runTransaction(async (tx) => {
+    const latest = (await tx.get(bookingRef)).data() as BookingDoc | undefined;
+    const count = latest?.actionItems?.length ?? 0;
+    if (count + items.length > MAX_ACTION_ITEMS) return count;
+    tx.update(bookingRef, {
+      actionItems: FieldValue.arrayUnion(...items),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return null;
   });
+  if (full !== null) {
+    await removeActionItemTasks(db, items);
+    throw tooManyActionItems(full);
+  }
   return items;
+}
+
+function tooManyActionItems(existing: number): RoomsError {
+  return new RoomsError(
+    "invalid-argument",
+    `A meeting can have at most ${MAX_ACTION_ITEMS} action items, and this one has ${existing}.`,
+  );
 }

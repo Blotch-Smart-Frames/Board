@@ -1,7 +1,11 @@
 import {
+  addDays,
+  dayKeyAt,
   dayKeyBounds,
+  parseDayKey,
   roomStateAt,
   zonedParts,
+  zonedTimeToUtc,
   type Booking,
   type BookingSpan,
   type RoomState,
@@ -97,21 +101,56 @@ const hhmm = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minute
 
 /** Latest start the form suggests, so a 30-minute default still ends the same day. */
 const LAST_SUGGESTED_START = 23 * 60 + 15;
+const MORNING = 9 * 60;
+const SLOT_MINUTES = 30;
 
 /**
  * A half-hour slot to start the booking form with: from the next quarter hour
- * when booking today, or 9:00 AM on another day.
+ * when booking today, or 9:00 AM on another day, moved past the room's
+ * `bookings` so it starts free. Late at night, when that half hour would run
+ * past midnight, it's 9:00 AM the next day rather than a time that has
+ * already gone.
  */
 export function suggestedSlot(
   dayKey: string,
   today: string,
   now: number,
   timeZone: string,
+  bookings: readonly Booking[] = [],
 ): BookingSlotDraft {
-  let start = 9 * 60;
+  let date = dayKey;
+  let start = MORNING;
   if (dayKey === today) {
     const { hour, minute } = zonedParts(timeZone, now);
-    start = Math.min(Math.ceil((hour * 60 + minute) / 15) * 15, LAST_SUGGESTED_START);
+    const next = Math.ceil((hour * 60 + minute) / 15) * 15;
+    if (next <= LAST_SUGGESTED_START) start = next;
+    else date = addDays(dayKey, 1);
   }
-  return { date: dayKey, start: hhmm(start), end: hhmm(start + 30) };
+  start = freeFrom(date, start, toSlots(bookings), timeZone);
+  return { date, start: hhmm(start), end: hhmm(start + SLOT_MINUTES) };
+}
+
+/**
+ * The first quarter hour from `from` (minutes into `date`) whose half hour
+ * misses every booking. `from` itself when the rest of the day is taken: the
+ * form then says why it can't be booked.
+ */
+function freeFrom(
+  date: string,
+  from: number,
+  bookings: readonly BookingSpan[],
+  timeZone: string,
+): number {
+  const day = parseDayKey(date) as { year: number; month: number; day: number };
+  const at = (minutes: number) =>
+    zonedTimeToUtc({ ...day, hour: Math.floor(minutes / 60), minute: minutes % 60 }, timeZone);
+  for (let start = from; start <= LAST_SUGGESTED_START;) {
+    const [slotStart, slotEnd] = [at(start), at(start + SLOT_MINUTES)];
+    const clash = bookings.find((booking) => booking.start < slotEnd && booking.end > slotStart);
+    if (!clash) return start;
+    if (dayKeyAt(timeZone, clash.end) !== date) break;
+    const { hour, minute } = zonedParts(timeZone, clash.end);
+    start = Math.max(start + 15, Math.ceil((hour * 60 + minute) / 15) * 15);
+  }
+  return from;
 }

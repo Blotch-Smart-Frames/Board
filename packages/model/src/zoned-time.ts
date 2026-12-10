@@ -18,6 +18,8 @@ export type ZonedDateTime = {
 
 export type DayBounds = { start: number; end: number };
 
+const DAY_MS = 86_400_000;
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
@@ -75,9 +77,16 @@ function offsetAt(timeZone: string, instant: number): number {
  */
 export function zonedTimeToUtc(time: ZonedDateTime, timeZone: string): number {
   const asUtc = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute);
-  const first = asUtc - offsetAt(timeZone, asUtc);
-  const second = asUtc - offsetAt(timeZone, first);
-  return Math.max(first, second);
+  // The zone's offsets a day either side: the same on most days, different on a
+  // day the clocks change. Each gives a candidate instant, which is right when
+  // the zone really has that offset at it.
+  const [before, after] = [asUtc - DAY_MS, asUtc + DAY_MS].map(
+    (instant) => asUtc - offsetAt(timeZone, instant),
+  ) as [number, number];
+  const real = [before, after].filter((instant) => asUtc - offsetAt(timeZone, instant) === instant);
+  // Neither is right for a skipped time, and the offset from before the change
+  // moves it on by the change.
+  return real.length > 0 ? Math.max(...real) : before;
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');

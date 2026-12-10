@@ -13,6 +13,7 @@ import { RoomsError } from "../rooms/errors";
 import { consumeRateLimit, type RateLimit } from "../rooms/rate-limit";
 import { DOOR_TOKEN_SECRET } from "../rooms/secrets";
 import {
+  checkDoorLink,
   walkUpBook,
   walkUpCheckIn,
   walkUpEnd,
@@ -83,12 +84,15 @@ export async function runRoomsWalkUp(
   if (!(await consumeRateLimit(resolved.db, `walk-up:ip:${address}`, ADDRESS_LIMIT, now))) {
     throw tooMany();
   }
-  if (input.action !== "status") {
-    const doorKey = `walk-up:door:${input.officeId}/${input.roomId}`;
-    if (!(await consumeRateLimit(resolved.db, doorKey, DOOR_CHANGE_LIMIT, now))) throw tooMany();
-  }
 
   try {
+    if (input.action !== "status") {
+      // The link is checked first, so requests with a made-up token can't use up the
+      // room's changes and lock out the people really at its door.
+      await checkDoorLink(resolved, input);
+      const doorKey = `walk-up:door:${input.officeId}/${input.roomId}`;
+      if (!(await consumeRateLimit(resolved.db, doorKey, DOOR_CHANGE_LIMIT, now))) throw tooMany();
+    }
     switch (input.action) {
       case "status":
         return await walkUpStatus(resolved, input, caller);

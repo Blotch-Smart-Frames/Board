@@ -81,11 +81,11 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Create a task",
       description:
-        "Create a task (ticket) on a board. It goes to the bottom of the given list, or the board's first list. Non-archival lists hold at most 20 active tasks.",
+        "Create a task (ticket) on a board. It goes to the bottom of the given list, or the board's first list that isn't an archive. Non-archival lists hold at most 20 active tasks.",
       inputSchema: z.object({
         boardId: boardIdField,
         title: titleField.describe("Task title."),
-        list: listRefField.optional().describe("List name or id. Defaults to the first list."),
+        list: listRefField.optional().describe("List name or id. Defaults to the first list that isn't an archive."),
         description: descriptionField.optional(),
         assignees: memberRefsField.optional(),
         labels: labelRefsField.optional(),
@@ -385,7 +385,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         targetBoardId: z.string().min(1).describe("The board to move the task to."),
         targetList: listRefField
           .optional()
-          .describe("List on the target board. Defaults to its first list."),
+          .describe("List on the target board. Defaults to its first list that isn't an archive."),
       }),
       annotations: WRITE,
     },

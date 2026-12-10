@@ -16,9 +16,13 @@ vi.mock("firebase-functions/v2/https", () => {
   }
   return { HttpsError, onCall: (_opts: unknown, handler: unknown) => handler };
 });
+vi.mock("firebase-functions/v2/scheduler", () => ({
+  onSchedule: (_opts: unknown, handler: unknown) => handler,
+}));
 vi.mock("../firebase", () => ({ getDb: vi.fn() }));
 
 import { getDb } from "../firebase";
+import { releaseMissedCheckIns } from "../scheduled/rooms-minute-tick";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
 import { roomsBooking, runRoomsBooking } from "./rooms-booking";
 
@@ -321,6 +325,31 @@ describe("roomsBooking", () => {
       seedBooking("b1");
       await expectError(call(as("u-bob", extend(150))), "permission-denied");
     });
+
+    it("moves a check-in deadline that was cut short by the old end", async () => {
+      // Shorter than the room's 10-minute grace, so the deadline starts at the end.
+      const { bookingId } = await call(as("u-alice", create({ roomId: "r2", start: NOW + 30 * MINUTE, end: NOW + 35 * MINUTE })));
+      expect(millis(booking(bookingId)["checkInDeadline"])).toBe(NOW + 35 * MINUTE);
+
+      await call(as("u-alice", { ...extend(60), bookingId }));
+      expect(millis(booking(bookingId)["checkInDeadline"])).toBe(NOW + 40 * MINUTE);
+
+      const tick = (minutes: number) => releaseMissedCheckIns({ db: db.asFirestore(), now: () => NOW + minutes * MINUTE });
+      await expect(tick(36)).resolves.toBe(0);
+      expect(booking(bookingId)).toMatchObject({ status: "confirmed" });
+      await expect(tick(40)).resolves.toBe(1);
+    });
+
+    it("keeps a check-in deadline that wasn't cut short, and leaves none where none is due", async () => {
+      // Set while the room's grace was 5 minutes, not the 10 it is now.
+      seedBooking("b1", { roomId: "r2", checkInDeadline: Timestamp.fromMillis(NOW + 65 * MINUTE) });
+      await call(as("u-alice", extend(150)));
+      expect(millis(booking("b1")["checkInDeadline"])).toBe(NOW + 65 * MINUTE);
+
+      seedBooking("b1", { roomId: "r2", checkedInAt: Timestamp.fromMillis(NOW), checkInDeadline: null });
+      await call(as("u-alice", extend(150)));
+      expect(booking("b1")).toMatchObject({ checkInDeadline: null });
+    });
   });
 
   describe("checkIn", () => {
@@ -565,6 +594,32 @@ describe("roomsBooking", () => {
           expect.objectContaining({ archive: true }),
           expect.objectContaining({ archive: true }),
         ]);
+      });
+
+      it("checks the meeting's limit again as it records them, and takes back the tasks of a capture that lost", async () => {
+        const items = Array.from({ length: 29 }, (_, index) => ({ boardId: "board1", taskId: `x${index}`, title: "x" }));
+        seedBooking("b1", { actionItems: items });
+        // Another capture adds the thirtieth item while this one creates its task.
+        const batch = db.batch.bind(db);
+        vi.spyOn(db, "batch").mockImplementationOnce(() => {
+          const tasks = batch();
+          const commit = tasks.commit.bind(tasks);
+          tasks.commit = async () => {
+            const result = await commit();
+            const path = `${OFFICE}/bookings/b1`;
+            db.seed(path, { ...db.read(path), actionItems: [...items, { boardId: "board1", taskId: "y", title: "y" }] });
+            return result;
+          };
+          return tasks;
+        });
+
+        await expectError(
+          call(as("u-alice", capture({ boardId: "board1", titles: ["One more"] }))),
+          "invalid-argument",
+          "A meeting can have at most 30 action items, and this one has 30.",
+        );
+        expect(booking("b1")["actionItems"]).toHaveLength(30);
+        expect(tasksOf("board1").find((task) => task["title"] === "One more")).toBeUndefined();
       });
 
       it("says how many fit when there's room for some", async () => {
