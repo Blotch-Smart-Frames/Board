@@ -9,7 +9,7 @@ vi.mock("firebase-functions/v2", () => ({
 import { logger } from "firebase-functions/v2";
 import { hashSecret } from "../oauth/store";
 import { RoomsError } from "../rooms/errors";
-import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { FakeQuery, Timestamp, createFakeFirestore } from "../testing/fake-firestore";
 import { CALENDAR_API } from "./calendar-client";
 import {
   GOOGLE_AUTH_URL,
@@ -248,6 +248,20 @@ describe("completeGoogleConnect", () => {
     expect(db.read("offices/o1")?.["google"]).toBeUndefined();
   });
 
+  it("keeps the grant an office uses when an access that left out a scope is refused", async () => {
+    const narrow = () =>
+      json({ access_token: "at-1", refresh_token: "rt-1", scope: "openid email", id_token: idToken(CLAIMS) });
+    // This office connecting its own account again, or an account another office uses.
+    for (const officeId of ["o1", "o2"]) {
+      db = createFakeFirestore();
+      db.seed("offices/o1", { adminIds: ["admin"], ownerId: "owner", memberIds: ["admin", "owner"] });
+      seedConnection(officeId, "rooms@example.com");
+      google.exchange.mockReturnValueOnce(narrow());
+      await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "scopes" });
+    }
+    expect(google.revoked).toEqual([]);
+  });
+
   it("gives back access that came without a refresh token or a usable identity", async () => {
     google.exchange.mockReturnValueOnce(json({ access_token: "at-1", scope: ALL_SCOPES, id_token: idToken(CLAIMS) }));
     await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "error" });
@@ -266,6 +280,8 @@ describe("completeGoogleConnect", () => {
       await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "error" });
     }
     expect(db.list(GOOGLE_CONNECTIONS)).toEqual([]);
+    // With no account to check, a grant an office may use is left alone.
+    expect(google.revoked).toEqual(["at-1"]);
   });
 
   it("accepts an audience list and the bare issuer", async () => {
@@ -298,6 +314,22 @@ describe("completeGoogleConnect", () => {
   });
 });
 
+describe("completeGoogleConnect, once connected", () => {
+  it("reports the account connected even if giving back the one it replaced fails", async () => {
+    seedConnection("o1", "old@example.com", "rt-old");
+    vi.spyOn(FakeQuery.prototype, "get").mockRejectedValueOnce(new Error("unavailable"));
+
+    await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "connected" });
+    expect(db.read("offices/o1")?.["google"]).toMatchObject({ email: "rooms@example.com", status: "connected" });
+    // Not knowing whether another office uses the old account, it's left alone.
+    expect(google.revoked).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith("Couldn't check whether a Google account is still in use", {
+      officeId: "o1",
+      error: new Error("unavailable"),
+    });
+  });
+});
+
 describe("googleAccessToken", () => {
   it("trades the stored refresh token for an access token", async () => {
     seedConnection("o1", "rooms@example.com", "rt-stored");
@@ -325,6 +357,29 @@ describe("googleAccessToken", () => {
     expect(db.read("offices/o1")?.["google"]).toEqual({ email: "rooms@example.com", status: "reauth_required" });
   });
 
+  it("leaves an account connected or disconnected while Google was refusing the one before", async () => {
+    const google1 = { email: "rooms@example.com", status: "connected" };
+    for (const meanwhile of ["reconnected", "disconnected"]) {
+      seedConnection("o1", "rooms@example.com", "rt-old");
+      db.seed("offices/o1", { ...db.read("offices/o1"), google: google1 });
+      google.refresh.mockImplementationOnce(() => {
+        if (meanwhile === "reconnected") {
+          seedConnection("o1", "new@example.com", "rt-new");
+          db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "new@example.com", status: "connected" } });
+        } else {
+          void db.doc(`${GOOGLE_CONNECTIONS}/o1`).delete();
+          db.seed("offices/o1", { ...db.read("offices/o1"), google: null });
+        }
+        return json({ error: "invalid_grant" }, 400);
+      });
+
+      await expect(googleAccessToken(deps(), "o1")).rejects.toMatchObject({ code: "failed-precondition" });
+      expect(db.read("offices/o1")?.["google"]).toEqual(
+        meanwhile === "reconnected" ? { email: "new@example.com", status: "connected" } : null,
+      );
+    }
+  });
+
   it("passes on other failures", async () => {
     seedConnection("o1", "rooms@example.com");
     google.refresh.mockReturnValueOnce(json({}, 503));
@@ -342,16 +397,28 @@ describe("officeCalendars", () => {
     ]);
   });
 
-  it("asks to connect again when Google won't show the list", async () => {
-    google.calendarList.mockReturnValueOnce(json({}, 403)).mockReturnValueOnce(json({}, 401));
+  it("asks to connect again when Google won't show the list, and offers it", async () => {
+    const forbidden = { error: { errors: [{ reason: "insufficientPermissions" }] } };
+    google.calendarList.mockReturnValueOnce(json(forbidden, 403)).mockReturnValueOnce(json({}, 401));
     for (let i = 0; i < 2; i += 1) {
+      db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "rooms@example.com", status: "connected" } });
       await expect(officeCalendars(deps(), "o1")).rejects.toEqual(
         new RoomsError(
           "failed-precondition",
           "Google didn't let Board see the account's calendars. Connect the account again.",
         ),
       );
+      expect(db.read("offices/o1")?.["google"]).toEqual({ email: "rooms@example.com", status: "reauth_required" });
     }
+  });
+
+  it("asks to try again later when Google is limiting requests", async () => {
+    db.seed("offices/o1", { ...db.read("offices/o1"), google: { email: "rooms@example.com", status: "connected" } });
+    google.calendarList.mockReturnValueOnce(json({ error: { errors: [{ reason: "rateLimitExceeded" }] } }, 403));
+    await expect(officeCalendars(deps(), "o1")).rejects.toEqual(
+      new RoomsError("failed-precondition", "Google is limiting Board's requests. Try again in a few minutes."),
+    );
+    expect(db.read("offices/o1")?.["google"]).toEqual({ email: "rooms@example.com", status: "connected" });
   });
 
   it("passes on other failures", async () => {

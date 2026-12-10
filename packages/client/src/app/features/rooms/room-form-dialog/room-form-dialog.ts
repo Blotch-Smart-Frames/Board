@@ -44,8 +44,10 @@ const EMPTY_ROOM: RoomFormModel = {
 /**
  * A whole number of minutes the rules accept, or `fallback`. Check-in's
  * minutes are only validated while check-in is on, but are saved either way.
+ * An emptied number field gives null, which would otherwise round to 0.
  */
-function minutesWithin(value: number, low: number, high: number, fallback: number): number {
+function minutesWithin(value: number | null, low: number, high: number, fallback: number): number {
+  if (value === null) return fallback;
   const minutes = Math.round(value);
   return minutes >= low && minutes <= high ? minutes : fallback;
 }

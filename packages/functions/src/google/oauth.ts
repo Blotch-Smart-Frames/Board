@@ -73,7 +73,22 @@ type TokenResponse = {
 /** Google refused a refresh token: it was revoked, expired, or the password changed. */
 class InvalidGrantError extends Error {}
 
-const connectionRef = (db: Firestore, officeId: string) =>
+const RATE_LIMITED = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
+
+/**
+ * Whether trying again later could work: Google was busy, rationing
+ * requests or briefly down, or the request never got an answer. Not when
+ * the account needs connecting again, or Google refused for good.
+ */
+export function worthRetrying(error: unknown): boolean {
+  if (error instanceof RoomsError) return false;
+  if (error instanceof GoogleApiError) {
+    return error.status === 429 || error.status >= 500 || RATE_LIMITED.has(error.reason ?? "");
+  }
+  return true;
+}
+
+export const connectionRef = (db: Firestore, officeId: string) =>
   db.collection(GOOGLE_CONNECTIONS).doc(officeId);
 const tokenContext = (officeId: string) => `${GOOGLE_CONNECTIONS}/${officeId}`;
 export const googleRedirectUri = (appUrl: string) => `${appUrl}${GOOGLE_CALLBACK_PATH}`;
@@ -179,17 +194,28 @@ async function revoke(fetchFn: typeof fetch, token: string): Promise<void> {
 }
 
 /**
- * Revokes a connection's access, unless another office is connected to the
- * same Google account: Google revokes the account's whole grant to Board,
- * which would disconnect that office too.
+ * Whether an office is connected to the Google account `email`. Revoking any
+ * of the account's tokens revokes its whole grant to Board, which would
+ * disconnect that office too.
  */
-async function revokeUnlessShared(deps: RevokeDeps, connection: GoogleConnectionDoc): Promise<void> {
-  const sharing = await deps.db
-    .collection(GOOGLE_CONNECTIONS)
-    .where("email", "==", connection.email)
-    .limit(1)
-    .get();
-  if (!sharing.empty) return;
+async function accountInUse(db: Firestore, email: string): Promise<boolean> {
+  const sharing = await db.collection(GOOGLE_CONNECTIONS).where("email", "==", email).limit(1).get();
+  return !sharing.empty;
+}
+
+/**
+ * Revokes a connection's access, unless another office is connected to the
+ * same Google account. Runs once the connection is already gone or replaced,
+ * so it only logs what goes wrong: revoking is a courtesy to the account,
+ * since Board no longer holds the token.
+ */
+export async function revokeUnlessShared(deps: RevokeDeps, connection: GoogleConnectionDoc): Promise<void> {
+  try {
+    if (await accountInUse(deps.db, connection.email)) return;
+  } catch (error) {
+    logger.warn("Couldn't check whether a Google account is still in use", { officeId: connection.officeId, error });
+    return;
+  }
   let token: string;
   try {
     token = decryptToken(connection.refreshToken, deps.tokenKey, tokenContext(connection.officeId));
@@ -251,7 +277,11 @@ export async function completeGoogleConnect(
   const scopes = (tokens.scope ?? "").split(" ").filter(Boolean);
   const email = emailFromIdToken(tokens.id_token, deps.config.clientId);
   if (!tokens.refresh_token || !email || REQUIRED_GOOGLE_SCOPES.some((scope) => !scopes.includes(scope))) {
-    await revoke(deps.fetch, tokens.refresh_token ?? tokens.access_token);
+    // Not kept, so given back, unless an office uses the account: this one connecting it again
+    // without a scope, say. Without an email there's no telling, so it's left alone.
+    if (email && !(await accountInUse(deps.db, email))) {
+      await revoke(deps.fetch, tokens.refresh_token ?? tokens.access_token);
+    }
     const outcome = tokens.refresh_token && email ? "scopes" : "error";
     logger.warn("Google connection not kept", { officeId, outcome });
     return { officeId, outcome };
@@ -259,9 +289,7 @@ export async function completeGoogleConnect(
 
   const at = Timestamp.fromMillis(now);
   const ref = connectionRef(deps.db, officeId);
-  const previous = (await ref.get()).data() as GoogleConnectionDoc | undefined;
-  const batch = deps.db.batch();
-  batch.set(ref, {
+  const connection: GoogleConnectionDoc = {
     officeId,
     email,
     refreshToken: encryptToken(tokens.refresh_token, deps.config.tokenKey, tokenContext(officeId)),
@@ -269,11 +297,17 @@ export async function completeGoogleConnect(
     connectedBy: stored.uid,
     connectedAt: at,
     updatedAt: at,
-  } satisfies GoogleConnectionDoc);
-  batch.update(officeRef(deps.db, officeId), {
-    google: { email, status: "connected", connectedBy: stored.uid, connectedAt: at } satisfies OfficeGoogleConnection,
+  };
+  // Read with the write, so of two sign-ins finishing together, the second
+  // sees (and gives back) the account the first connected.
+  const previous = await deps.db.runTransaction(async (tx) => {
+    const replaced = (await tx.get(ref)).data() as GoogleConnectionDoc | undefined;
+    tx.set(ref, connection);
+    tx.update(officeRef(deps.db, officeId), {
+      google: { email, status: "connected", connectedBy: stored.uid, connectedAt: at } satisfies OfficeGoogleConnection,
+    });
+    return replaced;
   });
-  await batch.commit();
   // Connecting the same account again reuses its grant, so only another account's is revoked.
   if (previous && previous.email !== email) {
     await revokeUnlessShared({ ...deps, tokenKey: deps.config.tokenKey }, previous);
@@ -283,10 +317,23 @@ export async function completeGoogleConnect(
 }
 
 /**
- * A fresh access token for the office's Google account. When Google refuses
- * the stored grant, the office is marked as needing to connect again.
+ * Marks the office as needing to connect again, unless its connection has
+ * changed since `connection` was read: a refusal of an account that's since
+ * been replaced or disconnected says nothing about what's there now.
  */
-export async function googleAccessToken(deps: GoogleDeps, officeId: string): Promise<string> {
+async function markReauthRequired(db: Firestore, officeId: string, connection: GoogleConnectionDoc): Promise<void> {
+  await db.runTransaction(async (tx) => {
+    const current = (await tx.get(connectionRef(db, officeId))).data() as GoogleConnectionDoc | undefined;
+    if (current?.refreshToken !== connection.refreshToken) return;
+    tx.update(officeRef(db, officeId), { "google.status": "reauth_required" });
+  });
+}
+
+/** A fresh access token for the office's Google account, and the connection it came from. */
+async function refreshAccess(
+  deps: GoogleDeps,
+  officeId: string,
+): Promise<{ accessToken: string; connection: GoogleConnectionDoc }> {
   requireConfigured(deps.config);
   const connection = (await connectionRef(deps.db, officeId).get()).data() as
     | GoogleConnectionDoc
@@ -294,11 +341,11 @@ export async function googleAccessToken(deps: GoogleDeps, officeId: string): Pro
   if (!connection) throw new RoomsError("failed-precondition", "Connect a Google account first.");
   try {
     const refreshToken = decryptToken(connection.refreshToken, deps.config.tokenKey, tokenContext(officeId));
-    return (await tokenRequest(deps, { grant_type: "refresh_token", refresh_token: refreshToken }))
-      .access_token;
+    const { access_token } = await tokenRequest(deps, { grant_type: "refresh_token", refresh_token: refreshToken });
+    return { accessToken: access_token, connection };
   } catch (error) {
     if (!(error instanceof InvalidGrantError)) throw error;
-    await officeRef(deps.db, officeId).update({ "google.status": "reauth_required" });
+    await markReauthRequired(deps.db, officeId, connection);
     logger.warn("Google stopped accepting an office's access", { officeId });
     throw new RoomsError(
       "failed-precondition",
@@ -307,19 +354,36 @@ export async function googleAccessToken(deps: GoogleDeps, officeId: string): Pro
   }
 }
 
-/** The calendars the office's Google account can see. */
+/**
+ * A fresh access token for the office's Google account. When Google refuses
+ * the stored grant, the office is marked as needing to connect again.
+ */
+export async function googleAccessToken(deps: GoogleDeps, officeId: string): Promise<string> {
+  return (await refreshAccess(deps, officeId)).accessToken;
+}
+
+/** Google's reasons for a 403 that mean "too many requests" rather than "not allowed". */
+const QUOTA_REASONS = ["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"];
+
+/**
+ * The calendars the office's Google account can see. When Google won't show
+ * them to the account, the office is marked as needing to connect again, so
+ * the admin is offered that.
+ */
 export async function officeCalendars(deps: GoogleDeps, officeId: string): Promise<GoogleCalendarOption[]> {
-  const accessToken = await googleAccessToken(deps, officeId);
+  const { accessToken, connection } = await refreshAccess(deps, officeId);
   try {
     return await createCalendarClient(deps.fetch, accessToken).listCalendars();
   } catch (error) {
-    if (error instanceof GoogleApiError && (error.status === 401 || error.status === 403)) {
-      throw new RoomsError(
-        "failed-precondition",
-        "Google didn't let Board see the account's calendars. Connect the account again.",
-      );
+    if (!(error instanceof GoogleApiError) || (error.status !== 401 && error.status !== 403)) throw error;
+    if (QUOTA_REASONS.includes(error.reason ?? "")) {
+      throw new RoomsError("failed-precondition", "Google is limiting Board's requests. Try again in a few minutes.");
     }
-    throw error;
+    await markReauthRequired(deps.db, officeId, connection);
+    throw new RoomsError(
+      "failed-precondition",
+      "Google didn't let Board see the account's calendars. Connect the account again.",
+    );
   }
 }
 

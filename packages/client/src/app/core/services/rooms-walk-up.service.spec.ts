@@ -35,6 +35,12 @@ describe('RoomsWalkUpService', () => {
     expect(call).toHaveBeenCalledWith({ action: 'book', ...link, minutes: 30, name: 'Sam' });
   });
 
+  it('leaves the name out when there is none, as Firebase would send it as null', async () => {
+    const { service, call } = setup({ bookingId: 'b1' });
+    await service.book(link, 30);
+    expect(call.mock.calls[0]?.[0]).toStrictEqual({ action: 'book', ...link, minutes: 30 });
+  });
+
   it('checks in, extends and ends a booking', async () => {
     const { service, call } = setup({ bookingId: 'b1' });
     for (const action of ['checkIn', 'extend', 'end'] as const) {

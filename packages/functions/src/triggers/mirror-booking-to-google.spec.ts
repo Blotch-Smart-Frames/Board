@@ -16,7 +16,7 @@ import { GOOGLE_CONNECTIONS } from "../google/oauth";
 import type { BookingDoc } from "../rooms/room-data";
 import { createFakeFirestore } from "../testing/fake-firestore";
 import { createFakeGoogleCalendar, type FakeGoogleCalendar } from "../testing/fake-google-calendar";
-import { bookingDoc, googleDeps, NOW, seedGoogleOffice } from "../testing/google-fixtures";
+import { bookingDoc, CALENDAR_ID, googleDeps, NOW, seedGoogleOffice } from "../testing/google-fixtures";
 import { mirrorBookingToGoogle, runMirrorBooking } from "./mirror-booking-to-google";
 
 const params = { officeId: "o1", bookingId: "b1" };
@@ -56,6 +56,20 @@ describe("mirrorBookingToGoogle", () => {
   it("logs a change Google didn't take, for the room's next sync to put right", async () => {
     await db.asFirestore().doc(`${GOOGLE_CONNECTIONS}/o1`).delete();
     await expect(runMirrorBooking(params, undefined, bookingDoc())).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith("Couldn't copy a booking change to Google", expect.objectContaining(params));
+  });
+
+  it("tries removing a deleted booking's event again while Google is briefly down, as no sync will", async () => {
+    const deleted = bookingDoc({ google: { calendarId: CALENDAR_ID, eventId: "e1" } });
+    google.addEvent(CALENDAR_ID, { id: "e1" });
+    google.failures.push({ match: "/events/e1", status: 503 });
+
+    await expect(written(deleted, undefined)).rejects.toMatchObject({ status: 503 });
+    await written(deleted, undefined);
+    expect(google.event(CALENDAR_ID, "e1")?.status).toBe("cancelled");
+
+    google.failures.push({ match: "/events/e1", status: 403, reason: "forbidden" });
+    await expect(written(deleted, undefined)).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith("Couldn't copy a booking change to Google", expect.objectContaining(params));
   });
 });
