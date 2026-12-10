@@ -1,6 +1,12 @@
 import { logger } from "firebase-functions/v2";
 import { FieldValue, Timestamp, type DocumentReference, type Firestore } from "firebase-admin/firestore";
-import { dayKeyBounds, parseDayKey, WRITABLE_CALENDAR_ACCESS, type BookingOrganizer } from "@blotch/model";
+import {
+  dayKeyBounds,
+  parseDayKey,
+  WRITABLE_CALENDAR_ACCESS,
+  type BookingOrganizer,
+  type FirestoreTimestamp,
+} from "@blotch/model";
 import { hashSecret } from "../oauth/store";
 import { MAX_BOOKING_MS, MINUTE } from "../rooms/booking-service";
 import { bookingsRef, officeRef, roomRef, type BookingDoc, type OfficeDoc, type RoomDoc } from "../rooms/room-data";
@@ -67,8 +73,17 @@ export type SyncResult =
 type Span = { start: number; end: number };
 type Window = { timeMin: number; timeMax: number };
 type Write =
-  | { ref: DocumentReference; data: Record<string, unknown>; create?: boolean }
+  | {
+      ref: DocumentReference;
+      data: Record<string, unknown>;
+      create?: boolean;
+      /** Made from the booking as it was then: left out if it has changed since. */
+      readAt?: FirestoreTimestamp;
+    }
   | { ref: DocumentReference; remove: true };
+
+const sameTime = (a: FirestoreTimestamp | undefined, b: FirestoreTimestamp) =>
+  a?.seconds === b.seconds && a.nanoseconds === b.nanoseconds;
 
 function timeOf(time: EventTime | undefined, timeZone: string): number {
   if (time?.dateTime) return Date.parse(time.dateTime);
@@ -131,25 +146,37 @@ export function closeFields(booking: BookingDoc, now: number): Record<string, un
 
 /**
  * Writes in batches, each counting the change on the room so its displays
- * refresh, even if a later batch fails. Given the calendar the writes came
- * from, each batch first checks that the room still uses it: once the room
- * is unlinked, and its Google bookings cleared, a sync still under way
- * writes nothing more, and this returns false.
+ * refresh, even if a later batch fails. Returns how many writes it left out
+ * because their booking changed after the sync read it.
+ *
+ * Given the calendar the writes came from, each batch first checks that
+ * the room still uses it: once the room is unlinked, and its Google
+ * bookings cleared, a sync still under way writes nothing more, and this
+ * returns null.
  */
 export async function commitWrites(
   db: Firestore,
   room: RoomRef,
   writes: Write[],
   calendarId?: string,
-): Promise<boolean> {
+): Promise<number | null> {
   const roomDoc = roomRef(db, room.officeId, room.roomId);
+  let stale = 0;
   for (let i = 0; i < writes.length; i += BATCH_SIZE) {
-    const linked = await db.runTransaction(async (tx) => {
+    const batch = writes.slice(i, i + BATCH_SIZE);
+    const left = await db.runTransaction(async (tx) => {
       if (calendarId !== undefined) {
         const current = (await tx.get(roomDoc)).data() as RoomDoc | undefined;
-        if (current?.calendar?.id !== calendarId) return false;
+        if (current?.calendar?.id !== calendarId) return null;
       }
-      for (const write of writes.slice(i, i + BATCH_SIZE)) {
+      const changed = new Set<Write>();
+      for (const write of batch) {
+        if ("remove" in write || !write.readAt) continue;
+        const current = (await tx.get(write.ref)).data() as BookingDoc | undefined;
+        if (!sameTime(current?.updatedAt, write.readAt)) changed.add(write);
+      }
+      for (const write of batch) {
+        if (changed.has(write)) continue;
         if ("remove" in write) {
           tx.delete(write.ref);
           continue;
@@ -159,11 +186,12 @@ export async function commitWrites(
         else tx.update(write.ref, stamped);
       }
       tx.update(roomDoc, { bookingSeq: FieldValue.increment(1) });
-      return true;
+      return changed.size;
     });
-    if (!linked) return false;
+    if (left === null) return null;
+    stale += left;
   }
-  return true;
+  return stale;
 }
 
 /**
@@ -175,7 +203,11 @@ export async function commitWrites(
  *   changes Google missed are sent again: whichever side changed last wins.
  * - Board bookings not yet in Google are added, when Board can write there.
  */
-async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc): Promise<SyncCounts | null> {
+async function syncOnce(
+  deps: GoogleDeps,
+  room: RoomRef,
+  state: CalendarSyncDoc,
+): Promise<{ counts: SyncCounts; again: boolean } | null> {
   const { db } = deps;
   const [officeSnap, roomSnap] = await Promise.all([
     officeRef(db, room.officeId).get(),
@@ -273,6 +305,7 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
         ...(moved && !booking.checkedInAt && { checkInDeadline: deadline(span.start, span.end, true) }),
         "google.syncedAt": now,
       },
+      readAt: booking.updatedAt,
     });
     counts.updated += 1;
   }
@@ -360,7 +393,10 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     }
   }
 
-  if (!(await commitWrites(db, room, writes, calendar.id))) return null;
+  const stale = await commitWrites(db, room, writes, calendar.id);
+  if (stale === null) return null;
+  // A booking changed in Board meanwhile: the next round reads it again and settles it.
+  counts.updated -= stale;
   for (const { count, send } of calls) {
     try {
       await send();
@@ -371,7 +407,7 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
       counts.failed += 1;
     }
   }
-  return counts;
+  return { counts, again: stale > 0 };
 }
 
 /**
@@ -426,31 +462,31 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
   if (!claim) return { outcome: "skipped" };
   if (claim === "busy") return { outcome: "busy" };
 
-  /** Lets go of the room, unless more changes came in and there's a round left. */
-  const goAgain = (round: number) =>
+  /** Lets go of the room, unless there's more to do and a round left. */
+  const goAgain = (round: number, more = false) =>
     db.runTransaction(async (tx) => {
       const state = (await tx.get(ref)).data() as CalendarSyncDoc | undefined;
       if (!state) return false;
-      const again = state.dirty && round < MAX_ROUNDS;
+      const again = (state.dirty || more) && round < MAX_ROUNDS;
       tx.update(ref, again ? { dirty: false, leaseUntil: deps.now() + LEASE_MS } : { leaseUntil: 0 });
       return again;
     });
 
   const total: SyncCounts = { created: 0, updated: 0, closed: 0, inserted: 0, patched: 0, deleted: 0, failed: 0 };
   for (let round = 1; ; round += 1) {
-    let counts: SyncCounts | null;
+    let result: Awaited<ReturnType<typeof syncOnce>>;
     try {
-      counts = await syncOnce(deps, room, claim);
+      result = await syncOnce(deps, room, claim);
     } catch (error) {
       await goAgain(MAX_ROUNDS);
       throw error;
     }
-    if (!counts) {
+    if (!result) {
       await goAgain(MAX_ROUNDS);
       return { outcome: "skipped" };
     }
-    for (const key of Object.keys(total) as (keyof SyncCounts)[]) total[key] += counts[key];
-    if (!(await goAgain(round))) return { outcome: "synced", counts: total };
+    for (const key of Object.keys(total) as (keyof SyncCounts)[]) total[key] += result.counts[key];
+    if (!(await goAgain(round, result.again))) return { outcome: "synced", counts: total };
   }
 }
 

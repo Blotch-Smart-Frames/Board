@@ -352,6 +352,32 @@ describe("runCalendarSync", () => {
       expect(booking("b1")["checkedInAt"]).not.toBeNull();
     });
 
+    it("doesn't undo a change made in Board while it synced, but goes round again to settle it", async () => {
+      seedLinked();
+      google.addEvent(CALENDAR_ID, timed(EVENT_ID, NOW + 3 * HOUR, NOW + 4 * HOUR, { summary: "Planning" }));
+      const extended = bookingDoc({ end: NOW + 3 * HOUR, updatedAt: NOW + MINUTE });
+      let first = true;
+      const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (first && String(input).includes("/events?")) {
+          first = false;
+          // The sync has read the booking; then its organizer extends it.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          await db.asFirestore().doc("offices/o1/bookings/b1").update({ end: extended.end, updatedAt: extended.updatedAt });
+        }
+        return google.fetch(input, init);
+      });
+
+      const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
+
+      expect(result).toEqual({ outcome: "synced", counts: counts({ patched: 1 }) });
+      expect(ms(booking("b1")["start"])).toBe(NOW + HOUR);
+      expect(ms(booking("b1")["end"])).toBe(NOW + 3 * HOUR);
+      expect(google.event(CALENDAR_ID, EVENT_ID)).toMatchObject({
+        start: { dateTime: iso(NOW + HOUR) },
+        end: { dateTime: iso(NOW + 3 * HOUR) },
+      });
+    });
+
     it("sends Google a change it missed, when Board's is the later one", async () => {
       seedLinked();
       db.seed("offices/o1/bookings/b1", bookingDoc({ google: link, end: NOW + 3 * HOUR, updatedAt: NOW - HOUR }));
@@ -564,6 +590,15 @@ describe("commitWrites", () => {
   it("writes in batches Firestore accepts", async () => {
     await commitWrites(firestore(), ROOM, creates(401));
     expect(bookings()).toHaveLength(401);
+  });
+
+  it("leaves out a write made from a booking that has changed or gone since", async () => {
+    db.seed("offices/o1/bookings/b1", bookingDoc());
+    const readAt = bookingDoc({ updatedAt: NOW - 2 * HOUR }).updatedAt;
+    const write = (id: string) => ({ ref: firestore().doc(`offices/o1/bookings/${id}`), data: { title: "T" }, readAt });
+
+    await expect(commitWrites(firestore(), ROOM, [write("b1"), write("gone")])).resolves.toBe(2);
+    expect(booking("b1")["title"]).toBe("Planning");
   });
 
   it("counts the change on the room in every batch, so displays refresh even if a later one fails", async () => {
