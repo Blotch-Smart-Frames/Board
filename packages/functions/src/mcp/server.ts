@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { registerBoardTools } from "./tools/board-tools";
 import { registerReadTools } from "./tools/read-tools";
+import { registerRoomTools } from "./tools/room-tools";
 import { registerTaskTools } from "./tools/task-tools";
 import type { ToolContext } from "./tools/shared";
 
@@ -11,7 +12,12 @@ const INSTRUCTIONS = `Board is a kanban app. Boards have lists (columns, e.g. "T
 - A non-archival list holds at most 20 active tasks. Moving a task into a list marked "archival" archives it; moving it out restores it.
 - Only board members can be assigned. Dates are ISO 8601; a plain YYYY-MM-DD date is fine.
 - Every change is made as the signed-in user and shows in the task's history.
-- Confirm with the user before deleting tasks or comments.`;
+- Confirm with the user before deleting tasks or comments.
+
+Board also books meeting rooms. Rooms belong to offices, which have their own members.
+- list_rooms shows the rooms and whether each is free now; find_free_room finds rooms free for a slot, with enough seats and the equipment needed.
+- Times without an offset are the office's local time (see its timeZone).
+- book_room books as the signed-in user and fails if any of the time is taken. Confirm with the user before cancelling a booking.`;
 
 /**
  * A fresh MCP server exposing Board to one signed-in user. Built per request
@@ -25,5 +31,6 @@ export function createBoardMcpServer(ctx: ToolContext): McpServer {
   registerReadTools(server, ctx);
   registerTaskTools(server, ctx);
   registerBoardTools(server, ctx);
+  registerRoomTools(server, ctx);
   return server;
 }

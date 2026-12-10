@@ -3,6 +3,7 @@ import { HttpsError } from "firebase-functions/v2/https";
 import type { Firestore } from "firebase-admin/firestore";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { RoomsError } from "../../rooms/errors";
 import { ToolError } from "../board-data";
 
 /** Per-request dependencies every tool closes over. */
@@ -38,8 +39,9 @@ export const DESTRUCTIVE: ToolAnnotations = {
 /**
  * Run a tool body and shape its result. The returned object goes out both as
  * `structuredContent` and as JSON text (for clients that only read text).
- * Expected failures (`ToolError`, or the `HttpsError`s shared callable code
- * throws) come back as `isError` results the model can read and act on;
+ * Expected failures (`ToolError`, the `RoomsError`s room bookings throw, or
+ * the `HttpsError`s shared callable code throws) come back as `isError`
+ * results the model can read and act on;
  * anything else is logged and reported without internals.
  */
 export async function runTool(
@@ -53,7 +55,7 @@ export async function runTool(
       structuredContent: result,
     };
   } catch (error) {
-    if (error instanceof ToolError || error instanceof HttpsError) {
+    if (error instanceof ToolError || error instanceof RoomsError || error instanceof HttpsError) {
       return { isError: true, content: [{ type: "text", text: error.message }] };
     }
     logger.error("MCP tool failed", { tool: name, error: String(error) });

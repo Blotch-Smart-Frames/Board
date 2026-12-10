@@ -70,6 +70,7 @@ type ConnectView =
               <li>See your boards, lists, tasks, comments and team members</li>
               <li>Create, edit, move, assign and delete tasks</li>
               <li>Add comments, lists and labels</li>
+              <li>See your offices' meeting rooms, and book and cancel rooms for you</li>
             </ul>
           </div>
 
