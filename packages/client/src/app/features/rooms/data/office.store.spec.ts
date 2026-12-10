@@ -391,6 +391,14 @@ describe('OfficeStore', () => {
       expect(store.timeZone()).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     });
 
+    it('has no statuses while the rooms are still loading', () => {
+      const store = setUp();
+      emitOffice();
+      TestBed.flushEffects();
+      emitBookings('offices/hq/bookings', []);
+      expect(store.roomStatuses().size).toBe(0);
+    });
+
     it("works out each room's status and keeps it current", () => {
       const store = setUp();
       emitOffice();
@@ -401,6 +409,10 @@ describe('OfficeStore', () => {
           { id: 'r2', order: 'a1' },
         ]),
       );
+      // Rooms can arrive before the bookings: no room looks free until they're known.
+      expect(store.roomStatuses().get('r1')).toBeUndefined();
+
+      emitBookings('offices/hq/bookings', []);
       expect(store.roomStatuses().get('r1')).toEqual({
         tone: 'free',
         label: 'Free for the rest of today',
