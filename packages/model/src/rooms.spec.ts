@@ -3,10 +3,12 @@ import {
   canManageOffice,
   canManageRooms,
   facilityOptions,
+  namedFacilities,
   officeRoleOf,
   roomFacilities,
   roomStateAt,
   type BookingSpan,
+  type OfficeFacilities,
 } from './rooms';
 
 const office = {
@@ -72,6 +74,22 @@ describe('facilityOptions', () => {
   it('offers only the built-in ones when the office has none of its own', () => {
     expect(facilityOptions().map(({ key }) => key)).toContain('projector');
     expect(facilityOptions()).toHaveLength(9);
+  });
+
+  it('leaves out a stored facility without a name', () => {
+    const stored = { 'f-a': 1, 'f-b': 'Zoom Room', 'f-c': '  ', 'f-d': null } as unknown;
+    expect(facilityOptions(stored as OfficeFacilities).slice(9)).toEqual([
+      { key: 'f-b', label: 'Zoom Room' },
+    ]);
+  });
+});
+
+describe('namedFacilities', () => {
+  it('keeps only the facilities with a name, and reads an office that has none', () => {
+    expect(namedFacilities({ 'f-a': 2, 'f-b': 'Big TV', 'f-c': '' })).toEqual({ 'f-b': 'Big TV' });
+    expect(namedFacilities(undefined)).toEqual({});
+    expect(namedFacilities(null)).toEqual({});
+    expect(namedFacilities('Zoom Room')).toEqual({});
   });
 });
 

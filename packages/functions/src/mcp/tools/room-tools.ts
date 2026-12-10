@@ -9,6 +9,7 @@ import {
   parseDayKey,
   MAX_FACILITY_LABEL_LENGTH,
   MAX_ROOM_CUSTOM_FACILITIES,
+  namedFacilities,
   ROOM_AMENITIES,
   roomStateAt,
   zonedParts,
@@ -101,9 +102,10 @@ function localTime(at: number, timeZone: string): string {
 const iso = (at: number) => new Date(at).toISOString();
 const roomUrl = (appUrl: string, officeId: string, roomId: string) => `${appUrl}/rooms/${officeId}/${roomId}`;
 
-/** The names of the office's own facilities a room has, leaving out any the office removed. */
-function customFacilityNames(room: RoomDoc, facilities: OfficeFacilities = {}): string[] {
-  return (room.customFacilities ?? []).flatMap((id) => facilities[id] ?? []);
+/** The names of the office's own facilities a room has, leaving out any the office removed or left unnamed. */
+function customFacilityNames(room: RoomDoc, facilities?: OfficeFacilities): string[] {
+  const named = namedFacilities(facilities);
+  return (room.customFacilities ?? []).flatMap((id) => named[id] ?? []);
 }
 
 function summarizeRoom({ id, room }: RoomEntry, facilities?: OfficeFacilities) {

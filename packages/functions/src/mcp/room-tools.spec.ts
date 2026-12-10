@@ -161,6 +161,14 @@ describe("the office's own facilities", () => {
     await expect(roomsFor([])).resolves.toEqual(["Phone booth", "Huddle"]);
   });
 
+  it("skips a facility stored without a name", async () => {
+    db.seed("offices/hq", { ...db.read("offices/hq"), facilities: { "f-zoom": "Zoom Room", "f-gone": 7 } });
+    const { offices } = await result(ALICE, "list_rooms", { officeId: "hq" });
+    expect(offices[0].rooms[1]).toMatchObject({ name: "Huddle", customFacilities: ["Zoom Room"] });
+    const { rooms } = await result(ALICE, "find_free_room", { ...slot, customFacilities: ["Zoom Room"] });
+    expect(rooms.map((found: { name: string }) => found.name)).toEqual(["Huddle"]);
+  });
+
   it("finds nothing in an office that has none of its own", async () => {
     const { rooms } = await result(ALICE, "find_free_room", { ...slot, officeId: "annex", customFacilities: ["Zoom Room"] });
     expect(rooms).toEqual([]);

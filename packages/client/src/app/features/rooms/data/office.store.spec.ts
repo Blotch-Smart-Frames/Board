@@ -185,6 +185,13 @@ describe('OfficeStore', () => {
     expect(store.facilityOptions().at(-1)).toEqual({ key: 'f-zoom', label: 'Zoom Room' });
   });
 
+  it('leaves out a facility stored without a name, so nothing that lists them breaks', () => {
+    const store = setUp();
+    emitOffice({ ...office, facilities: { 'f-zoom': 'Zoom Room', 'f-bad': 7 } });
+    expect(store.facilities()).toEqual({ 'f-zoom': 'Zoom Room' });
+    expect(store.facilityOptions().slice(9)).toEqual([{ key: 'f-zoom', label: 'Zoom Room' }]);
+  });
+
   it('lists members by role, then name, with profile fallbacks', async () => {
     const store = setUp();
     emitOffice();

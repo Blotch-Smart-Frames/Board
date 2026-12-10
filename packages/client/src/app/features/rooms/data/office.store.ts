@@ -25,6 +25,7 @@ import {
   dayKeyAt,
   dayKeyBounds,
   facilityOptions,
+  namedFacilities,
   officeRoleOf,
   type ActionItemsInput,
   type AgendaInput,
@@ -111,8 +112,10 @@ export class OfficeStore {
   /** Sets up rooms (their details, door displays and calendars) and the office's facilities. */
   readonly canManageRooms = computed(() => this.canManage() || this.role() === 'roomManager');
 
-  /** The office's own facilities, by id. */
-  readonly facilities = computed<OfficeFacilities>(() => this.office()?.facilities ?? {});
+  /** The office's own facilities, by id, leaving out any stored without a name. */
+  readonly facilities = computed<OfficeFacilities>(() =>
+    namedFacilities(this.office()?.facilities),
+  );
   /** Every facility a room can have: the built-in ones, then the office's own. */
   readonly facilityOptions = computed(() => facilityOptions(this.facilities()));
 

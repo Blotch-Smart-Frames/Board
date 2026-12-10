@@ -278,6 +278,20 @@ export function canManageRooms(office: OfficeAccess, uid: string): boolean {
   return role === 'owner' || role === 'admin' || role === 'roomManager';
 }
 
+/**
+ * The office's own facilities that have a name. The rules can't check every
+ * value in a map, so a stored label that isn't a non-empty string is left out
+ * here rather than breaking whatever lists or sorts the facilities.
+ */
+export function namedFacilities(facilities: unknown): OfficeFacilities {
+  if (typeof facilities !== 'object' || facilities === null) return {};
+  return Object.fromEntries(
+    Object.entries(facilities).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== '',
+    ),
+  );
+}
+
 /** A facility a room can have: built-in (keyed by name) or one of the office's own (by id). */
 export type FacilityOption = { key: string; label: string };
 
@@ -286,7 +300,7 @@ export type FacilityOption = { key: string; label: string };
  * usual order, then the office's own by name.
  */
 export function facilityOptions(facilities: OfficeFacilities = {}): FacilityOption[] {
-  const custom = Object.entries(facilities)
+  const custom = Object.entries(namedFacilities(facilities))
     .map(([key, label]) => ({ key, label }))
     .sort((a, b) => a.label.localeCompare(b.label));
   return [...ROOM_AMENITIES.map((key) => ({ key, label: ROOM_AMENITY_LABELS[key] })), ...custom];
