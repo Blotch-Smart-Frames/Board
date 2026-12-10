@@ -91,7 +91,11 @@ export async function mirrorBooking(
   if (link) {
     // Just linked, the event already has these details; otherwise only real changes go over.
     if (!before?.google || sameDetails(before, after)) return null;
-    const { summary, start, end } = eventFor(bookingId, after);
+    // Changes can arrive out of order, and Google would take a late one as the newest edit:
+    // send the booking as it is now. Once it stops, or goes, its own change sees to Google.
+    const current = (await bookingsRef(deps.db, officeId).doc(bookingId).get()).data() as BookingDoc | undefined;
+    if (current?.status !== "confirmed") return null;
+    const { summary, start, end } = eventFor(bookingId, current);
     await (await client()).patchEvent(link.calendarId, link.eventId, { summary, start, end });
     return "patched";
   }

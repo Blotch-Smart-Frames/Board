@@ -100,11 +100,24 @@ describe("mirrorBooking", () => {
     expect(google.writes()).toEqual([]);
 
     const moved = linked({ title: "", end: NOW + 3 * HOUR });
+    db.seed("offices/o1/bookings/b1", moved);
     await expect(mirror(before, moved)).resolves.toBe("patched");
     expect(google.event(CALENDAR_ID, EVENT_ID)).toMatchObject({
       summary: "Booked in Board",
       end: { dateTime: new Date(NOW + 3 * HOUR).toISOString() },
     });
+  });
+
+  it("sends the booking as it is now, so an older change running late can't undo a newer one", async () => {
+    const before = linked();
+    const extended = linked({ end: NOW + 3 * HOUR });
+    db.seed("offices/o1/bookings/b1", linked({ end: NOW + 4 * HOUR }));
+
+    await expect(mirror(before, extended)).resolves.toBe("patched");
+    expect(google.event(CALENDAR_ID, EVENT_ID)?.end).toEqual({ dateTime: new Date(NOW + 4 * HOUR).toISOString() });
+
+    db.seed("offices/o1/bookings/b1", linked({ status: "cancelled" }));
+    await expect(mirror(before, extended)).resolves.toBeNull();
   });
 
   it("shortens the event of a meeting ended early", async () => {
