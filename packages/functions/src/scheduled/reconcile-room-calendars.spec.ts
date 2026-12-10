@@ -68,7 +68,7 @@ describe("reconcileRoomCalendars", () => {
     seedSync("o1", "r1", null);
     google.failures.push({ match: "/events/watch", status: 403 });
 
-    await reconcileRoomCalendars({} as never);
+    await (reconcileRoomCalendars as unknown as () => Promise<void>)();
 
     expect(logger.warn).toHaveBeenCalledWith("Couldn't renew a room's calendar channel", { officeId: "o1", roomId: "r1", error: expect.anything() });
     expect(enqueueTask).toHaveBeenCalledTimes(1);

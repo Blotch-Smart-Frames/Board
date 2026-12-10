@@ -57,7 +57,7 @@ describe("syncRoomCalendar", () => {
       end: { dateTime: new Date(NOW + 2 * HOUR).toISOString() },
     });
 
-    await syncRoomCalendar(task);
+    await (syncRoomCalendar as unknown as (request: Request<RoomRef>) => Promise<void>)(task);
 
     expect(logger.info).toHaveBeenCalledWith("Room calendar synced", expect.objectContaining({ ...ROOM, created: 1 }));
     vi.mocked(logger.info).mockClear();
