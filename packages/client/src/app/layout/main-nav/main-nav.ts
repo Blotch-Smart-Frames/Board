@@ -39,6 +39,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="bg-background flex items-center gap-4 border-b px-4 py-2">
+      <!-- On a phone the tabs show only their icons, so all four fit beside the account menu. -->
       <nav hlmNavigationMenu>
         <ul hlmNavigationMenuList>
           <li hlmNavigationMenuItem>
@@ -49,7 +50,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               [routerLinkActiveOptions]="{ exact: true }"
             >
               <ng-icon name="lucideLayoutDashboard" />
-              Dashboard
+              <span class="sr-only sm:not-sr-only">Dashboard</span>
             </a>
           </li>
           <li hlmNavigationMenuItem>
@@ -59,7 +60,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               routerLinkActive="bg-accent text-accent-foreground"
             >
               <ng-icon name="lucideCalendarDays" />
-              Agenda
+              <span class="sr-only sm:not-sr-only">Agenda</span>
             </a>
           </li>
           <li hlmNavigationMenuItem>
@@ -69,7 +70,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               routerLinkActive="bg-accent text-accent-foreground"
             >
               <ng-icon name="lucideKanban" />
-              Board
+              <span class="sr-only sm:not-sr-only">Board</span>
             </a>
           </li>
           <li hlmNavigationMenuItem>
@@ -79,7 +80,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               routerLinkActive="bg-accent text-accent-foreground"
             >
               <ng-icon name="lucideDoorOpen" />
-              Rooms
+              <span class="sr-only sm:not-sr-only">Rooms</span>
             </a>
           </li>
         </ul>
