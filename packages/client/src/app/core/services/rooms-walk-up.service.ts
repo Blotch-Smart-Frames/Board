@@ -29,8 +29,14 @@ export class RoomsWalkUpService {
   }
 
   async book(link: DoorLink, minutes: number, name?: string): Promise<string> {
-    return (await this.call<RoomsBookingResult>({ action: 'book', ...link, minutes, name }))
-      .bookingId;
+    // Firebase sends a property set to undefined as null, which the callable refuses.
+    const request: RoomsWalkUpRequest = {
+      action: 'book',
+      ...link,
+      minutes,
+      ...(name ? { name } : {}),
+    };
+    return (await this.call<RoomsBookingResult>(request)).bookingId;
   }
 
   async change(link: DoorLink, action: 'checkIn' | 'extend' | 'end', bookingId: string) {

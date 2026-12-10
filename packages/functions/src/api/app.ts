@@ -88,6 +88,19 @@ function bearerKey(request: Request): string | null {
 }
 
 /**
+ * Whether an `If-None-Match` header names `etag`. For a GET, RFC 9110 has
+ * entity-tags compared weakly, sent as a list, and `*` match anything.
+ */
+function ifNoneMatch(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  if (header.trim() === "*") return true;
+  const opaque = (tag: string) => tag.replace(/^W\//, "");
+  // Picked out rather than split on commas, which may sit inside a tag's quotes.
+  const tags = header.match(/(?:W\/)?"[^"]*"/g) ?? [];
+  return tags.some((tag) => opaque(tag) === opaque(etag));
+}
+
+/**
  * The `api` function's HTTP surface, as a web-standard handler:
  *
  * - `GET /api/v1/rooms/display`: a room's schedule for a door display, read
@@ -115,9 +128,10 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
     const seenKey = `${room.officeId}/${room.roomId}|${url}`;
     if (hooksSeen.has(seenKey, at)) return;
     try {
-      const registered = await registerFrameHook(db, room, url, at);
-      if (!registered) logger.warn("Room has too many displays to push to", room);
-      hooksSeen.add(seenKey, at);
+      // A full room isn't remembered, so the display tries again on its next fetch,
+      // when another display may have gone.
+      if (await registerFrameHook(db, room, url, at)) hooksSeen.add(seenKey, at);
+      else logger.warn("Room has too many displays to push to", room);
     } catch (error) {
       logger.warn("Couldn't record a display's push address", { ...room, error });
     }
@@ -155,10 +169,11 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
 
     await rememberHook(request, { officeId, roomId }, at);
 
-    // Changes whenever a booking, the room or the office does, and each hour as the window moves.
-    const etag = `W/"${room.bookingSeq ?? 0}-${room.updatedAt.toMillis()}-${office.updatedAt.toMillis()}-${Math.floor(at / HOUR)}"`;
+    // Changes whenever a booking, the room or the office does, when the room's door links are
+    // replaced (only doorTokenVersion changes then), and each hour as the window moves.
+    const etag = `W/"${room.bookingSeq ?? 0}-${room.updatedAt.toMillis()}-${office.updatedAt.toMillis()}-${room.doorTokenVersion ?? 0}-${Math.floor(at / HOUR)}"`;
     const cacheHeaders = { etag, "cache-control": "private, max-age=30" };
-    if (request.headers.get("if-none-match") === etag) {
+    if (ifNoneMatch(request.headers.get("if-none-match"), etag)) {
       return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ...cacheHeaders } });
     }
 
