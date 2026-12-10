@@ -138,10 +138,11 @@ export class CalendarDrag {
         };
       }
       case 'move': {
-        const moved = snap(this.gridMinutes(point) - this.gridMinutes(state.down.point));
+        // The start lands on a quarter hour, even for a booking made at 10:07.
+        const moved = this.gridMinutes(point) - this.gridMinutes(state.down.point);
         const start = instantAt(
           this.hooks.firstDay(),
-          this.gridMinutesAt(origin.start) + moved,
+          snap(this.gridMinutesAt(origin.start) + moved),
           this.hooks.timeZone(),
         );
         return { start, end: start + (origin.end - origin.start) };

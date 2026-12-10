@@ -104,6 +104,13 @@ describe('CalendarDrag', () => {
     expect(calendar.end(pointer(point(3, 11, 28)))).toEqual({ kind: 'change', ...moved });
   });
 
+  it('lands a booking that starts off the quarter hours on one', () => {
+    const calendar = dragFrom();
+    const meeting = booking(at(12, 10, 7), at(12, 11, 7));
+    drag(calendar, 'move', point(0, 10, 30), point(0, 11, 30), { booking: meeting, column: 0 });
+    expect(calendar.preview()).toMatchObject({ start: at(12, 11), end: at(12, 12) });
+  });
+
   it('keeps the time a booking shows when it moves across a change of the clocks', () => {
     // The clocks go back early on Sunday 25 October.
     const calendar = dragFrom('2026-10-19');
