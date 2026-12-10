@@ -368,7 +368,7 @@ async function syncOnce(
       counts.created += 1;
       continue;
     }
-    const changes = pulledChanges(existing, next, deadline(next.start, next.end, next.whole));
+    const changes = pulledChanges(existing, next, deadline(next.start, next.end, next.whole), now);
     if (changes) {
       writes.push({ ref: bookings.doc(id), data: changes });
       counts.updated += 1;
@@ -379,7 +379,7 @@ async function syncOnce(
   for (const [id, booking] of pulled) {
     const fields = booking.status === "confirmed" ? closeFields(booking, now) : null;
     if (!fields) continue;
-    writes.push({ ref: bookings.doc(id), data: fields });
+    writes.push({ ref: bookings.doc(id), data: { ...fields, "google.closedAt": now } });
     counts.closed += 1;
   }
 
@@ -420,10 +420,12 @@ function pulledChanges(
   existing: BookingDoc,
   next: Span & { title: string; organizer: BookingOrganizer },
   checkInDeadline: Timestamp | null,
+  now: number,
 ): Record<string, unknown> | null {
   const startMoved = existing.start.toMillis() !== next.start;
   const endMoved = existing.end.toMillis() !== next.end;
-  const revive = existing.status === "cancelled" || (existing.status !== "confirmed" && startMoved);
+  const closedBySync = existing.status === "cancelled" || existing.google?.closedAt !== undefined;
+  const revive = existing.status !== "confirmed" && (closedBySync || startMoved);
   if (existing.status !== "confirmed" && !revive) {
     return existing.title === next.title ? null : { title: next.title };
   }
@@ -435,7 +437,14 @@ function pulledChanges(
   if (startMoved || revive) changes.start = Timestamp.fromMillis(next.start);
   if (endMoved || revive) changes.end = Timestamp.fromMillis(next.end);
   if (revive) {
-    Object.assign(changes, { status: "confirmed", checkedInAt: null, endedAt: null, checkInDeadline });
+    Object.assign(changes, {
+      status: "confirmed",
+      checkedInAt: null,
+      endedAt: null,
+      // A meeting already under way isn't given back for missing check-in.
+      checkInDeadline: next.start > now ? checkInDeadline : null,
+      "google.closedAt": FieldValue.delete(),
+    });
   } else if ((startMoved || endMoved) && !existing.checkedInAt) {
     changes.checkInDeadline = checkInDeadline;
   }

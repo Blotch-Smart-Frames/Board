@@ -264,6 +264,23 @@ describe("runCalendarSync", () => {
     expect(fromEvent("standup")[0]).toMatchObject({ status: "confirmed", endedAt: null, checkedInAt: null });
   });
 
+  it("brings back a meeting under way that it ended, when its event takes the room again", async () => {
+    seedGoogleOffice(db, { checkIn: true });
+    google.addEvent(CALENDAR_ID, timed("standup", NOW - 15 * MINUTE, NOW + HOUR));
+    await sync();
+    google.addEvent(CALENDAR_ID, timed("standup", NOW - 15 * MINUTE, NOW + HOUR, { transparency: "transparent" }));
+    await sync();
+    const id = fromEvent("standup")[0]!.id;
+    expect(booking(id)["status"]).toBe("ended");
+
+    vi.setSystemTime(NOW + 5 * MINUTE);
+    google.addEvent(CALENDAR_ID, timed("standup", NOW - 15 * MINUTE, NOW + HOUR));
+    await expect(sync()).resolves.toEqual({ outcome: "synced", counts: counts({ updated: 1 }) });
+    expect(booking(id)).toMatchObject({ status: "confirmed", endedAt: null, checkInDeadline: null });
+    expect(ms(booking(id)["end"])).toBe(NOW + HOUR);
+    expect(booking(id)["google"]).toEqual({ calendarId: CALENDAR_ID, eventId: "standup" });
+  });
+
   it("keeps a release or early end made in Board, unless the meeting moves", async () => {
     google.addEvent(CALENDAR_ID, timed("standup", NOW - 30 * MINUTE, NOW + HOUR));
     await sync();
