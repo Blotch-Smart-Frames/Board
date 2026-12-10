@@ -13,6 +13,7 @@ A simple, visual way to organize your work. Create boards, add tasks, and drag t
 - **Sync with Google Calendar** — Attach due dates to tasks and have them appear on your calendar automatically.
 - **Sign in with Google** — No new account needed. Just sign in with your existing Google account.
 - **Work from ChatGPT or Claude** — Connect an AI assistant to view your tickets and your team's, move and assign tasks, set deadlines and comment. Add `https://<app domain>/mcp` as a connector and approve access in Board. See [packages/functions](packages/functions/README.md#mcp-server-chatgpt-claude).
+- **Teach your AI agent Board** — `npx skills add Blotch-Smart-Frames/Board` installs the [Board by Blotch skill](skills/README.md) from [skills.sh](https://skills.sh), so agents such as Claude Code know how to connect, plan work and book rooms the way Board expects.
 
 ## Getting Started
 
