@@ -289,7 +289,6 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     const existing = pulled.get(id);
     pulled.delete(id);
     if (!existing) {
-      const checkIn = deadline(next.start, next.end, next.whole);
       writes.push({
         ref: bookings.doc(id),
         create: true,
@@ -302,7 +301,7 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
           status: "confirmed",
           source: "google",
           // A meeting found already under way isn't given back for missing check-in.
-          checkInDeadline: checkIn && checkIn.toMillis() > now ? checkIn : null,
+          checkInDeadline: next.start > now ? deadline(next.start, next.end, next.whole) : null,
           checkedInAt: null,
           endedAt: null,
           google: { calendarId: calendar.id, eventId: next.eventId },

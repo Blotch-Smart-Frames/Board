@@ -197,12 +197,15 @@ describe("runCalendarSync", () => {
     seedGoogleOffice(db, { checkIn: true });
     google.addEvent(CALENDAR_ID, timed("soon", NOW + HOUR, NOW + 2 * HOUR));
     google.addEvent(CALENDAR_ID, timed("running", NOW - 30 * MINUTE, NOW + HOUR));
+    // Its deadline, ten minutes in, is still to come, but people may well be in the room.
+    google.addEvent(CALENDAR_ID, timed("just-started", NOW - 5 * MINUTE, NOW + HOUR));
     google.addEvent(CALENDAR_ID, timed("day-long", NOW + HOUR, NOW + 14 * HOUR));
 
     await sync();
 
     expect(ms(fromEvent("soon")[0]?.["checkInDeadline"])).toBe(NOW + 70 * MINUTE);
     expect(fromEvent("running")[0]?.["checkInDeadline"]).toBeNull();
+    expect(fromEvent("just-started")[0]?.["checkInDeadline"]).toBeNull();
     expect(fromEvent("day-long").map((b) => b["checkInDeadline"])).toEqual([null, null]);
   });
 
