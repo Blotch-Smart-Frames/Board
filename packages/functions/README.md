@@ -103,6 +103,13 @@ archival lists, fractional ordering, and task history entries. Board sharing
 is deliberately not exposed, so a prompt-injected assistant can't add someone
 to a board.
 
+**Room tools.** `list_offices`, `list_rooms` (with whether each room is free
+now), `find_free_room` (a time slot, seats, equipment), `get_room_schedule`,
+`book_room` and `cancel_booking`. Bookings go through the same booking service
+as the web app, so clash checks, check-in and Google Calendar sync apply. Times
+without an offset are read in the office's time zone. Office membership isn't
+exposed, for the same reason as board sharing.
+
 **Authorization server.** Firebase Auth can't act as an OAuth server for third
 parties, so `src/oauth` implements a small one: PKCE (S256) required, Dynamic
 Client Registration and Client ID Metadata Documents (what ChatGPT and Claude

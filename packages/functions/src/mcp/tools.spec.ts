@@ -75,17 +75,23 @@ describe("tool listing", () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "add_comment",
       "assign_task",
+      "book_room",
+      "cancel_booking",
       "create_label",
       "create_list",
       "create_task",
       "delete_comment",
       "delete_task",
+      "find_free_room",
       "get_board",
       "get_current_user",
+      "get_room_schedule",
       "get_task",
       "label_task",
       "list_boards",
       "list_my_tasks",
+      "list_offices",
+      "list_rooms",
       "move_task",
       "move_task_to_board",
       "search_tasks",
@@ -97,6 +103,8 @@ describe("tool listing", () => {
     expect(byName.get("get_board")?.annotations.readOnlyHint).toBe(true);
     expect(byName.get("delete_task")?.annotations.destructiveHint).toBe(true);
     expect(byName.get("create_task")?.annotations.readOnlyHint).toBe(false);
+    expect(byName.get("find_free_room")?.annotations.readOnlyHint).toBe(true);
+    expect(byName.get("cancel_booking")?.annotations.destructiveHint).toBe(true);
   });
 });
 

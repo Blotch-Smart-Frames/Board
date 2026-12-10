@@ -149,7 +149,7 @@ describe("official MCP client", () => {
     const client = new Client({ name: "interop", version: "1.0.0" });
     await client.connect(transport);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toContain("list_my_tasks");
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["list_my_tasks", "find_free_room", "book_room"]));
 
     const result = await client.callTool({ name: "list_my_tasks", arguments: {} });
     expect(result.isError).toBeFalsy();
