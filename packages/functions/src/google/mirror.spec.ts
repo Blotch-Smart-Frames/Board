@@ -118,6 +118,9 @@ describe("mirrorBooking", () => {
 
     db.seed("offices/o1/bookings/b1", linked({ status: "cancelled" }));
     await expect(mirror(before, extended)).resolves.toBeNull();
+    // Its room moved to another calendar since; the room's sync puts it there.
+    db.seed("offices/o1/bookings/b1", linked({ google: null }));
+    await expect(mirror(before, extended)).resolves.toBeNull();
   });
 
   it("shortens the event of a meeting ended early", async () => {

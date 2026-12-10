@@ -64,7 +64,7 @@ describe("watchRoomCalendar", () => {
       dirty: false,
     });
     expect(enqueueSync).toHaveBeenCalledWith(ROOM, NOW);
-    expect(logger.info).toHaveBeenCalledWith("Room calendar linked", { ...ROOM, removed: 0 });
+    expect(logger.info).toHaveBeenCalledWith("Room calendar linked", { ...ROOM, removed: 0, released: 0 });
   });
 
   it("still syncs when Google won't open a channel", async () => {
@@ -79,14 +79,37 @@ describe("watchRoomCalendar", () => {
     await change(room(null), room(writableCalendar));
     const first = google.channels[0]!.id;
     db.seed("offices/o1/bookings/g1", bookingDoc({ source: "google", google: { calendarId: CALENDAR_ID, eventId: "e" } }));
+    google.addEvent(CALENDAR_ID, { id: "board-event" });
+    db.seed("offices/o1/bookings/b1", bookingDoc({ google: { calendarId: CALENDAR_ID, eventId: "board-event" } }));
+    const done = { calendarId: CALENDAR_ID, eventId: "done" };
+    db.seed("offices/o1/bookings/b2", bookingDoc({ google: done, start: NOW - 2 * HOUR, end: NOW - HOUR }));
 
     await change(room(writableCalendar), room(OTHER));
 
     expect(google.stopped).toEqual([{ id: first, resourceId: "resource-1" }]);
     expect(db.read("offices/o1/bookings/g1")).toBeUndefined();
+    // Board's own booking leaves the old calendar, for the first sync to put on the new one.
+    expect(google.event(CALENDAR_ID, "board-event")?.status).toBe("cancelled");
+    expect(db.read("offices/o1/bookings/b1")?.["google"]).toBeNull();
+    expect(db.read("offices/o1/bookings/b2")?.["google"]).toEqual(done);
     expect(db.read(SYNC_PATH)).toMatchObject({ calendarId: OTHER.id, channel: { resourceId: "resource-2" } });
     expect(db.list(CALENDAR_CHANNELS)).toEqual([`${CALENDAR_CHANNELS}/${google.channels[1]!.id}`]);
-    expect(logger.info).toHaveBeenLastCalledWith("Room calendar linked", { ...ROOM, removed: 1 });
+    expect(logger.info).toHaveBeenLastCalledWith("Room calendar linked", { ...ROOM, removed: 1, released: 1 });
+  });
+
+  it("moves a Board booking off the old calendar even when Google won't remove its event", async () => {
+    await change(room(null), room(writableCalendar));
+    db.seed("offices/o1/bookings/b1", bookingDoc({ google: { calendarId: CALENDAR_ID, eventId: "board-event" } }));
+    google.failures.push({ match: "/events/board-event", status: 403, reason: "forbidden" });
+
+    await change(room(writableCalendar), room(null));
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Couldn't take a booking off a room's old calendar",
+      expect.objectContaining({ ...ROOM, bookingId: "b1" }),
+    );
+    expect(db.read("offices/o1/bookings/b1")?.["google"]).toBeNull();
+    expect(logger.info).toHaveBeenLastCalledWith("Room calendar unlinked", { ...ROOM, removed: 0, released: 1 });
   });
 
   it("stops watching an unlinked calendar and takes its meetings off the room", async () => {
@@ -98,10 +121,10 @@ describe("watchRoomCalendar", () => {
     expect(google.stopped).toHaveLength(1);
     expect(db.read(SYNC_PATH)).toBeUndefined();
     expect(db.read("offices/o1/bookings/g1")).toBeUndefined();
-    expect(logger.info).toHaveBeenLastCalledWith("Room calendar unlinked", { ...ROOM, removed: 1 });
+    expect(logger.info).toHaveBeenLastCalledWith("Room calendar unlinked", { ...ROOM, removed: 1, released: 0 });
 
     await change(room(OTHER), room(null));
-    expect(logger.info).toHaveBeenLastCalledWith("Room calendar unlinked", { ...ROOM, removed: 0 });
+    expect(logger.info).toHaveBeenLastCalledWith("Room calendar unlinked", { ...ROOM, removed: 0, released: 0 });
   });
 
   it("stops watching a deleted room's calendar, leaving its bookings to the room's cleanup", async () => {
