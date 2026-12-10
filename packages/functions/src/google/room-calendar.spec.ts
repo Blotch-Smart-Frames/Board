@@ -109,6 +109,15 @@ describe("linkRoomCalendar", () => {
     await expect(link("r1", "c_1@resource.calendar.google.com")).rejects.toEqual(
       new RoomsError("failed-precondition", "Connect a Google account first."),
     );
+    // The office connected another account, which may not see the calendar.
+    db.seed("offices/o1", { name: "HQ", google: { email: "rooms@example.com", status: "connected" } });
+    meanwhile(() => db.seed("offices/o1", { name: "HQ", google: { email: "other@example.com", status: "connected" } }));
+    await expect(link("r1", "c_1@resource.calendar.google.com")).rejects.toEqual(
+      new RoomsError(
+        "failed-precondition",
+        "The office connected another Google account meanwhile. Choose the calendar again.",
+      ),
+    );
     expect(db.read("offices/o1/rooms/r1")?.["calendar"]).toBeUndefined();
   });
 
