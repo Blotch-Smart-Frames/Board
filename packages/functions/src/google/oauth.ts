@@ -387,13 +387,21 @@ export async function forgetGoogleConnection(deps: RevokeDeps, officeId: string)
  * clears the office's connection, and revokes Board's access.
  */
 export async function disconnectGoogle(deps: GoogleDeps, officeId: string): Promise<void> {
-  const rooms = await officeRef(deps.db, officeId).collection("rooms").get();
-  const linked = rooms.docs.filter((doc) => (doc.data() as RoomDoc).calendar);
-  // An office has tens of rooms, well inside one batch.
-  const batch = deps.db.batch();
-  for (const room of linked) batch.update(room.ref, { calendar: null });
-  batch.update(officeRef(deps.db, officeId), { google: null });
-  await batch.commit();
-  await forgetGoogleConnection({ ...deps, tokenKey: deps.config.tokenKey }, officeId);
-  logger.info("Google account disconnected", { officeId, unlinked: linked.length });
+  const office = officeRef(deps.db, officeId);
+  const ref = connectionRef(deps.db, officeId);
+  // One transaction, so the credential deleted is the one the office showed:
+  // an account connected at the same moment is either cleared with it or
+  // connected after, never left on the office without its credential.
+  const { connection, unlinked } = await deps.db.runTransaction(async (tx) => {
+    const rooms = await tx.get(office.collection("rooms"));
+    const connection = (await tx.get(ref)).data() as GoogleConnectionDoc | undefined;
+    // An office has tens of rooms, well inside one transaction.
+    const linked = rooms.docs.filter((doc) => (doc.data() as RoomDoc).calendar);
+    for (const room of linked) tx.update(room.ref, { calendar: null });
+    tx.update(office, { google: null });
+    tx.delete(ref);
+    return { connection, unlinked: linked.length };
+  });
+  if (connection) await revokeUnlessShared({ ...deps, tokenKey: deps.config.tokenKey }, connection);
+  logger.info("Google account disconnected", { officeId, unlinked });
 }
