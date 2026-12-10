@@ -131,24 +131,39 @@ export function closeFields(booking: BookingDoc, now: number): Record<string, un
 
 /**
  * Writes in batches, each counting the change on the room so its displays
- * refresh, even if a later batch fails.
+ * refresh, even if a later batch fails. Given the calendar the writes came
+ * from, each batch first checks that the room still uses it: once the room
+ * is unlinked, and its Google bookings cleared, a sync still under way
+ * writes nothing more, and this returns false.
  */
-export async function commitWrites(db: Firestore, room: RoomRef, writes: Write[]): Promise<void> {
-  if (writes.length === 0) return;
+export async function commitWrites(
+  db: Firestore,
+  room: RoomRef,
+  writes: Write[],
+  calendarId?: string,
+): Promise<boolean> {
+  const roomDoc = roomRef(db, room.officeId, room.roomId);
   for (let i = 0; i < writes.length; i += BATCH_SIZE) {
-    const batch = db.batch();
-    for (const write of writes.slice(i, i + BATCH_SIZE)) {
-      if ("remove" in write) {
-        batch.delete(write.ref);
-        continue;
+    const linked = await db.runTransaction(async (tx) => {
+      if (calendarId !== undefined) {
+        const current = (await tx.get(roomDoc)).data() as RoomDoc | undefined;
+        if (current?.calendar?.id !== calendarId) return false;
       }
-      const stamped = { ...write.data, updatedAt: FieldValue.serverTimestamp() };
-      if (write.create) batch.set(write.ref, stamped);
-      else batch.update(write.ref, stamped);
-    }
-    batch.update(roomRef(db, room.officeId, room.roomId), { bookingSeq: FieldValue.increment(1) });
-    await batch.commit();
+      for (const write of writes.slice(i, i + BATCH_SIZE)) {
+        if ("remove" in write) {
+          tx.delete(write.ref);
+          continue;
+        }
+        const stamped = { ...write.data, updatedAt: FieldValue.serverTimestamp() };
+        if (write.create) tx.set(write.ref, stamped);
+        else tx.update(write.ref, stamped);
+      }
+      tx.update(roomDoc, { bookingSeq: FieldValue.increment(1) });
+      return true;
+    });
+    if (!linked) return false;
   }
+  return true;
 }
 
 /**
@@ -345,7 +360,7 @@ async function syncOnce(deps: GoogleDeps, room: RoomRef, state: CalendarSyncDoc)
     }
   }
 
-  await commitWrites(db, room, writes);
+  if (!(await commitWrites(db, room, writes, calendar.id))) return null;
   for (const { count, send } of calls) {
     try {
       await send();

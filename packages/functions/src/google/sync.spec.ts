@@ -501,6 +501,22 @@ describe("runCalendarSync", () => {
       expect(db.read(SYNC_PATH)?.["leaseUntil"]).toBe(0);
     });
 
+    it("doesn't book a room, or write to its old calendar, once it's unlinked mid-sync", async () => {
+      google.addEvent(CALENDAR_ID, timed("standup", NOW + HOUR, NOW + 2 * HOUR));
+      db.seed("offices/o1/bookings/b1", bookingDoc());
+      const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).includes("/events?")) await db.asFirestore().doc("offices/o1/rooms/r1").update({ calendar: null });
+        return google.fetch(input, init);
+      });
+
+      const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
+
+      expect(result).toEqual({ outcome: "skipped" });
+      expect(fromEvent("standup")).toEqual([]);
+      expect(google.writes()).toEqual([]);
+      expect(db.read(SYNC_PATH)?.["leaseUntil"]).toBe(0);
+    });
+
     it("doesn't bring back a room unlinked while it synced", async () => {
       const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         if (String(input).includes("/events?")) await db.asFirestore().doc(SYNC_PATH).delete();
