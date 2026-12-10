@@ -100,6 +100,17 @@ describe("events", () => {
     expect(new URL(request(fetch, 1).url).searchParams.get("pageToken")).toBe("next");
   });
 
+  it("fails rather than read a broken listing as an empty one", async () => {
+    const cutOff = new Response(new ReadableStream({ start: (c) => c.error(new Error("connection reset")) }), {
+      status: 200,
+    });
+    const listing = (response: Response) =>
+      createCalendarClient(vi.fn(async () => response), "t").listEvents("c", { timeMin: 0, timeMax: 1 });
+
+    await expect(listing(cutOff)).rejects.toThrow("connection reset");
+    await expect(listing(new Response('{"items": [', { status: 200 }))).rejects.toThrow(SyntaxError);
+  });
+
   it("stops listing after a bounded number of pages", async () => {
     const fetch = vi.fn(async () => page([{ id: "a" }], "more"));
     await createCalendarClient(fetch, "t").listEvents("c", { timeMin: 0, timeMax: 1 });
