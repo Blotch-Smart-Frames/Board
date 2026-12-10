@@ -328,6 +328,26 @@ describe('RoomFormDialog', () => {
         expect.objectContaining({ checkIn: DEFAULT_ROOM_CHECK_IN }),
       );
     });
+
+    it('save the default check-in minutes in place of empty ones once check-in is off', async () => {
+      const user = userEvent.setup();
+      const { saveHandler } = await open(
+        room({ name: 'Boardroom', capacity: 8, floor: null, amenities: [] }),
+      );
+      const checkIn = await screen.findByRole('checkbox', {
+        name: 'Give the room back if nobody checks in',
+      });
+      await user.click(checkIn);
+      await user.clear(screen.getByLabelText('Release after (minutes)'));
+      await user.clear(screen.getByLabelText('Opens before (minutes)'));
+      await user.click(checkIn);
+
+      await user.click(screen.getByRole('button', { name: 'Add room' }));
+
+      expect(saveHandler).toHaveBeenCalledWith(
+        expect.objectContaining({ checkIn: DEFAULT_ROOM_CHECK_IN }),
+      );
+    });
   });
 
   it('closes on Cancel', async () => {
