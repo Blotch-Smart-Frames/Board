@@ -289,7 +289,10 @@ export class OfficeView {
   protected openBooking(room: Room): void {
     this.bookingRoom.set(room);
     const today = this.store.today();
-    this.bookingDialog().open(suggestedSlot(today, today, this.store.now(), this.store.timeZone()));
+    const bookings = (this.store.todayBookings() ?? []).filter(({ roomId }) => roomId === room.id);
+    this.bookingDialog().open(
+      suggestedSlot(today, today, this.store.now(), this.store.timeZone(), bookings),
+    );
   }
 
   protected readonly bookRoom = ({ title, start, end }: BookingRequest): Promise<string> =>

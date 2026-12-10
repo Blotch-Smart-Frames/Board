@@ -301,6 +301,22 @@ describe('RoomSchedule', () => {
     expect(screen.getByRole('heading', { name: 'Monday, October 12' })).toBeInTheDocument();
   });
 
+  it('suggests a time after the meetings already booked', async () => {
+    const user = userEvent.setup();
+    await setUp(makeStore(), [booking('b1', 0, 60), booking('b2', 60, 75)]);
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('11:15');
+  });
+
+  it('suggests the next quarter hour while the bookings are still loading', async () => {
+    const user = userEvent.setup();
+    await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('10:00');
+  });
+
   it('books the room and shows the day it was booked for', async () => {
     const user = userEvent.setup();
     const { store } = await setUp(makeStore(), []);

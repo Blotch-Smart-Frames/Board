@@ -9,6 +9,7 @@ import { RoomsAdminService } from '../../../core/services/rooms-admin.service';
 import {
   DEFAULT_ROOM_CHECK_IN,
   DEFAULT_ROOM_WALK_UP,
+  type Booking,
   type Office,
   type OfficeRole,
   type Room,
@@ -60,6 +61,7 @@ function makeStore(role: OfficeRole = 'owner') {
     roomStatuses: signal(
       new Map<string, RoomStatus>([['r1', { tone: 'free', label: 'Free until 11:00 AM' }]]),
     ),
+    todayBookings: signal<Booking[] | undefined>(undefined),
     bookRoom: vi.fn().mockResolvedValue('b1'),
     updateOffice: vi.fn().mockResolvedValue(undefined),
     deleteOffice: vi.fn().mockResolvedValue(undefined),
@@ -140,6 +142,27 @@ describe('OfficeView', () => {
       Date.UTC(2026, 9, 13, 9, 15),
       Date.UTC(2026, 9, 13, 9, 45),
     );
+  });
+
+  it("starts a room's booking once its current meeting is over", async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    const meeting = (roomId: string, startHour: number, endHour: number) =>
+      ({
+        roomId,
+        status: 'confirmed',
+        start: { toMillis: () => Date.UTC(2026, 9, 13, startHour - 1) },
+        end: { toMillis: () => Date.UTC(2026, 9, 13, endHour - 1) },
+        checkInDeadline: null,
+        checkedInAt: null,
+      }) as unknown as Booking;
+    // Another room's meeting doesn't move it.
+    store.todayBookings.set([meeting('r1', 10, 11), meeting('r2', 11, 12)]);
+    await setUp(store);
+
+    await user.click(screen.getByRole('button', { name: 'Book Boardroom' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('11:00');
+    expect(screen.getByLabelText('End')).toHaveValue('11:30');
   });
 
   it('shows a spinner while rooms load', async () => {
