@@ -353,7 +353,13 @@ export class RoomSchedule {
 
   protected openBooking(): void {
     this.bookingDialog().open(
-      suggestedSlot(this.day(), this.store.today(), this.store.now(), this.store.timeZone()),
+      suggestedSlot(
+        this.day(),
+        this.store.today(),
+        this.store.now(),
+        this.store.timeZone(),
+        this.bookings() ?? [],
+      ),
     );
   }
 
