@@ -39,6 +39,8 @@ The build:
 3. The `generateDistPackageJson` plugin from `@blotch/vite-plugins` writes
    `dist/package.json` with `main`, `engines`, and `dependencies` copied from
    the workspace `package.json`.
+4. `deploy.env` is copied to `dist/.env`, so Firebase finds the params' values
+   (see Deploy).
 
 Result: `dist/` is a self-contained folder that Firebase deploys.
 
@@ -59,6 +61,19 @@ firebase deploy --only functions
 
 CI deploys via [.github/workflows/deploy-functions.yml](../../.github/workflows/deploy-functions.yml)
 on pushes to `master` that touch `packages/functions/**`.
+
+**Params and secrets.** CI deploys with `--non-interactive`, which can't prompt,
+so every value must already exist:
+
+- `defineString` params (`APP_URL`, `FRAME_HOOK_HOSTS`, `GOOGLE_OAUTH_CLIENT_ID`)
+  take their values from `deploy.env`. Firebase reads them only from a `.env`
+  in the functions source directory, and ignores their defaults in code when
+  it can't prompt, so a new param needs a line there too.
+- `defineSecret` secrets live in Secret Manager. Set a new one before the
+  deploy that first uses it, with
+  `firebase functions:secrets:set <NAME> --project board-by-blotch`:
+  `GOOGLE_OAUTH_CLIENT_SECRET`, `ROOMS_TOKEN_KEY` (`openssl rand -base64 32`),
+  `DOOR_TOKEN_SECRET`, and the `TWILIO_*` ones.
 
 ## Adding a new scheduled function
 
@@ -130,9 +145,9 @@ Expired requests, codes and tokens are removed by the TTL policies in
 `firestore.indexes.json`.
 
 **Configuration.** The `APP_URL` param (`src/mcp/config.ts`) is the public
-origin clients see, and defaults to `https://board-by-blotch.web.app`. If the
-app is served from a custom domain, change that default so the OAuth issuer
-and resource URLs match the URL people paste into their assistant.
+origin clients see: `https://board-by-blotch.web.app`, set in `deploy.env`. If
+the app is served from a custom domain, change it there so the OAuth issuer and
+resource URLs match the URL people paste into their assistant.
 
 **Limitations.** Due-date changes made through MCP don't update a linked Google
 Calendar event (the calendar token only exists in the browser); the event
