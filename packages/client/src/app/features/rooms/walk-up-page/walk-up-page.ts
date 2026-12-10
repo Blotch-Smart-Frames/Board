@@ -33,6 +33,27 @@ const TONE_CLASSES = {
 
 const doorTokenKey = (officeId: string, roomId: string) => `board.doorToken:${officeId}/${roomId}`;
 
+/*
+ * A browser can refuse session storage (when storage is blocked, say), and
+ * then throws. The page works without it: the token stays in memory, and only
+ * a reload needs the QR code scanned again.
+ */
+function saveToken(key: string, token: string): void {
+  try {
+    sessionStorage.setItem(key, token);
+  } catch {
+    // Kept in memory only.
+  }
+}
+
+function savedToken(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The page behind a room's QR code, made for phones: what's on, and buttons
  * to book the room now, check in, or extend or end a meeting booked here.
@@ -250,7 +271,7 @@ export class WalkUpPage {
     const key = doorTokenKey(officeId, roomId);
     const fromUrl = this.route.snapshot.queryParamMap.get('t');
     if (fromUrl) {
-      sessionStorage.setItem(key, fromUrl);
+      saveToken(key, fromUrl);
       void this.router.navigate([], {
         relativeTo: this.route,
         queryParams: { t: null },
@@ -258,7 +279,7 @@ export class WalkUpPage {
         replaceUrl: true,
       });
     }
-    const token = fromUrl ?? sessionStorage.getItem(key);
+    const token = fromUrl ?? savedToken(key);
     return token ? { officeId, roomId, token } : null;
   }
 
