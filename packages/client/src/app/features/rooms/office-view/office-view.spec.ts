@@ -4,8 +4,9 @@ import { Router, provideRouter } from '@angular/router';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@spartan-ng/brain/sonner';
-import type { Office, OfficeRole, Room } from '../../../shared/types/board';
+import type { Booking, Office, OfficeRole, Room } from '../../../shared/types/board';
 import { OfficeStore, type OfficeMember } from '../data/office.store';
+import type { RoomStatus } from '../data/room-time';
 import { OfficeView } from './office-view';
 
 vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn() } }));
@@ -40,6 +41,15 @@ function makeStore(role: OfficeRole = 'owner') {
     canManage: signal(role !== 'member'),
     members: signal(members),
     currentUserId: signal<string | null>(role),
+    timeZone: signal('Europe/London'),
+    today: signal('2026-10-13'),
+    // 10:07 in London.
+    now: signal(Date.UTC(2026, 9, 13, 9, 7)),
+    roomStatuses: signal(
+      new Map<string, RoomStatus>([['r1', { tone: 'free', label: 'Free until 11:00 AM' }]]),
+    ),
+    todayBookings: signal<Booking[] | undefined>(undefined),
+    bookRoom: vi.fn().mockResolvedValue('b1'),
     updateOffice: vi.fn().mockResolvedValue(undefined),
     deleteOffice: vi.fn().mockResolvedValue(undefined),
     leaveOffice: vi.fn().mockResolvedValue(undefined),
@@ -93,6 +103,49 @@ describe('OfficeView', () => {
     expect(screen.getByRole('button', { name: 'Members (2)' })).toBeInTheDocument();
     const rooms = screen.getByRole('list', { name: 'Rooms' });
     expect(within(rooms).getByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
+    expect(within(rooms).getByRole('link', { name: 'Boardroom' })).toHaveAttribute(
+      'href',
+      '/rooms/hq/r1',
+    );
+    expect(within(rooms).getByText('Free until 11:00 AM')).toBeInTheDocument();
+  });
+
+  it('books a room from its card, from the next quarter hour', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Book Boardroom' }));
+    expect(await screen.findByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Start')).toHaveValue('10:15');
+    await user.type(screen.getByLabelText("What's it for?"), 'Standup{Enter}');
+
+    expect(store.bookRoom).toHaveBeenCalledWith(
+      'r1',
+      'Standup',
+      Date.UTC(2026, 9, 13, 9, 15),
+      Date.UTC(2026, 9, 13, 9, 45),
+    );
+  });
+
+  it("starts a room's booking once its current meeting is over", async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    const meeting = (roomId: string, startHour: number, endHour: number) =>
+      ({
+        roomId,
+        status: 'confirmed',
+        start: { toMillis: () => Date.UTC(2026, 9, 13, startHour - 1) },
+        end: { toMillis: () => Date.UTC(2026, 9, 13, endHour - 1) },
+        checkInDeadline: null,
+        checkedInAt: null,
+      }) as unknown as Booking;
+    // Another room's meeting doesn't move it.
+    store.todayBookings.set([meeting('r1', 10, 11), meeting('r2', 11, 12)]);
+    await setUp(store);
+
+    await user.click(screen.getByRole('button', { name: 'Book Boardroom' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('11:00');
+    expect(screen.getByLabelText('End')).toHaveValue('11:30');
   });
 
   it('shows a spinner while rooms load', async () => {

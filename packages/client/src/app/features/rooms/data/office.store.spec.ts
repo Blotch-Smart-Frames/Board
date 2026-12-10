@@ -2,20 +2,27 @@ import { ApplicationRef, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
-import { collection, doc, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { collection, doc, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { OfficeService } from '../../../core/services/office.service';
+import { RoomsBookingService } from '../../../core/services/rooms-booking.service';
 import { UserService } from '../../../core/services/user.service';
-import { OfficeStore } from './office.store';
+import { CLOCK_TICK_MS, OfficeStore } from './office.store';
 
 vi.mock('firebase/firestore', () => ({
   collection: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
   doc: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
   query: vi.fn((ref: { path: string }, ...constraints: unknown[]) => ({ ref, constraints })),
   orderBy: vi.fn((field: string) => ({ orderBy: field })),
+  where: vi.fn((field: string, op: string, value: unknown) => ({ where: [field, op, value] })),
+  Timestamp: { fromMillis: (millis: number) => ({ millis, toMillis: () => millis }) },
   onSnapshot: vi.fn(),
 }));
+
+const HOUR = 3_600_000;
+/** 10:00 in London on 13 October 2026. */
+const NOW = Date.UTC(2026, 9, 13, 9, 0);
 
 type SnapshotCallback = (snapshot: unknown) => void;
 
@@ -57,6 +64,7 @@ describe('OfficeStore', () => {
     getUsersByIds: ReturnType<typeof vi.fn>;
     getUserByEmail: ReturnType<typeof vi.fn>;
   };
+  let bookingService: { send: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -73,6 +81,7 @@ describe('OfficeStore', () => {
       ]),
       getUserByEmail: vi.fn(),
     };
+    bookingService = { send: vi.fn().mockResolvedValue('b1') };
     vi.mocked(onSnapshot).mockImplementation((ref: unknown, next: unknown) => {
       const target = ref as { path?: string; ref?: { path: string } };
       callbacks.set(target.path ?? target.ref!.path, next as SnapshotCallback);
@@ -85,6 +94,7 @@ describe('OfficeStore', () => {
         { provide: AuthStore, useValue: { user } },
         { provide: OfficeService, useValue: officeService },
         { provide: UserService, useValue: userService },
+        { provide: RoomsBookingService, useValue: bookingService },
         OfficeStore,
       ],
     });
@@ -306,5 +316,155 @@ describe('OfficeStore', () => {
     const store = setUp();
 
     expect(() => store.deleteRoom('r1')).toThrow('No office selected');
+  });
+
+  describe('bookings', () => {
+    const ts = (millis: number) => ({ toMillis: () => millis });
+
+    function emitBookings(path: string, bookings: Record<string, unknown>[]) {
+      callbacks.get(path)!({
+        docs: bookings.map(({ id, ...data }) => ({ id, data: () => data })),
+      });
+    }
+
+    function booking(id: string, roomId: string, start: number, end: number, status = 'confirmed') {
+      return {
+        id,
+        roomId,
+        status,
+        start: ts(start),
+        end: ts(end),
+        checkInDeadline: null,
+        checkedInAt: null,
+      };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      vi.setSystemTime(NOW);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("listens to today's bookings in the office's time zone once it loads", () => {
+      const store = setUp();
+      expect(callbacks.has('offices/hq/bookings')).toBe(false);
+      expect(store.dayBookingsQuery('2026-10-13')).toBeNull();
+
+      emitOffice();
+      TestBed.flushEffects();
+
+      expect(store.timeZone()).toBe('Europe/London');
+      expect(store.today()).toBe('2026-10-13');
+      // London is on summer time, so the day starts at 23:00 UTC the day before.
+      const dayStart = Date.UTC(2026, 9, 12, 23);
+      expect(where).toHaveBeenCalledWith(
+        'start',
+        '>=',
+        expect.objectContaining({ millis: dayStart - 12 * HOUR }),
+      );
+      expect(where).toHaveBeenCalledWith(
+        'start',
+        '<',
+        expect.objectContaining({ millis: dayStart + 24 * HOUR }),
+      );
+      expect(orderBy).toHaveBeenCalledWith('start');
+      expect(callbacks.has('offices/hq/bookings')).toBe(true);
+    });
+
+    it('can narrow a day to one room', () => {
+      const store = setUp();
+      emitOffice();
+
+      const narrowed = store.dayBookingsQuery('2026-10-14', 'r1') as unknown as {
+        constraints: unknown[];
+      };
+      expect(narrowed.constraints[0]).toEqual({ where: ['roomId', '==', 'r1'] });
+    });
+
+    it('has no statuses before anything loads', () => {
+      const store = TestBed.inject(OfficeStore);
+      expect(store.roomStatuses().size).toBe(0);
+    });
+
+    it("uses the browser's time zone until the office loads", () => {
+      const store = setUp();
+      expect(store.timeZone()).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    });
+
+    it('has no statuses while the rooms are still loading', () => {
+      const store = setUp();
+      emitOffice();
+      TestBed.flushEffects();
+      emitBookings('offices/hq/bookings', []);
+      expect(store.roomStatuses().size).toBe(0);
+    });
+
+    it("works out each room's status and keeps it current", () => {
+      const store = setUp();
+      emitOffice();
+      TestBed.flushEffects();
+      callbacks.get('offices/hq/rooms')!(
+        collectionSnapshot([
+          { id: 'r1', order: 'a0' },
+          { id: 'r2', order: 'a1' },
+        ]),
+      );
+      // Rooms can arrive before the bookings: no room looks free until they're known.
+      expect(store.roomStatuses().get('r1')).toBeUndefined();
+
+      emitBookings('offices/hq/bookings', []);
+      expect(store.roomStatuses().get('r1')).toEqual({
+        tone: 'free',
+        label: 'Free for the rest of today',
+      });
+
+      emitBookings('offices/hq/bookings', [
+        booking('b1', 'r1', NOW - HOUR, NOW + 30 * 60_000),
+        booking('b2', 'r2', NOW + 60_000, NOW + HOUR),
+        booking('b3', 'r2', NOW - HOUR, NOW + HOUR, 'cancelled'),
+      ]);
+      expect(Object.fromEntries(store.roomStatuses())).toEqual({
+        r1: { tone: 'busy', label: 'Busy until 10:30 AM' },
+        r2: { tone: 'free', label: 'Free until 10:01 AM' },
+      });
+
+      vi.advanceTimersByTime(CLOCK_TICK_MS * 2);
+      expect(store.now()).toBe(NOW + CLOCK_TICK_MS * 2);
+      expect(store.roomStatuses().get('r2')).toEqual({
+        tone: 'busy',
+        label: 'Busy until 11:00 AM',
+      });
+    });
+
+    it('sends booking changes to the server', async () => {
+      const store = setUp();
+
+      await expect(store.bookRoom('r1', 'Standup', NOW, NOW + HOUR)).resolves.toBe('b1');
+      await store.cancelBooking('b1');
+      await store.endBooking('b1');
+      await store.extendBooking('b1', NOW + 2 * HOUR);
+      await store.checkIn('b1');
+
+      expect(bookingService.send.mock.calls.map(([request]) => request)).toEqual([
+        {
+          action: 'create',
+          officeId: 'hq',
+          roomId: 'r1',
+          title: 'Standup',
+          start: NOW,
+          end: NOW + HOUR,
+        },
+        { action: 'cancel', officeId: 'hq', bookingId: 'b1' },
+        { action: 'end', officeId: 'hq', bookingId: 'b1' },
+        { action: 'extend', officeId: 'hq', bookingId: 'b1', end: NOW + 2 * HOUR },
+        { action: 'checkIn', officeId: 'hq', bookingId: 'b1' },
+      ]);
+    });
+
+    it('reads the open room from the route', () => {
+      paramMap$.next(convertToParamMap({ officeId: 'hq', roomId: 'r1' }));
+      const store = setUp();
+      expect(store.roomId()).toBe('r1');
+    });
   });
 });

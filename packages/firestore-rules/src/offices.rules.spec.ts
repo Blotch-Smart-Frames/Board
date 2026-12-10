@@ -319,3 +319,33 @@ describe('rooms', () => {
     await assertFails(updateDoc(roomRef('admin'), { displayKeys: [] }));
   });
 });
+
+describe('bookings', () => {
+  const bookingRef = (uid: string | null) =>
+    doc(db(uid), 'offices', OFFICE_ID, 'bookings', 'booking-1');
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'offices', OFFICE_ID, 'bookings', 'booking-1'), {
+        roomId: 'boardroom',
+        title: 'Planning',
+        status: 'confirmed',
+      });
+    });
+  });
+
+  it('lets members read bookings', async () => {
+    await assertSucceeds(getDoc(bookingRef('member')));
+    await assertSucceeds(getDocs(collection(db('member'), 'offices', OFFICE_ID, 'bookings')));
+  });
+
+  it('hides bookings from non-members', async () => {
+    await assertFails(getDoc(bookingRef('stranger')));
+  });
+
+  it('refuses every client write, even from the owner', async () => {
+    await assertFails(setDoc(doc(db('owner'), 'offices', OFFICE_ID, 'bookings', 'new'), {}));
+    await assertFails(updateDoc(bookingRef('owner'), { status: 'cancelled' }));
+    await assertFails(deleteDoc(bookingRef('owner')));
+  });
+});

@@ -144,6 +144,12 @@ service cloud.firestore {
           && isValidRoom(request.resource.data);
         allow delete: if isAuthenticated() && isOfficeAdmin(officeId);
       }
+
+      // Written only by the roomsBooking callable and other functions, which
+      // check for clashes in a transaction.
+      match /bookings/{bookingId} {
+        allow read: if isAuthenticated() && isOfficeMember(officeId);
+      }
     }
 
     // Users collection

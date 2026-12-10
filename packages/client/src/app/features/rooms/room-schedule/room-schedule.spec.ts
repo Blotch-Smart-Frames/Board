@@ -1,0 +1,340 @@
+import { signal } from '@angular/core';
+import { provideRouter } from '@angular/router';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
+import userEvent from '@testing-library/user-event';
+import { onSnapshot } from 'firebase/firestore';
+import { toast } from '@spartan-ng/brain/sonner';
+import type { Booking, BookingStatus, Room } from '../../../shared/types/board';
+import { OfficeStore } from '../data/office.store';
+import { timeFormatter, type RoomStatus } from '../data/room-time';
+import { RoomSchedule } from './room-schedule';
+
+vi.mock('firebase/firestore', () => ({ onSnapshot: vi.fn() }));
+vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn() } }));
+
+const MINUTE = 60_000;
+/** 10:00 in London on Tuesday 13 October 2026. */
+const NOW = Date.UTC(2026, 9, 13, 9, 0);
+
+const room = {
+  id: 'r1',
+  name: 'Boardroom',
+  capacity: 8,
+  floor: '2nd floor',
+  amenities: [],
+  checkIn: { required: true, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
+} as unknown as Room;
+
+const ts = (millis: number) => ({ toMillis: () => millis });
+
+function booking(
+  id: string,
+  startMinutes: number,
+  endMinutes: number,
+  fields: {
+    status?: BookingStatus;
+    title?: string;
+    organizer?: string;
+    deadlineMinutes?: number;
+    checkedIn?: boolean;
+  } = {},
+) {
+  return {
+    id,
+    roomId: 'r1',
+    title: fields.title ?? `Meeting ${id}`,
+    organizer: { uid: fields.organizer ?? 'alice', name: 'Alice', email: null },
+    start: ts(NOW + startMinutes * MINUTE),
+    end: ts(NOW + endMinutes * MINUTE),
+    status: fields.status ?? 'confirmed',
+    checkInDeadline:
+      fields.deadlineMinutes === undefined ? null : ts(NOW + fields.deadlineMinutes * MINUTE),
+    checkedInAt: fields.checkedIn ? ts(NOW) : null,
+  } as unknown as Booking;
+}
+
+function makeStore() {
+  return {
+    officeId: signal('hq'),
+    roomId: signal<string | null>('r1'),
+    rooms: signal<Room[] | undefined>([room]),
+    today: signal('2026-10-13'),
+    now: signal(NOW),
+    timeZone: signal('Europe/London'),
+    formatTime: signal(timeFormatter('en-US', 'Europe/London')),
+    currentUserId: signal('alice'),
+    canManage: signal(false),
+    roomStatuses: signal(
+      new Map<string, RoomStatus>([['r1', { tone: 'free', label: 'Free until 11:00 AM' }]]),
+    ),
+    dayBookingsQuery: vi.fn((day: string, roomId: string) => ({ day, roomId })),
+    bookRoom: vi.fn().mockResolvedValue('new'),
+    cancelBooking: vi.fn().mockResolvedValue('b1'),
+    endBooking: vi.fn().mockResolvedValue('b1'),
+    extendBooking: vi.fn().mockResolvedValue('b1'),
+    checkIn: vi.fn().mockResolvedValue('b1'),
+  };
+}
+
+let emit: (bookings: Booking[]) => void;
+
+async function setUp(store = makeStore(), bookings?: Booking[]) {
+  vi.mocked(onSnapshot).mockImplementation((_query: unknown, next: unknown) => {
+    emit = (list) =>
+      (next as (snapshot: unknown) => void)({
+        docs: list.map(({ id, ...data }) => ({ id, data: () => data })),
+      });
+    if (bookings) emit(bookings);
+    return vi.fn();
+  });
+  const view = await render(RoomSchedule, {
+    providers: [provideRouter([]), { provide: OfficeStore, useValue: store }],
+  });
+  return { ...view, store };
+}
+
+function bookingItem(title: string): HTMLElement {
+  return screen.getByText(title).closest('li') as HTMLElement;
+}
+
+describe('RoomSchedule', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows the room, its status and today's date", async () => {
+    await setUp(makeStore(), []);
+
+    expect(screen.getByRole('link', { name: 'All rooms' })).toHaveAttribute('href', '/rooms/hq');
+    expect(screen.getByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
+    expect(screen.getByText(/Seats 8\s+· 2nd floor/)).toBeInTheDocument();
+    expect(screen.getByText('Free until 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Tuesday, October 13' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Today' })).toBeDisabled();
+    expect(screen.getByText('Boardroom is free all day.')).toBeInTheDocument();
+  });
+
+  it('leaves out the location and status when there are none', async () => {
+    const store = makeStore();
+    store.rooms.set([{ ...room, floor: null }]);
+    store.roomStatuses.set(new Map());
+    await setUp(store, []);
+
+    expect(screen.getByText('Seats 8')).toBeInTheDocument();
+    expect(screen.queryByText(/Free until/)).not.toBeInTheDocument();
+  });
+
+  it('shows a spinner until the bookings load', async () => {
+    await setUp();
+
+    expect(screen.queryByRole('list', { name: 'Bookings' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
+    emit([]);
+    expect(await screen.findByText('Nothing booked')).toBeInTheDocument();
+  });
+
+  it("lists the day's bookings, skipping cancelled ones and ones that ended the day before", async () => {
+    await setUp(makeStore(), [
+      booking('yesterday', -14 * 60, -12 * 60),
+      booking('cancelled', 30, 60, { status: 'cancelled' }),
+      booking('b1', 30, 90, { title: '' }),
+      booking('b2', -60, -30, { status: 'ended' }),
+      booking('b3', -30, -20, { status: 'released' }),
+      booking('b4', 120, 180, { deadlineMinutes: 130 }),
+      booking('b5', -10, 50, { checkedIn: true }),
+    ]);
+
+    const items = within(screen.getByRole('list', { name: 'Bookings' })).getAllByRole('listitem');
+    expect(items).toHaveLength(5);
+    expect(items[0]).toHaveTextContent('10:30 AM – 11:30 AM');
+    expect(items[0]).toHaveTextContent('Untitled meeting');
+    expect(items[0]).toHaveTextContent('Booked by Alice');
+    expect(screen.queryByText('Meeting yesterday')).not.toBeInTheDocument();
+    expect(screen.queryByText('Meeting cancelled')).not.toBeInTheDocument();
+    expect(bookingItem('Meeting b2')).toHaveTextContent('Ended early');
+    expect(bookingItem('Meeting b3')).toHaveTextContent('Released: nobody checked in');
+    expect(bookingItem('Meeting b4')).toHaveTextContent('Needs check-in');
+    expect(bookingItem('Meeting b5')).toHaveTextContent('Checked in');
+  });
+
+  it('moves between days', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp(makeStore(), []);
+    expect(store.dayBookingsQuery).toHaveBeenLastCalledWith('2026-10-13', 'r1');
+
+    await user.click(screen.getByRole('button', { name: 'Next day' }));
+    expect(store.dayBookingsQuery).toHaveBeenLastCalledWith('2026-10-14', 'r1');
+    expect(screen.getByRole('heading', { name: 'Wednesday, October 14' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Today' }));
+    expect(store.dayBookingsQuery).toHaveBeenLastCalledWith('2026-10-13', 'r1');
+
+    await user.click(screen.getByRole('button', { name: 'Previous day' }));
+    expect(screen.getByRole('heading', { name: 'Monday, October 12' })).toBeInTheDocument();
+  });
+
+  it('lets the organizer cancel, end and extend their bookings', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp(makeStore(), [booking('later', 60, 90), booking('now', -10, 20)]);
+
+    const later = bookingItem('Meeting later');
+    expect(within(later).queryByRole('button', { name: 'End now' })).not.toBeInTheDocument();
+    fireEvent.click(within(later).getByRole('button', { name: 'Hold to cancel' }), { detail: 0 });
+    await waitFor(() => expect(store.cancelBooking).toHaveBeenCalledWith('later'));
+
+    const now = bookingItem('Meeting now');
+    expect(within(now).queryByRole('button', { name: 'Hold to cancel' })).not.toBeInTheDocument();
+    await user.click(within(now).getByRole('button', { name: 'End now' }));
+    expect(store.endBooking).toHaveBeenCalledWith('now');
+    await user.click(within(now).getByRole('button', { name: 'Extend 15 min' }));
+    expect(store.extendBooking).toHaveBeenCalledWith('now', NOW + 35 * MINUTE);
+  });
+
+  it("only offers check-in on other people's bookings", async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    store.currentUserId.set('bob');
+    await setUp(store, [
+      booking('open', 3, 60, { deadlineMinutes: 13 }),
+      booking('not-yet', 6, 60, { deadlineMinutes: 16 }),
+      booking('missed', -20, 60, { deadlineMinutes: 0 }),
+    ]);
+
+    const open = bookingItem('Meeting open');
+    expect(
+      within(open)
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['Check in']);
+    await user.click(within(open).getByRole('button', { name: 'Check in' }));
+    expect(store.checkIn).toHaveBeenCalledWith('open');
+
+    expect(within(bookingItem('Meeting not-yet')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(bookingItem('Meeting missed')).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it("lets admins change anyone's bookings", async () => {
+    const store = makeStore();
+    store.currentUserId.set('admin');
+    store.canManage.set(true);
+    await setUp(store, [booking('later', 60, 90)]);
+
+    expect(screen.getByRole('button', { name: 'Hold to cancel' })).toBeInTheDocument();
+  });
+
+  it('shows why a change was refused and frees the buttons again', async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    let reject!: (reason: unknown) => void;
+    store.endBooking.mockReturnValue(new Promise((_resolve, fail) => (reject = fail)));
+    await setUp(store, [booking('now', -10, 20)]);
+
+    await user.click(screen.getByRole('button', { name: 'End now' }));
+    expect(screen.getByRole('button', { name: 'End now' })).toBeDisabled();
+    reject({ code: 'functions/failed-precondition', message: 'This meeting is already over.' });
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This meeting is already over.'));
+    expect(screen.getByRole('button', { name: 'End now' })).toBeEnabled();
+  });
+
+  it('keeps each booking busy until its own change finishes', async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    const finish: Record<string, () => void> = {};
+    store.extendBooking.mockImplementation(
+      (id: string) => new Promise((resolve) => (finish[id] = () => resolve(id))),
+    );
+    await setUp(store, [booking('a', -10, 20), booking('b', 30, 60)]);
+    const extend = (title: string) =>
+      within(bookingItem(title)).getByRole('button', { name: 'Extend 15 min' });
+
+    await user.click(extend('Meeting a'));
+    await user.click(extend('Meeting b'));
+    expect(extend('Meeting a')).toBeDisabled();
+    expect(extend('Meeting b')).toBeDisabled();
+
+    finish['a']!();
+    await waitFor(() => expect(extend('Meeting a')).toBeEnabled());
+    expect(extend('Meeting b')).toBeDisabled();
+
+    finish['b']!();
+    await waitFor(() => expect(extend('Meeting b')).toBeEnabled());
+  });
+
+  it('stays on a day picked while a booking was being made', async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    let finish!: () => void;
+    store.bookRoom.mockReturnValue(new Promise((resolve) => (finish = () => resolve('new'))));
+    await setUp(store, []);
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    const date = await screen.findByLabelText('Date');
+    await user.clear(date);
+    await user.type(date, '2026-10-15');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Previous day' }));
+
+    finish();
+    await waitFor(() => expect(store.bookRoom).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(screen.getByRole('heading', { name: 'Monday, October 12' })).toBeInTheDocument();
+  });
+
+  it('suggests a time after the meetings already booked', async () => {
+    const user = userEvent.setup();
+    await setUp(makeStore(), [booking('b1', 0, 60), booking('b2', 60, 75)]);
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('11:15');
+  });
+
+  it('suggests the next quarter hour while the bookings are still loading', async () => {
+    const user = userEvent.setup();
+    await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('10:00');
+  });
+
+  it('books the room and shows the day it was booked for', async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp(makeStore(), []);
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(await screen.findByLabelText('Start')).toHaveValue('10:00');
+    const date = screen.getByLabelText('Date');
+    await user.clear(date);
+    await user.type(date, '2026-10-15');
+    await user.type(screen.getByLabelText("What's it for?"), 'Offsite prep');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
+
+    expect(store.bookRoom).toHaveBeenCalledWith(
+      'r1',
+      'Offsite prep',
+      Date.UTC(2026, 9, 15, 9, 0),
+      Date.UTC(2026, 9, 15, 9, 30),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'Thursday, October 15' }),
+    ).toBeInTheDocument();
+  });
+
+  it('says so when the room no longer exists', async () => {
+    const store = makeStore();
+    store.roomId.set(null);
+    await setUp(store, []);
+
+    expect(screen.getByText('Room not found')).toBeInTheDocument();
+    expect(store.dayBookingsQuery).not.toHaveBeenCalled();
+  });
+
+  it('shows a spinner while the rooms load', async () => {
+    const store = makeStore();
+    store.rooms.set(undefined);
+    await setUp(store, []);
+
+    expect(screen.queryByText('Room not found')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Boardroom' })).not.toBeInTheDocument();
+  });
+});

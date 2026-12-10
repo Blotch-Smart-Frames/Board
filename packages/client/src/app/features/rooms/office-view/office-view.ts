@@ -16,6 +16,8 @@ import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
 import type { CreateOfficeInput, CreateRoomInput, Office, Room } from '../../../shared/types/board';
 import { OfficeStore } from '../data/office.store';
+import { suggestedSlot } from '../data/room-time';
+import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
 import { OfficeMembersDialog } from '../office-members-dialog/office-members-dialog';
 import { RoomCard } from '../room-card/room-card';
@@ -25,6 +27,7 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
 @Component({
   selector: 'app-office-view',
   imports: [
+    BookingDialog,
     HlmButton,
     HlmEmptyImports,
     HlmSpinner,
@@ -126,7 +129,10 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
               <li>
                 <app-room-card
                   [room]="room"
+                  [officeId]="office.id"
+                  [status]="store.roomStatuses().get(room.id)"
                   [canManage]="store.canManage()"
+                  (book)="openBooking(room)"
                   (edit)="openEditRoom(room)"
                   (remove)="deleteRoom(room)"
                 />
@@ -162,6 +168,12 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
       [submitLabel]="editingRoom() ? 'Save' : 'Add room'"
       [saveHandler]="saveRoom"
     />
+    <app-booking-dialog
+      #bookingDialog
+      [roomName]="bookingRoom()?.name ?? 'room'"
+      [timeZone]="store.timeZone()"
+      [saveHandler]="bookRoom"
+    />
     <app-office-members-dialog
       #membersDialog
       [members]="store.members()"
@@ -180,7 +192,22 @@ export class OfficeView {
   private readonly officeDialog = viewChild.required<OfficeFormDialog>('officeDialog');
   private readonly roomDialog = viewChild.required<RoomFormDialog>('roomDialog');
 
+  private readonly bookingDialog = viewChild.required<BookingDialog>('bookingDialog');
+
   protected readonly editingRoom = signal<Room | null>(null);
+  protected readonly bookingRoom = signal<Room | null>(null);
+
+  protected openBooking(room: Room): void {
+    this.bookingRoom.set(room);
+    const today = this.store.today();
+    const bookings = (this.store.todayBookings() ?? []).filter(({ roomId }) => roomId === room.id);
+    this.bookingDialog().open(
+      suggestedSlot(today, today, this.store.now(), this.store.timeZone(), bookings),
+    );
+  }
+
+  protected readonly bookRoom = ({ title, start, end }: BookingRequest): Promise<string> =>
+    this.store.bookRoom(this.bookingRoom()!.id, title, start, end);
 
   protected openSettings(office: Office): void {
     this.officeDialog().open({ name: office.name, timeZone: office.timeZone });

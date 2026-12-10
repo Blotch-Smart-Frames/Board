@@ -16,6 +16,7 @@ describe('app routes', () => {
       { path: 'board/:boardId', component: BoardWorkspace },
       { path: 'rooms', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
       { path: 'rooms/:officeId', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
+      { path: 'rooms/:officeId/:roomId', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
       { path: 'connect', component: ConnectPage },
     ]);
   });

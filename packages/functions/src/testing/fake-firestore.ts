@@ -186,6 +186,9 @@ function matches(data: Data, filter: Filter): boolean {
   }
 }
 
+/** Marks a query path as a collection group rather than one collection. */
+const COLLECTION_GROUP = "**/";
+
 let autoId = 0;
 function nextId(): string {
   autoId += 1;
@@ -424,6 +427,11 @@ export class FakeFirestore {
     return new FakeWriteBatch(this);
   }
 
+  /** Every collection called `id`, wherever it sits, as one query. */
+  collectionGroup(id: string): FakeQuery {
+    return new FakeQuery(this, `${COLLECTION_GROUP}${id}`);
+  }
+
   async runTransaction<T>(fn: (tx: FakeTransaction) => Promise<T>): Promise<T> {
     const tx = new FakeTransaction(this);
     const result = await fn(tx);
@@ -456,8 +464,14 @@ export class FakeFirestore {
     return stored === undefined ? undefined : clone(stored);
   }
 
-  /** Paths of every document directly inside a collection. */
+  /** Paths of every document directly inside a collection (or collection group). */
   list(collectionPath: string): string[] {
+    if (collectionPath.startsWith(COLLECTION_GROUP)) {
+      const id = collectionPath.slice(COLLECTION_GROUP.length);
+      return [...this.docs.keys()]
+        .filter((path) => path.split("/").at(-2) === id)
+        .sort();
+    }
     const depth = collectionPath.split("/").length + 1;
     return [...this.docs.keys()]
       .filter(

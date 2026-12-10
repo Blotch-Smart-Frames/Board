@@ -8,6 +8,7 @@ import { onSnapshot } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { OfficeService } from '../../../core/services/office.service';
+import { RoomsBookingService } from '../../../core/services/rooms-booking.service';
 import { UserService } from '../../../core/services/user.service';
 import type { Office } from '../../../shared/types/board';
 import { OfficesStore } from '../data/offices.store';
@@ -18,6 +19,8 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db: unknown, ...segments: string[]) => ({ kind: 'doc', segments })),
   query: vi.fn((ref: unknown) => ref),
   orderBy: vi.fn(() => ({})),
+  where: vi.fn(() => ({})),
+  Timestamp: { fromMillis: vi.fn() },
   onSnapshot: vi.fn(),
 }));
 
@@ -38,7 +41,11 @@ function makeOfficesStore(offices: Office[], isLoading = false) {
   };
 }
 
-async function setUp(officeId: string | null, officesStore = makeOfficesStore([])) {
+async function setUp(
+  officeId: string | null,
+  officesStore = makeOfficesStore([]),
+  roomId: string | null = null,
+) {
   // The selected office's document and (empty) room list, straight away.
   vi.mocked(onSnapshot).mockImplementation((ref: unknown, next: unknown) => {
     const { id, ...data } = hq;
@@ -50,7 +57,9 @@ async function setUp(officeId: string | null, officesStore = makeOfficesStore([]
     );
     return vi.fn();
   });
-  const paramMap = new BehaviorSubject(convertToParamMap(officeId ? { officeId } : {}));
+  const paramMap = new BehaviorSubject(
+    convertToParamMap({ ...(officeId && { officeId }), ...(roomId && { roomId }) }),
+  );
   const view = await render(RoomsPage, {
     providers: [
       provideRouter([]),
@@ -58,6 +67,7 @@ async function setUp(officeId: string | null, officesStore = makeOfficesStore([]
       { provide: FIRESTORE_DB, useValue: {} },
       { provide: AuthStore, useValue: { user: signal({ uid: 'u1' }) } },
       { provide: OfficeService, useValue: {} },
+      { provide: RoomsBookingService, useValue: {} },
       { provide: UserService, useValue: { getUsersByIds: vi.fn().mockResolvedValue([]) } },
       { provide: OfficesStore, useValue: officesStore },
     ],
@@ -75,6 +85,16 @@ describe('RoomsPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'HQ' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'HQ' })).toHaveAttribute('href', '/rooms/hq');
+  });
+
+  it("shows a room's schedule when one is selected", async () => {
+    await setUp('hq', makeOfficesStore([hq]), 'gone');
+
+    expect(await screen.findByRole('link', { name: 'All rooms' })).toHaveAttribute(
+      'href',
+      '/rooms/hq',
+    );
+    expect(screen.getByText('Room not found')).toBeInTheDocument();
   });
 
   it('opens your first office when none is selected', async () => {
