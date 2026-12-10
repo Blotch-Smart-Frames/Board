@@ -66,16 +66,19 @@ export async function releaseMissedCheckIns(
 }
 
 /**
- * Pings the displays of rooms where a meeting started or ended in the last
- * tick. Nothing is written then, so nothing else would tell a display that
- * the room just became busy or free. (Releases and other changes write the
- * room, and `pingOnRoomUpdate` pings for those.)
+ * Pings the displays of rooms where a meeting started or ended in the tick
+ * ending at `tickAt`. Nothing is written then, so nothing else would tell a
+ * display that the room just became busy or free. (Releases and other changes
+ * write the room, and `pingOnRoomUpdate` pings for those.)
+ *
+ * `tickAt` is the time the run was scheduled for, so the ticks cover every
+ * minute end to end even when a run starts late.
  */
-export async function pingMeetingBoundaries(deps: MinuteTickDeps): Promise<number> {
+export async function pingMeetingBoundaries(deps: MinuteTickDeps, tickAt = deps.now()): Promise<number> {
   const { db } = deps;
   const now = deps.now();
-  const since = Timestamp.fromMillis(now - TICK_MS);
-  const until = Timestamp.fromMillis(now);
+  const since = Timestamp.fromMillis(tickAt - TICK_MS);
+  const until = Timestamp.fromMillis(tickAt);
   const snapshots = await Promise.all(
     (["start", "end"] as const).map((field) =>
       db
@@ -104,14 +107,21 @@ export async function pingMeetingBoundaries(deps: MinuteTickDeps): Promise<numbe
 
 let defaultEnqueue: EnqueuePing | undefined;
 
-export async function runRoomsMinuteTick(deps?: Partial<MinuteTickDeps>): Promise<void> {
+/** One run: `scheduledAt` is the minute Cloud Scheduler ran it for. */
+export async function runRoomsMinuteTick(deps?: Partial<MinuteTickDeps>, scheduledAt?: number): Promise<void> {
   const resolved: MinuteTickDeps = {
     db: deps?.db ?? getDb(),
     now: deps?.now ?? Date.now,
     enqueue: deps?.enqueue ?? (defaultEnqueue ??= createEnqueuePing()),
   };
-  await releaseMissedCheckIns(resolved);
-  await pingMeetingBoundaries(resolved);
+  try {
+    await releaseMissedCheckIns(resolved);
+  } catch (error) {
+    // The next minute releases what this one couldn't, but this minute's
+    // meeting starts and ends are pinged only now.
+    logger.error("Couldn't release missed check-ins", { error });
+  }
+  await pingMeetingBoundaries(resolved, scheduledAt);
 }
 
 export const roomsMinuteTick = onSchedule(
@@ -119,8 +129,8 @@ export const roomsMinuteTick = onSchedule(
     schedule: "every 1 minutes",
     timeZone: "UTC",
     region: "us-central1",
-    // A missed minute is caught up by the next one, so don't retry.
+    // A missed minute's releases are caught up by the next one, so don't retry.
     retryCount: 0,
   },
-  () => runRoomsMinuteTick(),
+  (event) => runRoomsMinuteTick(undefined, Date.parse(event.scheduleTime)),
 );
