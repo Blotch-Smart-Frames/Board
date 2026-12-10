@@ -1,0 +1,179 @@
+import { logger } from "firebase-functions/v2";
+import { Timestamp, type Firestore } from "firebase-admin/firestore";
+import { DEMO_DISPLAY_KEY, type RoomApiError } from "@blotch/model";
+import { MAX_BOOKING_MS } from "../rooms/booking-service";
+import { resolveDisplayKey, ROOM_KEYS } from "../rooms/display-keys";
+import { doorToken } from "../rooms/door-token";
+import { demoDisplayPayload, displayWindow, toDisplayPayload } from "../rooms/projection";
+import { createMemoryRateLimiter } from "../rooms/rate-limit";
+import {
+  bookingsRef,
+  officeRef,
+  roomRef,
+  type BookingDoc,
+  type OfficeDoc,
+  type RoomDoc,
+} from "../rooms/room-data";
+
+export type ApiAppDeps = {
+  db: Firestore;
+  /** Origin of the web app, for the walk-up links in payloads. */
+  appUrl: string;
+  /** DOOR_TOKEN_SECRET. */
+  doorSecret: string;
+  now?: () => number;
+};
+
+export type ApiApp = (request: Request) => Promise<Response>;
+
+export const DISPLAY_PATH = "/api/v1/rooms/display";
+const HOUR = 60 * 60_000;
+/** Don't write `lastUsedAt` on every poll. */
+const LAST_USED_RESOLUTION_MS = 5 * 60_000;
+/** Per display key, per instance. A display polls every few minutes at most. */
+const DISPLAY_LIMIT = { limit: 60, windowMs: 60_000 };
+
+/**
+ * Displays call from widget renderers and browsers on other origins, with
+ * the key in a header rather than a cookie, so any origin may call.
+ * `x-blotch-hook-url` is how a Blotch frame says where to push updates.
+ */
+const CORS_HEADERS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, OPTIONS",
+  "access-control-allow-headers": "authorization, if-none-match, x-blotch-hook-url",
+  "access-control-expose-headers": "etag",
+  "access-control-max-age": "86400",
+};
+
+function json(body: unknown, status: number, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...CORS_HEADERS, ...headers },
+  });
+}
+
+/**
+ * Failures carry their reason in the body as well as the status, because a
+ * Blotch widget's fetch can't see the status code.
+ */
+function apiError(status: number, code: RoomApiError["error"]["code"], message: string): Response {
+  return json({ error: { code, message } } satisfies RoomApiError, status, {
+    "cache-control": "no-store",
+  });
+}
+
+const invalidKey = () =>
+  apiError(
+    401,
+    "invalid_key",
+    "Display key not recognized. Create a new one in the room's settings in Board.",
+  );
+
+function bearerKey(request: Request): string | null {
+  // Keys are 47 characters; anything much longer isn't one.
+  const match = /^Bearer\s+(\S{1,128})$/i.exec(request.headers.get("authorization") ?? "");
+  return match ? (match[1] as string) : null;
+}
+
+/**
+ * Whether an `If-None-Match` header names `etag`. For a GET, RFC 9110 has
+ * entity-tags compared weakly, sent as a list, and `*` match anything.
+ */
+function ifNoneMatch(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  if (header.trim() === "*") return true;
+  const opaque = (tag: string) => tag.replace(/^W\//, "");
+  // Picked out rather than split on commas, which may sit inside a tag's quotes.
+  const tags = header.match(/(?:W\/)?"[^"]*"/g) ?? [];
+  return tags.some((tag) => opaque(tag) === opaque(etag));
+}
+
+/**
+ * The `api` function's HTTP surface, as a web-standard handler:
+ *
+ * - `GET /api/v1/rooms/display`: a room's schedule for a door display, read
+ *   with the room's display key as a Bearer token.
+ */
+export function createApiApp(deps: ApiAppDeps): ApiApp {
+  const { db } = deps;
+  const now = deps.now ?? Date.now;
+  const allowDisplayRequest = createMemoryRateLimiter(DISPLAY_LIMIT);
+
+  async function display(request: Request): Promise<Response> {
+    const key = bearerKey(request);
+    if (!key) return invalidKey();
+    const at = now();
+    if (!allowDisplayRequest(key, at)) {
+      return apiError(429, "rate_limited", "Too many requests. Poll less often.");
+    }
+    if (key === DEMO_DISPLAY_KEY) {
+      return json(demoDisplayPayload(deps.appUrl, at), 200, { "cache-control": "private, max-age=30" });
+    }
+
+    const resolved = await resolveDisplayKey(db, key);
+    if (!resolved) return invalidKey();
+    const { officeId, roomId, lastUsedAt } = resolved.data;
+    const [officeSnap, roomSnap] = await Promise.all([
+      officeRef(db, officeId).get(),
+      roomRef(db, officeId, roomId).get(),
+    ]);
+    const office = officeSnap.data() as OfficeDoc | undefined;
+    const room = roomSnap.data() as RoomDoc | undefined;
+    if (!office || !room) return apiError(404, "not_found", "This room no longer exists.");
+
+    if (!lastUsedAt || lastUsedAt.toMillis() + LAST_USED_RESOLUTION_MS <= at) {
+      await db
+        .collection(ROOM_KEYS)
+        .doc(resolved.id)
+        .update({ lastUsedAt: Timestamp.fromMillis(at) })
+        .catch((error: unknown) => logger.warn("Couldn't record display key use", { error }));
+    }
+
+    // Changes whenever a booking, the room or the office does, when the room's door links are
+    // replaced (only doorTokenVersion changes then), and each hour as the window moves.
+    const etag = `W/"${room.bookingSeq ?? 0}-${room.updatedAt.toMillis()}-${office.updatedAt.toMillis()}-${room.doorTokenVersion ?? 0}-${Math.floor(at / HOUR)}"`;
+    const cacheHeaders = { etag, "cache-control": "private, max-age=30" };
+    if (ifNoneMatch(request.headers.get("if-none-match"), etag)) {
+      return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ...cacheHeaders } });
+    }
+
+    const window = displayWindow(office.timeZone, at);
+    const snapshot = await bookingsRef(db, officeId)
+      .where("roomId", "==", roomId)
+      .where("start", ">=", Timestamp.fromMillis(window.start - MAX_BOOKING_MS))
+      .where("start", "<", Timestamp.fromMillis(window.end))
+      .orderBy("start")
+      .get();
+    const bookings = snapshot.docs
+      .map((doc) => doc.data() as BookingDoc)
+      .filter((booking) => booking.status === "confirmed" && booking.end.toMillis() > window.start);
+    const token = doorToken(
+      { secret: deps.doorSecret, officeId, roomId, version: room.doorTokenVersion ?? 0 },
+      "daily",
+      at,
+    );
+    const payload = toDisplayPayload({
+      office,
+      room,
+      bookings,
+      actionUrl: `${deps.appUrl}/r/${officeId}/${roomId}?t=${token}`,
+      now: at,
+    });
+    return json(payload, 200, cacheHeaders);
+  }
+
+  return async (request) => {
+    const { pathname } = new URL(request.url);
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+    try {
+      if (pathname === DISPLAY_PATH && request.method === "GET") return await display(request);
+      return apiError(404, "not_found", "No such endpoint.");
+    } catch (error) {
+      logger.error("API request failed", { pathname, error });
+      return apiError(500, "server_error", "Something went wrong. Try again shortly.");
+    }
+  };
+}

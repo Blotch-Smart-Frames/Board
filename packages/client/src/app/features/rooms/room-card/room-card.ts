@@ -1,7 +1,7 @@
 import { Component, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucidePencil, lucidePlus, lucideTrash2 } from '@ng-icons/lucide';
+import { lucidePencil, lucidePlus, lucideQrCode, lucideTrash2 } from '@ng-icons/lucide';
 import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
@@ -12,7 +12,7 @@ import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
 
 /**
  * A room: whether it's free, its details, a link to its schedule and a Book
- * button. Admins also get edit and hold-to-delete buttons.
+ * button. Admins also get door display, edit and hold-to-delete buttons.
  */
 @Component({
   selector: 'app-room-card',
@@ -25,7 +25,7 @@ import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
     RoomStatusBadge,
     RouterLink,
   ],
-  providers: [provideIcons({ lucidePencil, lucidePlus, lucideTrash2 })],
+  providers: [provideIcons({ lucidePencil, lucidePlus, lucideQrCode, lucideTrash2 })],
   template: `
     <article hlmCard class="h-full">
       <div hlmCardHeader>
@@ -42,6 +42,16 @@ import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
         </p>
         @if (canManage()) {
           <div hlmCardAction class="flex gap-1">
+            <button
+              hlmBtn
+              variant="ghost"
+              size="icon"
+              type="button"
+              [attr.aria-label]="'Door display for ' + room().name"
+              (click)="door.emit()"
+            >
+              <ng-icon name="lucideQrCode" />
+            </button>
             <button
               hlmBtn
               variant="ghost"
@@ -106,6 +116,8 @@ export class RoomCard {
   readonly canManage = input(false);
   readonly edit = output<void>();
   readonly remove = output<void>();
+  /** Open the room's door display settings: display keys and its QR code. */
+  readonly door = output<void>();
   readonly book = output<void>();
 
   protected readonly amenityLabels = ROOM_AMENITY_LABELS;

@@ -1,4 +1,4 @@
-import { Component, inject, signal, viewChild } from '@angular/core';
+import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
@@ -14,13 +14,19 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
-import type { CreateOfficeInput, CreateRoomInput, Office, Room } from '../../../shared/types/board';
+import type {
+  CreateOfficeInput,
+  Office,
+  Room,
+  RoomSettingsInput,
+} from '../../../shared/types/board';
 import { OfficeStore } from '../data/office.store';
 import { suggestedSlot } from '../data/room-time';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
 import { OfficeMembersDialog } from '../office-members-dialog/office-members-dialog';
 import { RoomCard } from '../room-card/room-card';
+import { RoomDoorDialog } from '../room-door-dialog/room-door-dialog';
 import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
 
 /** One office: its rooms, and (for admins) managing rooms, members and settings. */
@@ -36,6 +42,7 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
     OfficeFormDialog,
     OfficeMembersDialog,
     RoomCard,
+    RoomDoorDialog,
     RoomFormDialog,
   ],
   providers: [
@@ -133,6 +140,7 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
                   [status]="store.roomStatuses().get(room.id)"
                   [canManage]="store.canManage()"
                   (book)="openBooking(room)"
+                  (door)="openDoor(room)"
                   (edit)="openEditRoom(room)"
                   (remove)="deleteRoom(room)"
                 />
@@ -168,6 +176,7 @@ import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
       [submitLabel]="editingRoom() ? 'Save' : 'Add room'"
       [saveHandler]="saveRoom"
     />
+    <app-room-door-dialog #doorDialog [officeId]="store.officeId()" [room]="doorRoom()" />
     <app-booking-dialog
       #bookingDialog
       [roomName]="bookingRoom()?.name ?? 'room'"
@@ -193,9 +202,20 @@ export class OfficeView {
   private readonly roomDialog = viewChild.required<RoomFormDialog>('roomDialog');
 
   private readonly bookingDialog = viewChild.required<BookingDialog>('bookingDialog');
+  private readonly doorDialog = viewChild.required<RoomDoorDialog>('doorDialog');
 
   protected readonly editingRoom = signal<Room | null>(null);
   protected readonly bookingRoom = signal<Room | null>(null);
+  private readonly doorRoomId = signal<string | null>(null);
+  /** Read from the live room list, so new and revoked display keys show straight away. */
+  protected readonly doorRoom = computed(() =>
+    this.store.rooms()?.find((room) => room.id === this.doorRoomId()),
+  );
+
+  protected openDoor(room: Room): void {
+    this.doorRoomId.set(room.id);
+    this.doorDialog().open();
+  }
 
   protected openBooking(room: Room): void {
     this.bookingRoom.set(room);
@@ -225,13 +245,16 @@ export class OfficeView {
       capacity: room.capacity,
       floor: room.floor,
       amenities: room.amenities,
+      privacy: room.privacy,
+      checkIn: room.checkIn,
+      walkUp: room.walkUp,
     });
   }
 
   protected readonly saveOffice = (office: CreateOfficeInput): Promise<void> =>
     this.store.updateOffice(office);
 
-  protected readonly saveRoom = (room: CreateRoomInput): Promise<void> => {
+  protected readonly saveRoom = (room: RoomSettingsInput): Promise<void> => {
     const editing = this.editingRoom();
     return editing ? this.store.updateRoom(editing.id, room) : this.store.createRoom(room);
   };

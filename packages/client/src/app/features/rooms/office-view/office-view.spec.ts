@@ -4,7 +4,15 @@ import { Router, provideRouter } from '@angular/router';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@spartan-ng/brain/sonner';
-import type { Booking, Office, OfficeRole, Room } from '../../../shared/types/board';
+import { RoomsAdminService } from '../../../core/services/rooms-admin.service';
+import {
+  DEFAULT_ROOM_CHECK_IN,
+  DEFAULT_ROOM_WALK_UP,
+  type Booking,
+  type Office,
+  type OfficeRole,
+  type Room,
+} from '../../../shared/types/board';
 import { OfficeStore, type OfficeMember } from '../data/office.store';
 import type { RoomStatus } from '../data/room-time';
 import { OfficeView } from './office-view';
@@ -26,6 +34,9 @@ const room = {
   capacity: 8,
   floor: null,
   amenities: ['display'],
+  privacy: 'organizer',
+  checkIn: DEFAULT_ROOM_CHECK_IN,
+  walkUp: DEFAULT_ROOM_WALK_UP,
 } as unknown as Room;
 
 const members: OfficeMember[] = [
@@ -36,6 +47,7 @@ const members: OfficeMember[] = [
 function makeStore(role: OfficeRole = 'owner') {
   return {
     office: signal<Office | null | undefined>(office),
+    officeId: signal<string | null>('hq'),
     rooms: signal<Room[] | undefined>([room]),
     role: signal<OfficeRole | null>(role),
     canManage: signal(role !== 'member'),
@@ -64,7 +76,11 @@ function makeStore(role: OfficeRole = 'owner') {
 
 async function setUp(store = makeStore()) {
   const view = await render(OfficeView, {
-    providers: [provideRouter([]), { provide: OfficeStore, useValue: store }],
+    providers: [
+      provideRouter([]),
+      { provide: OfficeStore, useValue: store },
+      { provide: RoomsAdminService, useValue: { createDisplayKey: vi.fn() } },
+    ],
   });
   const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   return { ...view, store, navigate };
@@ -199,7 +215,24 @@ describe('OfficeView', () => {
       capacity: 8,
       floor: null,
       amenities: ['display'],
+      privacy: 'organizer',
+      checkIn: DEFAULT_ROOM_CHECK_IN,
+      walkUp: DEFAULT_ROOM_WALK_UP,
     });
+  });
+
+  it("opens a room's door display settings, kept in step with the room", async () => {
+    const user = userEvent.setup();
+    const { store } = await setUp();
+
+    await user.click(screen.getByRole('button', { name: 'Door display for Boardroom' }));
+
+    expect(await screen.findByRole('heading', { name: 'Door display' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Display keys' })).not.toBeInTheDocument();
+    store.rooms.set([
+      { ...room, displayKeys: [{ id: 'k1', label: 'Frame', last4: 'k9z2' }] } as unknown as Room,
+    ]);
+    expect(await screen.findByText('bdk_…k9z2')).toBeInTheDocument();
   });
 
   it('deletes a room, reporting a failure', async () => {

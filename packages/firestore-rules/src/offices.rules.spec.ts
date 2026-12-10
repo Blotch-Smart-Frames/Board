@@ -317,6 +317,33 @@ describe('rooms', () => {
   it('keeps server-managed fields out of client writes', async () => {
     await assertFails(setDoc(roomRef('admin', 'bad'), { ...room, bookingSeq: 0 }));
     await assertFails(updateDoc(roomRef('admin'), { displayKeys: [] }));
+    await assertFails(updateDoc(roomRef('owner'), { doorTokenVersion: 0 }));
+  });
+
+  it('lets admins edit a room that has display keys and rotated door links', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'offices', OFFICE_ID, 'rooms', 'boardroom'), {
+        displayKeys: [{ id: 'k1', label: 'Door', last4: 'abcd', createdAt: new Date(0) }],
+        doorTokenVersion: 2,
+        bookingSeq: 5,
+      });
+    });
+    await assertSucceeds(updateDoc(roomRef('admin'), { capacity: 10 }));
+  });
+});
+
+describe('server-only collections', () => {
+  it("keeps display keys and rate limits out of every client's reach", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const admin = context.firestore();
+      await setDoc(doc(admin, 'roomKeys', 'hash'), { officeId: OFFICE_ID, roomId: 'boardroom' });
+      await setDoc(doc(admin, 'rateLimits', 'hash'), { count: 1 });
+    });
+    for (const path of ['roomKeys', 'rateLimits']) {
+      await assertFails(getDoc(doc(db('owner'), path, 'hash')));
+      await assertFails(getDocs(collection(db('owner'), path)));
+      await assertFails(setDoc(doc(db('owner'), path, 'mine'), { officeId: OFFICE_ID }));
+    }
   });
 });
 

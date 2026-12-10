@@ -12,6 +12,9 @@ export const roomsEnabled = () => inject(FEATURES).rooms;
 export const loadRoomsPage = () =>
   import('./features/rooms/rooms-page/rooms-page').then((m) => m.RoomsPage);
 
+export const loadWalkUpPage = () =>
+  import('./features/rooms/walk-up-page/walk-up-page').then((m) => m.WalkUpPage);
+
 // `boardId` binds straight to BoardStore via ActivatedRoute (see board.store.ts),
 // replacing the source app's hand-rolled useBoardIdFromUrl.
 export const routes: Routes = [
@@ -23,6 +26,8 @@ export const routes: Routes = [
   { path: 'rooms', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
   { path: 'rooms/:officeId', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
   { path: 'rooms/:officeId/:roomId', canMatch: [roomsEnabled], loadComponent: loadRoomsPage },
+  // The page behind a room's QR code. Public: see core/config/public-paths.ts.
+  { path: 'r/:officeId/:roomId', canMatch: [roomsEnabled], loadComponent: loadWalkUpPage },
   // OAuth consent screen for AI apps connecting through the MCP server.
   { path: 'connect', component: ConnectPage },
 ];

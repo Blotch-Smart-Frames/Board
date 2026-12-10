@@ -1,11 +1,15 @@
-import { Component, effect, inject } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { DOCUMENT } from '@angular/common';
+import { Component, computed, effect, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { HlmToaster } from '@spartan-ng/helm/sonner';
 import { toast } from '@spartan-ng/brain/sonner';
 import { AuthStore } from './core/auth/auth.store';
 import { ThemeService } from './core/theme/theme.service';
 import { VersionCheckService } from './core/version/version-check.service';
+import { isPublicPath } from './core/config/public-paths';
 import { MainNav } from './layout/main-nav/main-nav';
 import { SignInPage } from './layout/sign-in-page/sign-in-page';
 
@@ -21,6 +25,17 @@ export class App {
   private readonly themeService = inject(ThemeService);
   private readonly versionCheck = inject(VersionCheckService);
   private notifiedNewVersion = false;
+
+  /** The current path; before the first navigation ends, the one the page loaded at. */
+  private readonly path = toSignal(
+    inject(Router).events.pipe(
+      filter((event) => event instanceof NavigationEnd),
+      map((event) => event.urlAfterRedirects),
+    ),
+    { initialValue: inject(DOCUMENT).location.pathname },
+  );
+  /** Pages like a room's walk-up page work without signing in and without the app's navigation. */
+  protected readonly isPublicRoute = computed(() => isPublicPath(this.path()));
 
   constructor() {
     // Fire a persistent update toast once a new deployment is detected. The

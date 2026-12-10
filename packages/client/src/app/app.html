@@ -1,4 +1,8 @@
-@if (!authStore.isAuthReady()) {
+@if (isPublicRoute()) {
+  <main class="min-h-dvh">
+    <router-outlet />
+  </main>
+} @else if (!authStore.isAuthReady()) {
   <div class="flex h-dvh items-center justify-center">
     <hlm-spinner />
   </div>

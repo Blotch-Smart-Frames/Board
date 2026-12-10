@@ -23,8 +23,9 @@ export class RoomsBookingService {
 }
 
 /**
- * The server's message for a booking it refused (a clash, a time in the
- * past…), which is written for people; a generic one for anything else.
+ * The server's message for a room action it refused (a clash, a time in the
+ * past, an expired door link…), which is written for people; a generic one
+ * for anything else.
  */
 export function bookingErrorMessage(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
@@ -34,6 +35,7 @@ export function bookingErrorMessage(error: unknown): string {
     'functions/failed-precondition',
     'functions/permission-denied',
     'functions/not-found',
+    'functions/resource-exhausted',
   ];
   return typeof code === 'string' && readable.includes(code) && typeof message === 'string'
     ? message

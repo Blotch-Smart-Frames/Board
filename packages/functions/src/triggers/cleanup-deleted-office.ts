@@ -6,6 +6,7 @@ import {
 } from "firebase-functions/v2/firestore";
 import type { Firestore } from "firebase-admin/firestore";
 import { getDb } from "../firebase";
+import { deleteDisplayKeys } from "../rooms/display-keys";
 
 export type CleanupOfficeDeps = {
   db: Firestore;
@@ -26,6 +27,8 @@ export async function runCleanupDeletedOffice(
 
   logger.info("Office cleanup started", { officeId });
   await db.recursiveDelete(db.collection("offices").doc(officeId));
+  // Display keys sit outside the office, keyed by their hash.
+  await deleteDisplayKeys(db, { officeId });
   logger.info("Office cleanup finished", { officeId });
 }
 

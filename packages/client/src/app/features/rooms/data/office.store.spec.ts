@@ -8,6 +8,11 @@ import { AuthStore } from '../../../core/auth/auth.store';
 import { OfficeService } from '../../../core/services/office.service';
 import { RoomsBookingService } from '../../../core/services/rooms-booking.service';
 import { UserService } from '../../../core/services/user.service';
+import {
+  DEFAULT_ROOM_CHECK_IN,
+  DEFAULT_ROOM_PRIVACY,
+  DEFAULT_ROOM_WALK_UP,
+} from '../../../shared/types/board';
 import { CLOCK_TICK_MS, OfficeStore } from './office.store';
 
 vi.mock('firebase/firestore', () => ({
@@ -291,7 +296,15 @@ describe('OfficeStore', () => {
 
   it('adds rooms at the end of the list', async () => {
     const store = setUp();
-    const input = { name: 'Focus', capacity: 2, floor: null, amenities: [] };
+    const input = {
+      name: 'Focus',
+      capacity: 2,
+      floor: null,
+      amenities: [],
+      privacy: DEFAULT_ROOM_PRIVACY,
+      checkIn: DEFAULT_ROOM_CHECK_IN,
+      walkUp: DEFAULT_ROOM_WALK_UP,
+    };
 
     await store.createRoom(input);
     expect(officeService.createRoom).toHaveBeenLastCalledWith('hq', input, 'a0');
