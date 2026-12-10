@@ -161,6 +161,43 @@ describe('RoomDoorDialog', () => {
       expect(screen.getByRole('button', { name: 'Hold to replace' })).toBeEnabled();
     });
 
+    it('hides a QR code that was replaced elsewhere, as it no longer works', async () => {
+      const user = userEvent.setup();
+      const view = await open();
+      await user.click(screen.getByRole('button', { name: 'Show QR code' }));
+      expect(await screen.findByRole('img')).toBeInTheDocument();
+
+      // Another admin replaced the room's QR code.
+      view.fixture.componentRef.setInput('room', { ...room(), doorTokenVersion: 1 });
+      await view.fixture.whenStable();
+
+      expect(screen.queryByRole('img')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show QR code' }));
+      expect(await screen.findByRole('img')).toBeInTheDocument();
+      expect(view.admin.getDoorLink).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps showing the QR code it replaced once the room catches up', async () => {
+      const user = userEvent.setup();
+      const view = await open();
+      await user.click(screen.getByRole('button', { name: 'Show QR code' }));
+      confirm(await screen.findByRole('button', { name: 'Hold to replace' }));
+      await waitFor(() =>
+        expect(screen.getByRole('link', { name: 'Open the page' })).toHaveAttribute(
+          'href',
+          'https://board.test/r/hq/boardroom?t=p2',
+        ),
+      );
+
+      view.fixture.componentRef.setInput('room', { ...room(), doorTokenVersion: 1 });
+      await view.fixture.whenStable();
+
+      expect(screen.getByRole('link', { name: 'Open the page' })).toHaveAttribute(
+        'href',
+        'https://board.test/r/hq/boardroom?t=p2',
+      );
+    });
+
     it("lets you try again when the link can't be loaded", async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       const user = userEvent.setup();

@@ -204,7 +204,17 @@ export class RoomDoorDialog {
    */
   protected readonly creating = computed(() => this.keyForm().submitting());
   protected readonly busyKeyIds = signal<ReadonlySet<string>>(new Set());
-  protected readonly doorLink = signal<string | null>(null);
+  /** The door link on show, and the room's door-token version it was made for. */
+  private readonly shownLink = signal<{ url: string; version: number } | null>(null);
+  private readonly doorTokenVersion = computed(() => this.room()?.doorTokenVersion ?? 0);
+  /**
+   * Replacing the room's QR code, from another admin's dialog say, retires this
+   * link, so it's hidden once the room's version passes the one it was made for.
+   */
+  protected readonly doorLink = computed(() => {
+    const link = this.shownLink();
+    return link && link.version >= this.doorTokenVersion() ? link.url : null;
+  });
   protected readonly loadingLink = signal(false);
   protected readonly rotating = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -231,7 +241,7 @@ export class RoomDoorDialog {
     this.newKey.set(null);
     this.copied.set(false);
     this.busyKeyIds.set(new Set());
-    this.doorLink.set(null);
+    this.shownLink.set(null);
     this.loadingLink.set(false);
     this.rotating.set(false);
     this.error.set(null);
@@ -297,10 +307,11 @@ export class RoomDoorDialog {
 
   protected async showQrCode(): Promise<void> {
     this.loadingLink.set(true);
+    const version = this.doorTokenVersion();
     await this.run(async (current) => {
       try {
         const url = await this.admin.getDoorLink(this.roomRef());
-        if (current()) this.doorLink.set(url);
+        if (current()) this.shownLink.set({ url, version });
       } finally {
         if (current()) this.loadingLink.set(false);
       }
@@ -309,10 +320,12 @@ export class RoomDoorDialog {
 
   protected async rotate(): Promise<void> {
     this.rotating.set(true);
+    // Replacing bumps the room's version, and the new link is made for that one.
+    const version = this.doorTokenVersion() + 1;
     await this.run(async (current) => {
       try {
         const url = await this.admin.rotateDoorLinks(this.roomRef());
-        if (current()) this.doorLink.set(url);
+        if (current()) this.shownLink.set({ url, version });
       } finally {
         if (current()) this.rotating.set(false);
       }
