@@ -104,7 +104,26 @@ describe('BookingDialog', () => {
 
       expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
       expect(screen.getByLabelText('Date')).toHaveValue('2026-10-14');
-      expect(screen.getByRole('button', { name: 'Book' })).toBeEnabled();
+      expect(await screen.findByRole('button', { name: 'Book' })).toBeEnabled();
+    });
+
+    it('holds Book until the earlier booking finishes, then books the new draft', async () => {
+      const user = userEvent.setup();
+      let finish!: () => void;
+      const view = await reopenDuringSave(new Promise<void>((resolve) => (finish = resolve)));
+
+      // A second booking can't start while the first is still being made.
+      expect(screen.getByRole('button', { name: 'Loading' })).toBeDisabled();
+
+      finish();
+      await view.fixture.whenStable();
+      await user.click(await screen.findByRole('button', { name: 'Book' }));
+
+      expect(view.saveHandler).toHaveBeenLastCalledWith({
+        title: '',
+        start: Date.UTC(2026, 9, 14, 8, 0),
+        end: Date.UTC(2026, 9, 14, 8, 30),
+      });
     });
 
     it("doesn't show the earlier booking's error in the new draft", async () => {
@@ -114,8 +133,8 @@ describe('BookingDialog', () => {
       fail({ code: 'functions/failed-precondition', message: 'Already booked.' });
       await view.fixture.whenStable();
 
+      expect(await screen.findByRole('button', { name: 'Book' })).toBeEnabled();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Book' })).toBeEnabled();
     });
   });
 

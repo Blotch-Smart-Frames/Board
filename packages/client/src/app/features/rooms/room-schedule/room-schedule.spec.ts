@@ -235,6 +235,52 @@ describe('RoomSchedule', () => {
     expect(screen.getByRole('button', { name: 'End now' })).toBeEnabled();
   });
 
+  it('keeps each booking busy until its own change finishes', async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    const finish: Record<string, () => void> = {};
+    store.extendBooking.mockImplementation(
+      (id: string) => new Promise((resolve) => (finish[id] = () => resolve(id))),
+    );
+    await setUp(store, [booking('a', -10, 20), booking('b', 30, 60)]);
+    const extend = (title: string) =>
+      within(bookingItem(title)).getByRole('button', { name: 'Extend 15 min' });
+
+    await user.click(extend('Meeting a'));
+    await user.click(extend('Meeting b'));
+    expect(extend('Meeting a')).toBeDisabled();
+    expect(extend('Meeting b')).toBeDisabled();
+
+    finish['a']!();
+    await waitFor(() => expect(extend('Meeting a')).toBeEnabled());
+    expect(extend('Meeting b')).toBeDisabled();
+
+    finish['b']!();
+    await waitFor(() => expect(extend('Meeting b')).toBeEnabled());
+  });
+
+  it('stays on a day picked while a booking was being made', async () => {
+    const user = userEvent.setup();
+    const store = makeStore();
+    let finish!: () => void;
+    store.bookRoom.mockReturnValue(new Promise((resolve) => (finish = () => resolve('new'))));
+    await setUp(store, []);
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    const date = await screen.findByLabelText('Date');
+    await user.clear(date);
+    await user.type(date, '2026-10-15');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Previous day' }));
+
+    finish();
+    await waitFor(() => expect(store.bookRoom).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(screen.getByRole('heading', { name: 'Monday, October 12' })).toBeInTheDocument();
+  });
+
   it('books the room and shows the day it was booked for', async () => {
     const user = userEvent.setup();
     const { store } = await setUp(makeStore(), []);

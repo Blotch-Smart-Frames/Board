@@ -1,4 +1,5 @@
 import {
+  addDays,
   dayKeyBounds,
   roomStateAt,
   zonedParts,
@@ -97,10 +98,13 @@ const hhmm = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(minute
 
 /** Latest start the form suggests, so a 30-minute default still ends the same day. */
 const LAST_SUGGESTED_START = 23 * 60 + 15;
+const MORNING = 9 * 60;
 
 /**
  * A half-hour slot to start the booking form with: from the next quarter hour
- * when booking today, or 9:00 AM on another day.
+ * when booking today, or 9:00 AM on another day. Late at night, when that half
+ * hour would run past midnight, it's 9:00 AM the next day rather than a time
+ * that has already gone.
  */
 export function suggestedSlot(
   dayKey: string,
@@ -108,10 +112,13 @@ export function suggestedSlot(
   now: number,
   timeZone: string,
 ): BookingSlotDraft {
-  let start = 9 * 60;
+  let date = dayKey;
+  let start = MORNING;
   if (dayKey === today) {
     const { hour, minute } = zonedParts(timeZone, now);
-    start = Math.min(Math.ceil((hour * 60 + minute) / 15) * 15, LAST_SUGGESTED_START);
+    const next = Math.ceil((hour * 60 + minute) / 15) * 15;
+    if (next <= LAST_SUGGESTED_START) start = next;
+    else date = addDays(dayKey, 1);
   }
-  return { date: dayKey, start: hhmm(start), end: hhmm(start + 30) };
+  return { date, start: hhmm(start), end: hhmm(start + 30) };
 }
