@@ -120,6 +120,41 @@ describe('ActionItemsDialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it("keeps the list picked while the board's lists change, until it goes", async () => {
+    const user = userEvent.setup();
+    const { open, saveHandler } = await setUp();
+    const dialog = await open(
+      booking({ agenda: { boardId: 'board1', items: [], showOnDisplay: false } }),
+    );
+    emitLists('board1', BOARD1_LISTS);
+    await user.selectOptions(await within(dialog).findByLabelText('List'), 'doing');
+
+    // Someone renames, moves and adds lists while the dialog is open.
+    emitLists('board1', [
+      list('todo', 'Next up', 'a1'),
+      list('review', 'Review', 'a2'),
+      list('doing', 'In progress', 'a3'),
+    ]);
+    await waitFor(() =>
+      expect(within(dialog).getByRole('option', { name: 'In progress' })).toBeInTheDocument(),
+    );
+    expect(within(dialog).getByLabelText('List')).toHaveValue('doing');
+
+    // The picked list is deleted: back to the first one that isn't an archive.
+    emitLists('board1', [list('review', 'Review', 'a2'), list('todo', 'Next up', 'a1')]);
+    await waitFor(() =>
+      expect(within(dialog).queryByRole('option', { name: 'In progress' })).not.toBeInTheDocument(),
+    );
+    expect(within(dialog).getByLabelText('List')).toHaveValue('todo');
+    await user.type(within(dialog).getByLabelText('Action items'), 'Send the notes');
+    await user.click(within(dialog).getByRole('button', { name: 'Add task' }));
+    expect(saveHandler).toHaveBeenCalledWith('b1', {
+      boardId: 'board1',
+      list: 'todo',
+      titles: ['Send the notes'],
+    });
+  });
+
   it('keeps a meeting to thirty action items', async () => {
     const user = userEvent.setup();
     const { open } = await setUp();

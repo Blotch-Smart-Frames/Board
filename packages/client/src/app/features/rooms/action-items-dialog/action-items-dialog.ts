@@ -140,11 +140,23 @@ export class ActionItemsDialog {
       : undefined,
   );
 
-  /** The board's first list that isn't an archive, until another is picked. */
-  protected readonly listId = linkedSignal<string | null>(() => {
-    const archival = this.boards().find((board) => board.id === this.boardId())?.archivalListIds;
-    const lists = this.lists() ?? [];
-    return (lists.find((list) => !archival?.includes(list.id)) ?? lists[0])?.id ?? null;
+  /**
+   * The list picked, or else the board's first list that isn't an archive. A
+   * pick holds while its list is still on the board, so lists being renamed,
+   * moved or added meanwhile don't send the tasks somewhere else.
+   */
+  protected readonly listId = linkedSignal<
+    { lists: List[]; archival: string[] | undefined },
+    string | null
+  >({
+    source: () => ({
+      lists: this.lists() ?? [],
+      archival: this.boards().find((board) => board.id === this.boardId())?.archivalListIds,
+    }),
+    computation: ({ lists, archival }, previous) => {
+      if (lists.some((list) => list.id === previous?.value)) return previous!.value;
+      return (lists.find((list) => !archival?.includes(list.id)) ?? lists[0])?.id ?? null;
+    },
   });
 
   protected readonly titles = computed(() =>
