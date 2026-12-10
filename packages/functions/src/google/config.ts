@@ -3,10 +3,16 @@ import { defineSecret, defineString } from "firebase-functions/params";
 /**
  * The OAuth client rooms connect Google accounts with. Its authorized
  * redirect URIs must include `<APP_URL>/api/google/oauth/callback`. Empty
- * leaves Google Calendar switched off, so deploying doesn't depend on it.
+ * leaves Google Calendar switched off.
+ *
+ * The default is Board's own "Board room calendars" client in the
+ * board-by-blotch project, like APP_URL's default. It is set in code rather
+ * than in a `.env` file because the functions deploy from `dist`, which the
+ * build empties. A client ID isn't secret: Google shows it to everyone who
+ * connects. Deploying somewhere else needs its own client, or empty.
  */
 export const GOOGLE_OAUTH_CLIENT_ID = defineString("GOOGLE_OAUTH_CLIENT_ID", {
-  default: "",
+  default: "162024077116-n70gt9045o7eb36ie03ru9uj3l0od1hl.apps.googleusercontent.com",
   description: "OAuth client ID for connecting Google Calendar to offices. Empty turns it off.",
 });
 
