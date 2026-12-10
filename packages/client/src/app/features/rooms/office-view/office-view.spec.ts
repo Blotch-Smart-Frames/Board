@@ -397,6 +397,29 @@ describe('OfficeView', () => {
       expect(shown()).toEqual(['Boardroom', 'Focus']);
     });
 
+    it('drops a picked facility once no room has it, keeping Free now', async () => {
+      const user = userEvent.setup();
+      const store = await filtered();
+
+      await user.click(screen.getByRole('button', { name: 'Zoom Room' }));
+      await user.click(screen.getByRole('button', { name: 'Free now' }));
+      expect(shown()).toEqual(['Focus']);
+      // Zoom Room is removed from the office, and so from every room.
+      store.rooms.set(rooms.map((each) => ({ ...each, customFacilities: [] })));
+      await screen.findByRole('heading', { name: 'Boardroom' });
+
+      expect(screen.queryByRole('button', { name: 'Zoom Room' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Free now' })).toHaveAttribute('data-state', 'on');
+      expect(shown()).toEqual(['Boardroom', 'Focus']);
+
+      // The next pick forgets it, so it isn't picked if a room gets it again.
+      await user.click(screen.getByRole('button', { name: 'Free now' }));
+      store.rooms.set(rooms);
+      const zoom = await screen.findByRole('button', { name: 'Zoom Room' });
+      expect(zoom).toHaveAttribute('data-state', 'off');
+      expect(shown()).toEqual(['Boardroom', 'Huddle', 'Focus']);
+    });
+
     it('says when no room matches, and clears the filters', async () => {
       const user = userEvent.setup();
       const store = await filtered();

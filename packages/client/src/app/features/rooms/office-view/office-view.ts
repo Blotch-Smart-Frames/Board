@@ -195,7 +195,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
             spacing="2"
             class="mt-6 w-full flex-wrap"
             aria-label="Filter rooms"
-            [value]="filters()"
+            [value]="pickedFilters(rooms)"
             (valueChange)="setFilters($event)"
           >
             <button
@@ -353,8 +353,19 @@ export class OfficeView {
   }
 
   protected readonly freeNow = FREE_NOW;
-  /** The picked filters: {@link FREE_NOW} and facility keys. A room must match them all. */
+  /** The picked filters: {@link FREE_NOW} and facility keys. */
   protected readonly filters = signal<string[]>([]);
+
+  /**
+   * The picked filters that still apply to `rooms`: {@link FREE_NOW}, and the
+   * facilities on offer. A facility no room has any more, such as one just
+   * removed, no longer counts, so no hidden filter empties the list. A room
+   * must match them all.
+   */
+  protected pickedFilters(rooms: Room[]): string[] {
+    const offered = new Set(this.filterOptions(rooms).map(({ key }) => key));
+    return this.filters().filter((filter) => filter === FREE_NOW || offered.has(filter));
+  }
 
   /** Facilities worth filtering by: the ones at least one of `rooms` has. */
   protected filterOptions(rooms: Room[]): FacilityOption[] {
@@ -364,7 +375,7 @@ export class OfficeView {
 
   /** The `rooms` that match every picked filter. */
   protected visibleRooms(rooms: Room[]): Room[] {
-    const filters = this.filters();
+    const filters = this.pickedFilters(rooms);
     const statuses = this.store.roomStatuses();
     return rooms.filter((room) => {
       const keys = facilityKeys(room);
