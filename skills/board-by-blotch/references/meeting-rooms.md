@@ -42,7 +42,7 @@ When a room needs check-in, someone checks in to each meeting in the app or from
 An office admin connects a Google account to the office in the app, and links each room to a calendar that account can see, such as a Google Workspace room resource.
 
 - Meetings booked in Board go onto the room's calendar when the account can make changes to it. A calendar the account can only read (shown as "read only" when linking it) still brings its events into Board, but Board doesn't add meetings to it.
-- Events added to the calendar in Google appear in Board within moments, and Board checks the whole calendar again every half hour.
+- Board keeps the calendar from yesterday to 30 days ahead: events added there in Google appear in Board within moments, and Board checks those days again every half hour. An event further ahead comes in once it's within 30 days.
 - Meetings that came from Google are changed and cancelled in Google Calendar, not in Board.
 - A private Google event shows in Board as busy, without its title.
 
