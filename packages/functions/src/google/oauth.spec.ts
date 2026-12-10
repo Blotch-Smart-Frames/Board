@@ -9,7 +9,7 @@ vi.mock("firebase-functions/v2", () => ({
 import { logger } from "firebase-functions/v2";
 import { hashSecret } from "../oauth/store";
 import { RoomsError } from "../rooms/errors";
-import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { FakeQuery, Timestamp, createFakeFirestore } from "../testing/fake-firestore";
 import { CALENDAR_API } from "./calendar-client";
 import {
   GOOGLE_AUTH_URL,
@@ -312,6 +312,22 @@ describe("completeGoogleConnect", () => {
     seedConnection("o2", "shared@example.com", "rt-other");
     await connect();
     expect(google.revoked).toEqual(["rt-old"]);
+  });
+});
+
+describe("completeGoogleConnect, once connected", () => {
+  it("reports the account connected even if giving back the one it replaced fails", async () => {
+    seedConnection("o1", "old@example.com", "rt-old");
+    vi.spyOn(FakeQuery.prototype, "get").mockRejectedValueOnce(new Error("unavailable"));
+
+    await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "connected" });
+    expect(db.read("offices/o1")?.["google"]).toMatchObject({ email: "rooms@example.com", status: "connected" });
+    // Not knowing whether another office uses the old account, it's left alone.
+    expect(google.revoked).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith("Couldn't check whether a Google account is still in use", {
+      officeId: "o1",
+      error: new Error("unavailable"),
+    });
   });
 });
 

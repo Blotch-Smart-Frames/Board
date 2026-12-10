@@ -188,9 +188,19 @@ async function accountInUse(db: Firestore, email: string): Promise<boolean> {
   return !sharing.empty;
 }
 
-/** Revokes a connection's access, unless another office is connected to the same Google account. */
+/**
+ * Revokes a connection's access, unless another office is connected to the
+ * same Google account. Runs once the connection is already gone or replaced,
+ * so it only logs what goes wrong: revoking is a courtesy to the account,
+ * since Board no longer holds the token.
+ */
 async function revokeUnlessShared(deps: RevokeDeps, connection: GoogleConnectionDoc): Promise<void> {
-  if (await accountInUse(deps.db, connection.email)) return;
+  try {
+    if (await accountInUse(deps.db, connection.email)) return;
+  } catch (error) {
+    logger.warn("Couldn't check whether a Google account is still in use", { officeId: connection.officeId, error });
+    return;
+  }
   let token: string;
   try {
     token = decryptToken(connection.refreshToken, deps.tokenKey, tokenContext(connection.officeId));
