@@ -51,7 +51,7 @@ type RoomDisplayPayload = {
   timeline: {
     from: number;
     status: "free" | "busy" | "check-in";
-    until: number | null; // When the status next changes for good.
+    until: number | null; // Depends on `status`: see below.
     current: number | null; // Index into `bookings` of the meeting on now.
     next: number | null; // Index into `bookings` of the next meeting.
   }[];
@@ -62,7 +62,10 @@ type RoomDisplayPayload = {
 
 Times are milliseconds since 1970 (UTC); show them in `room.timeZone`.
 
-- **Status:** use the last `timeline` entry whose `from` is at or before the time the screen will be seen. `timeline` already merges back-to-back meetings, so `until` is when the room really becomes free.
+- **Status:** use the last `timeline` entry whose `from` is at or before the time the screen will be seen. What its `until` means depends on `status`:
+  - `free`: when the next meeting starts, or `null` when nothing else is booked in the window.
+  - `busy`: when the room is free again. Back-to-back meetings are merged, so it's the end of the last one in the run.
+  - `check-in`: the check-in deadline. If nobody checks in by then, Board gives the room back.
 - **Privacy is already applied.** Show what comes back, and don't ask for more.
 - **The QR code:** draw `actionUrl` as it is. It changes every day, so a photo of an old code stops working; fetch it fresh rather than printing it. Never put the display key in a URL or a QR code.
 - **Polling:** fetch again after `refreshAfterSeconds`. Send the last `ETag` in `If-None-Match` to get a `304 Not Modified` when nothing changed. Keep to well under 60 requests a minute per key.
