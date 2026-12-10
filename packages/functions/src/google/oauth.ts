@@ -264,9 +264,7 @@ export async function completeGoogleConnect(
 
   const at = Timestamp.fromMillis(now);
   const ref = connectionRef(deps.db, officeId);
-  const previous = (await ref.get()).data() as GoogleConnectionDoc | undefined;
-  const batch = deps.db.batch();
-  batch.set(ref, {
+  const connection: GoogleConnectionDoc = {
     officeId,
     email,
     refreshToken: encryptToken(tokens.refresh_token, deps.config.tokenKey, tokenContext(officeId)),
@@ -274,11 +272,17 @@ export async function completeGoogleConnect(
     connectedBy: stored.uid,
     connectedAt: at,
     updatedAt: at,
-  } satisfies GoogleConnectionDoc);
-  batch.update(officeRef(deps.db, officeId), {
-    google: { email, status: "connected", connectedBy: stored.uid, connectedAt: at } satisfies OfficeGoogleConnection,
+  };
+  // Read with the write, so of two sign-ins finishing together, the second
+  // sees (and gives back) the account the first connected.
+  const previous = await deps.db.runTransaction(async (tx) => {
+    const replaced = (await tx.get(ref)).data() as GoogleConnectionDoc | undefined;
+    tx.set(ref, connection);
+    tx.update(officeRef(deps.db, officeId), {
+      google: { email, status: "connected", connectedBy: stored.uid, connectedAt: at } satisfies OfficeGoogleConnection,
+    });
+    return replaced;
   });
-  await batch.commit();
   // Connecting the same account again reuses its grant, so only another account's is revoked.
   if (previous && previous.email !== email) {
     await revokeUnlessShared({ ...deps, tokenKey: deps.config.tokenKey }, previous);
