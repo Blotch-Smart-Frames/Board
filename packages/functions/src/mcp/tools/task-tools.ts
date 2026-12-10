@@ -9,7 +9,9 @@ import {
   LIST_FULL_MESSAGE,
   MAX_TASKS_PER_LIST,
   ToolError,
+  activeCount,
   boardDoc,
+  createTasksInList,
   defaultList,
   isArchivalList,
   loadBoardContext,
@@ -71,11 +73,6 @@ function summary(board: BoardContext, task: Task, now: number) {
   return summarizeTask(task, fmt);
 }
 
-/** Active tasks a list already holds, ignoring `exceptTaskId`. */
-function activeCount(tasks: Task[], exceptTaskId?: string): number {
-  return tasks.filter((task) => !task.archive && task.id !== exceptTaskId).length;
-}
-
 export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
   const { db, uid } = ctx;
 
@@ -84,11 +81,11 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Create a task",
       description:
-        "Create a task (ticket) on a board. It goes to the bottom of the given list, or the board's first list. Non-archival lists hold at most 20 active tasks.",
+        "Create a task (ticket) on a board. It goes to the bottom of the given list, or the board's first list that isn't an archive. Non-archival lists hold at most 20 active tasks.",
       inputSchema: z.object({
         boardId: boardIdField,
         title: titleField.describe("Task title."),
-        list: listRefField.optional().describe("List name or id. Defaults to the first list."),
+        list: listRefField.optional().describe("List name or id. Defaults to the first list that isn't an archive."),
         description: descriptionField.optional(),
         assignees: memberRefsField.optional(),
         labels: labelRefsField.optional(),
@@ -102,46 +99,29 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
       runTool("create_task", async () => {
         const board = await loadBoardContext(db, uid, args.boardId);
         const list = args.list ? resolveList(board.lists, args.list) : defaultList(board);
-        const archival = isArchivalList(board.board, list.id);
-        const listTasks = await loadListTasks(db, args.boardId, list.id);
-        if (!archival && activeCount(listTasks) >= MAX_TASKS_PER_LIST) {
-          throw new ToolError(LIST_FULL_MESSAGE(list.title));
-        }
         const assignees = resolveMembers(board.members, args.assignees ?? [], uid);
         const labels = resolveLabels(board.labels, args.labels ?? []);
         const startDate = args.startDate ? parseDateArg(args.startDate, "startDate") : null;
         const dueDate = args.dueDate ? parseDateArg(args.dueDate, "dueDate") : null;
 
-        const ref = boardDoc(db, args.boardId).collection("tasks").doc();
-        const fields = {
-          listId: list.id,
-          title: args.title,
-          description: args.description ? textToHtml(args.description) : "",
-          order: getOrderAtEnd(listTasks),
-          startDate: startDate ? Timestamp.fromDate(startDate) : null,
-          dueDate: dueDate ? Timestamp.fromDate(dueDate) : null,
-          calendarEventId: null,
-          calendarSyncEnabled: false,
-          // Every task carries `archive` so the board's `archive == false`
-          // query finds it; one created straight into an archive is archived.
-          archive: archival,
-          createdBy: uid,
-          assignedTo: [...new Set(assignees.map((member) => member.id))],
-          labelIds: [...new Set(labels.map((label) => label.id))],
-          color: args.color?.toUpperCase() ?? null,
-          attachments: [],
-          commentCount: 0,
-        };
-        await ref.set({
-          ...fields,
-          archivedAt: archival ? FieldValue.serverTimestamp() : null,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
+        const [created] = await createTasksInList(db, {
+          board: board.board,
+          list,
+          uid,
+          tasks: [
+            {
+              title: args.title,
+              description: args.description ? textToHtml(args.description) : "",
+              assignedTo: assignees.map((member) => member.id),
+              labelIds: labels.map((label) => label.id),
+              startDate,
+              dueDate,
+              color: args.color?.toUpperCase() ?? null,
+            },
+          ],
         });
-
-        const created = { id: ref.id, ...fields } as unknown as Task;
         return {
-          task: summary(board, created, ctx.now()),
+          task: summary(board, created!, ctx.now()),
           boardId: args.boardId,
           url: boardUrl(ctx.appUrl, args.boardId),
         };
@@ -405,7 +385,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         targetBoardId: z.string().min(1).describe("The board to move the task to."),
         targetList: listRefField
           .optional()
-          .describe("List on the target board. Defaults to its first list."),
+          .describe("List on the target board. Defaults to its first list that isn't an archive."),
       }),
       annotations: WRITE,
     },

@@ -1,6 +1,6 @@
-import type { Firestore } from "firebase-admin/firestore";
+import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import type { Board, Label, List, Sprint, Task, User } from "@blotch/model";
-import { compareOrder } from "../util/ordering";
+import { compareOrder, getOrderAtEnd } from "../util/ordering";
 
 /**
  * Most active tasks a non-archival list may hold. Mirrors the client's
@@ -10,6 +10,9 @@ export const MAX_TASKS_PER_LIST = 20;
 
 export const LIST_FULL_MESSAGE = (title: string) =>
   `The list "${title}" is full (max ${MAX_TASKS_PER_LIST} active tasks). Finish, archive or move some tasks first.`;
+
+const LIST_ROOM_MESSAGE = (title: string, room: number) =>
+  `The list "${title}" only has room for ${room} more ${room === 1 ? "task" : "tasks"} (max ${MAX_TASKS_PER_LIST} active tasks). Add fewer, or finish, archive or move some tasks first.`;
 
 /**
  * An error whose message is safe and useful to show the model, which can
@@ -137,6 +140,10 @@ export async function loadBoardContext(
   return loadBoardParts(db, await requireBoard(db, uid, boardId));
 }
 
+export function loadLists(db: Firestore, boardId: string): Promise<List[]> {
+  return loadOrdered<List>(db, boardId, "lists");
+}
+
 /** All tasks in one list, archived or not (order keys span both). */
 export async function loadListTasks(
   db: Firestore,
@@ -159,6 +166,77 @@ export function defaultList(ctx: BoardContext): List {
     );
   }
   return list;
+}
+
+/** Active tasks a list already holds, ignoring `exceptTaskId`. */
+export function activeCount(tasks: Task[], exceptTaskId?: string): number {
+  return tasks.filter((task) => !task.archive && task.id !== exceptTaskId).length;
+}
+
+/** A task to create, already checked against the board. */
+export type NewTask = {
+  title: string;
+  /** HTML, as the task editor stores it. */
+  description: string;
+  assignedTo: string[];
+  labelIds: string[];
+  startDate: Date | null;
+  dueDate: Date | null;
+  color: string | null;
+};
+
+/**
+ * Adds tasks to the bottom of a list, in the order given, as `uid`, once the
+ * caller has checked `uid` can edit the board. A list that isn't archival must
+ * have room for all of them. Tasks created straight into an archival list are
+ * archived. Resolves with the tasks as written, without their timestamps.
+ */
+export async function createTasksInList(
+  db: Firestore,
+  { board, list, uid, tasks }: { board: Board; list: List; uid: string; tasks: NewTask[] },
+): Promise<Task[]> {
+  const archival = isArchivalList(board, list.id);
+  const listTasks = await loadListTasks(db, board.id, list.id);
+  const room = MAX_TASKS_PER_LIST - activeCount(listTasks);
+  if (!archival && tasks.length > room) {
+    throw new ToolError(room > 0 ? LIST_ROOM_MESSAGE(list.title, room) : LIST_FULL_MESSAGE(list.title));
+  }
+
+  const placed: { order?: string }[] = [...listTasks];
+  const batch = db.batch();
+  const created = tasks.map((task) => {
+    const ref = boardDoc(db, board.id).collection("tasks").doc();
+    const order = getOrderAtEnd(placed);
+    placed.push({ order });
+    const fields = {
+      listId: list.id,
+      title: task.title,
+      description: task.description,
+      order,
+      startDate: task.startDate ? Timestamp.fromDate(task.startDate) : null,
+      dueDate: task.dueDate ? Timestamp.fromDate(task.dueDate) : null,
+      calendarEventId: null,
+      calendarSyncEnabled: false,
+      // Every task carries `archive` so the board's `archive == false`
+      // query finds it; one created straight into an archive is archived.
+      archive: archival,
+      createdBy: uid,
+      assignedTo: [...new Set(task.assignedTo)],
+      labelIds: [...new Set(task.labelIds)],
+      color: task.color,
+      attachments: [],
+      commentCount: 0,
+    };
+    batch.set(ref, {
+      ...fields,
+      archivedAt: archival ? FieldValue.serverTimestamp() : null,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return { id: ref.id, ...fields } as unknown as Task;
+  });
+  await batch.commit();
+  return created;
 }
 
 export function loadSprints(db: Firestore, boardId: string): Promise<Sprint[]> {

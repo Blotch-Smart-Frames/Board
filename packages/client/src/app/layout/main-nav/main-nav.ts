@@ -12,7 +12,6 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDropdownMenuImports } from '@spartan-ng/helm/dropdown-menu';
 import { HlmNavigationMenuImports } from '@spartan-ng/helm/navigation-menu';
 import { AuthStore } from '../../core/auth/auth.store';
-import { FEATURES } from '../../core/config/features';
 import { UserAvatar } from '../../shared/components/user-avatar/user-avatar';
 import { ThemeToggle } from '../theme-toggle/theme-toggle';
 
@@ -40,6 +39,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="bg-background flex items-center gap-4 border-b px-4 py-2">
+      <!-- On a phone the tabs show only their icons, so all four fit beside the account menu. -->
       <nav hlmNavigationMenu>
         <ul hlmNavigationMenuList>
           <li hlmNavigationMenuItem>
@@ -50,7 +50,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               [routerLinkActiveOptions]="{ exact: true }"
             >
               <ng-icon name="lucideLayoutDashboard" />
-              Dashboard
+              <span class="sr-only sm:not-sr-only">Dashboard</span>
             </a>
           </li>
           <li hlmNavigationMenuItem>
@@ -60,7 +60,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               routerLinkActive="bg-accent text-accent-foreground"
             >
               <ng-icon name="lucideCalendarDays" />
-              Agenda
+              <span class="sr-only sm:not-sr-only">Agenda</span>
             </a>
           </li>
           <li hlmNavigationMenuItem>
@@ -70,21 +70,19 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
               routerLinkActive="bg-accent text-accent-foreground"
             >
               <ng-icon name="lucideKanban" />
-              Board
+              <span class="sr-only sm:not-sr-only">Board</span>
             </a>
           </li>
-          @if (features.rooms) {
-            <li hlmNavigationMenuItem>
-              <a
-                hlmNavigationMenuLink
-                routerLink="/rooms"
-                routerLinkActive="bg-accent text-accent-foreground"
-              >
-                <ng-icon name="lucideDoorOpen" />
-                Rooms
-              </a>
-            </li>
-          }
+          <li hlmNavigationMenuItem>
+            <a
+              hlmNavigationMenuLink
+              routerLink="/rooms"
+              routerLinkActive="bg-accent text-accent-foreground"
+            >
+              <ng-icon name="lucideDoorOpen" />
+              <span class="sr-only sm:not-sr-only">Rooms</span>
+            </a>
+          </li>
         </ul>
       </nav>
 
@@ -128,7 +126,6 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
 })
 export class MainNav {
   protected readonly authStore = inject(AuthStore);
-  protected readonly features = inject(FEATURES);
 
   protected readonly isLoggingOut = signal(false);
 

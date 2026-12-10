@@ -74,6 +74,7 @@ describe("tool listing", () => {
     const tools = result?.tools as { name: string; annotations: Record<string, boolean> }[];
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "add_comment",
+      "add_meeting_action_items",
       "assign_task",
       "book_room",
       "cancel_booking",
@@ -95,6 +96,7 @@ describe("tool listing", () => {
       "move_task",
       "move_task_to_board",
       "search_tasks",
+      "set_meeting_agenda",
       "update_comment",
       "update_list",
       "update_task",

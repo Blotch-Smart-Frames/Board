@@ -17,7 +17,8 @@ const INSTRUCTIONS = `Board is a kanban app. Boards have lists (columns, e.g. "T
 Board also books meeting rooms. Rooms belong to offices, which have their own members.
 - list_rooms shows the rooms and whether each is free now; find_free_room finds rooms free for a slot, with enough seats and the equipment needed.
 - Times without an offset are the office's local time (see its timeZone).
-- book_room books as the signed-in user and fails if any of the time is taken. Confirm with the user before cancelling a booking.`;
+- book_room books as the signed-in user and fails if any of the time is taken. Confirm with the user before cancelling a booking.
+- A meeting can have an agenda of tasks from one board (book_room or set_meeting_agenda), and its action items become new tasks with add_meeting_action_items. Everyone in the office can see their titles, so check with the user before putting tasks from a private board on an agenda.`;
 
 /**
  * A fresh MCP server exposing Board to one signed-in user. Built per request

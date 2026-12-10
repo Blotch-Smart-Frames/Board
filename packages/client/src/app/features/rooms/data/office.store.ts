@@ -24,6 +24,8 @@ import {
   dayKeyAt,
   dayKeyBounds,
   officeRoleOf,
+  type ActionItemsInput,
+  type AgendaInput,
   type Booking,
   type RoomSettingsInput,
   type Office,
@@ -251,6 +253,23 @@ export class OfficeStore {
       action: 'checkIn',
       officeId: this.requireOfficeId(),
       bookingId,
+    });
+  }
+
+  /** Sets the Board tasks a meeting is about, or clears them with null. */
+  setAgenda(bookingId: string, agenda: AgendaInput | null): Promise<string> {
+    const officeId = this.requireOfficeId();
+    return this.bookingService.send({ action: 'setAgenda', officeId, bookingId, agenda });
+  }
+
+  /** Adds a meeting's action items to a board as new tasks. */
+  captureActionItems(bookingId: string, items: ActionItemsInput): Promise<string> {
+    const officeId = this.requireOfficeId();
+    return this.bookingService.send({
+      action: 'captureActionItems',
+      officeId,
+      bookingId,
+      ...items,
     });
   }
 

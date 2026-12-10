@@ -84,6 +84,13 @@ function savedToken(key: string): string | null {
           @if (current(); as meeting) {
             <p class="mt-2">{{ describe(meeting) }}</p>
             <p class="text-sm opacity-80">{{ span(meeting) }}</p>
+            @if (meeting.agenda.length > 0) {
+              <ol class="mt-3 list-decimal pl-5 text-sm" aria-label="Agenda">
+                @for (item of meeting.agenda; track $index) {
+                  <li>{{ item }}</li>
+                }
+              </ol>
+            }
           }
         </section>
 

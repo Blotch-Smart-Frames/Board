@@ -23,6 +23,7 @@ const meeting = (id: string, start: number, end: number, extra: Partial<WalkUpBo
     organizer: null,
     checkedIn: false,
     checkInDeadline: null,
+    agenda: [],
     walkUp: false,
     ...extra,
   }) satisfies WalkUpBooking;
@@ -324,6 +325,26 @@ describe('WalkUpPage', () => {
 
       expect(await screen.findByText('Quarterly review · Alice')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Extend 15 minutes' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: 'Agenda' })).not.toBeInTheDocument();
+    });
+
+    it("shows the agenda of the meeting that's on", async () => {
+      const now = meeting('board', -10, 50, {
+        title: 'Quarterly review',
+        organizer: 'Alice',
+        checkedIn: true,
+        agenda: ['Revenue', 'Hiring'],
+      });
+      await setup({
+        statuses: [roomStatus({ status: 'busy', until: at(50), current: 0, bookings: [now] })],
+      });
+
+      const agenda = await screen.findByRole('list', { name: 'Agenda' });
+      expect(
+        within(agenda)
+          .getAllByRole('listitem')
+          .map((item) => item.textContent),
+      ).toEqual(['Revenue', 'Hiring']);
     });
 
     it('lets people check in to a meeting waiting for them', async () => {

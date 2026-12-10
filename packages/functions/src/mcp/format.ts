@@ -45,7 +45,7 @@ export function htmlToText(html: string | null | undefined): string {
     .trim();
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

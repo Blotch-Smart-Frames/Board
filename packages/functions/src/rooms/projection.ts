@@ -13,13 +13,15 @@ const HOUR = 60 * MINUTE;
 
 /** A booking as the room's privacy setting lets a door display or walk-up page show it. */
 export function toPublicBooking(booking: BookingDoc, privacy: RoomPrivacy): PublicBooking {
+  const full = privacy === "full";
   return {
     start: booking.start.toMillis(),
     end: booking.end.toMillis(),
-    title: privacy === "full" && booking.title ? booking.title : null,
+    title: full && booking.title ? booking.title : null,
     organizer: privacy === "busy" ? null : booking.organizer.name,
     checkedIn: booking.checkedInAt !== null,
     checkInDeadline: booking.checkInDeadline?.toMillis() ?? null,
+    agenda: full && booking.agenda?.showOnDisplay ? booking.agenda.items.map((item) => item.title) : [],
   };
 }
 
@@ -122,9 +124,25 @@ export function demoDisplayPayload(appUrl: string, now: number): RoomDisplayPayl
   const base = Math.floor(now / (30 * MINUTE)) * 30 * MINUTE;
   const at = (minutes: number) => base + minutes * MINUTE;
   const bookings: PublicBooking[] = [
-    { start: at(-30), end: at(30), title: "Design review", organizer: "Alex Kim", checkedIn: true, checkInDeadline: null },
-    { start: at(60), end: at(90), title: "1:1", organizer: "Sam Lee", checkedIn: false, checkInDeadline: at(70) },
-    { start: at(150), end: at(240), title: "Sprint planning", organizer: "Jamie Smith", checkedIn: false, checkInDeadline: null },
+    {
+      start: at(-30),
+      end: at(30),
+      title: "Design review",
+      organizer: "Alex Kim",
+      checkedIn: true,
+      checkInDeadline: null,
+      agenda: ["New sign-up flow", "Empty states", "Dark mode colors"],
+    },
+    { start: at(60), end: at(90), title: "1:1", organizer: "Sam Lee", checkedIn: false, checkInDeadline: at(70), agenda: [] },
+    {
+      start: at(150),
+      end: at(240),
+      title: "Sprint planning",
+      organizer: "Jamie Smith",
+      checkedIn: false,
+      checkInDeadline: null,
+      agenda: [],
+    },
   ];
   const window = displayWindow("UTC", now);
   return {
