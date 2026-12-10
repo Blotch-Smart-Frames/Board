@@ -19,7 +19,7 @@ metadata:
 
 [Board](https://board-by-blotch.web.app) is a kanban app. Boards have lists (columns such as "To Do", "In Progress" and "Done"), and lists hold tasks. Board also runs offices with meeting rooms, which people book from the app, Google Calendar, an AI assistant or a QR code by the door, where a Blotch smart frame shows whether the room is free.
 
-You work with Board through its MCP server, as the signed-in user. Every change shows in Board under their name and in the task's history.
+You work with Board through its MCP server, as the signed-in user. What you do shows in Board under their name, and a task's history records edits, assignments, labels and moves to another list, though not reordering within a list.
 
 ## Connect first
 
