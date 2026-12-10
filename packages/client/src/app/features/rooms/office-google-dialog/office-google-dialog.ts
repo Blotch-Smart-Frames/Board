@@ -218,7 +218,7 @@ export class OfficeGoogleDialog {
 
   open(): void {
     this.error.set(null);
-    this.busyRoomIds.set(new Set());
+    // Rooms still saving stay marked: each request clears its own room when it settles.
     this.openings.update((count) => count + 1);
     this.dialog().open();
   }
