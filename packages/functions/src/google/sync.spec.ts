@@ -516,7 +516,8 @@ describe("runCalendarSync", () => {
 
       const result = await runCalendarSync({ ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch }, ROOM);
 
-      expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1 }) });
+      // Changes still came in during the last round: it says so, for another sync to follow.
+      expect(result).toEqual({ outcome: "synced", counts: counts({ created: 1 }), more: true });
       expect(lists()).toBe(3);
       expect(db.read(SYNC_PATH)).toMatchObject({ leaseUntil: 0, dirty: true });
     });

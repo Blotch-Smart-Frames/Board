@@ -11,6 +11,8 @@ vi.mock("firebase-functions/v2/tasks", () => ({
 vi.mock("../google/config", () => ({ GOOGLE_OAUTH_CLIENT_SECRET: {}, ROOMS_TOKEN_KEY: {} }));
 const resolved = vi.hoisted(() => ({ deps: undefined as unknown }));
 vi.mock("../google/deps", () => ({ resolveGoogleDeps: () => resolved.deps }));
+const enqueueSync = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../rooms/room-task-queue", () => ({ createEnqueueSync: () => enqueueSync }));
 
 import { logger } from "firebase-functions/v2";
 import { GoogleApiError } from "../google/calendar-client";
@@ -63,6 +65,27 @@ describe("syncRoomCalendar", () => {
     vi.mocked(logger.info).mockClear();
     await runSyncRoomCalendar(task);
     expect(logger.info).not.toHaveBeenCalled();
+  });
+
+  it("queues another sync when changes kept coming in until its last round", async () => {
+    const fetch = vi.fn(async (input: string | URL | globalThis.Request, init?: RequestInit) => {
+      if (String(input).includes("/events?")) await db.asFirestore().doc("calendarSync/o1__r1").update({ dirty: true });
+      return google.fetch(input, init);
+    });
+    resolved.deps = { ...googleDeps(db, google), fetch: fetch as typeof globalThis.fetch };
+
+    await runSyncRoomCalendar(task);
+
+    expect(enqueueSync).toHaveBeenCalledExactlyOnceWith(ROOM, NOW);
+    enqueueSync.mockClear();
+    resolved.deps = googleDeps(db, google);
+    await runSyncRoomCalendar(task);
+    expect(enqueueSync).not.toHaveBeenCalled();
+
+    // Another sync holds the room, and goes round again itself.
+    await db.asFirestore().doc("calendarSync/o1__r1").update({ leaseUntil: NOW + HOUR });
+    await runSyncRoomCalendar(task);
+    expect(enqueueSync).not.toHaveBeenCalled();
   });
 
   it("throws what's worth retrying, so the task runs again", async () => {

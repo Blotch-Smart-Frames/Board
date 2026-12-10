@@ -64,7 +64,8 @@ export type SyncCounts = {
 };
 
 export type SyncResult =
-  | { outcome: "synced"; counts: SyncCounts }
+  /** `more`: changes came in during the last round it had, so another sync should follow. */
+  | { outcome: "synced"; counts: SyncCounts; more?: true }
   /** Another sync holds the room, and will go round again. */
   | { outcome: "busy" }
   /** The room isn't linked to a calendar, or the account isn't usable. */
@@ -462,14 +463,18 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
   if (!claim) return { outcome: "skipped" };
   if (claim === "busy") return { outcome: "busy" };
 
-  /** Lets go of the room, unless there's more to do and a round left. */
+  /**
+   * Lets go of the room, unless there's more to do and a round left. Says
+   * whether to go round again, or there's more to do with no round left.
+   */
   const goAgain = (round: number, more = false) =>
     db.runTransaction(async (tx) => {
       const state = (await tx.get(ref)).data() as CalendarSyncDoc | undefined;
-      if (!state) return false;
-      const again = (state.dirty || more) && round < MAX_ROUNDS;
+      if (!state) return "done";
+      const pending = state.dirty || more;
+      const again = pending && round < MAX_ROUNDS;
       tx.update(ref, again ? { dirty: false, leaseUntil: deps.now() + LEASE_MS } : { leaseUntil: 0 });
-      return again;
+      return again ? "again" : pending ? "more" : "done";
     });
 
   const total: SyncCounts = { created: 0, updated: 0, closed: 0, inserted: 0, patched: 0, deleted: 0, failed: 0 };
@@ -486,7 +491,8 @@ export async function runCalendarSync(deps: GoogleDeps, room: RoomRef): Promise<
       return { outcome: "skipped" };
     }
     for (const key of Object.keys(total) as (keyof SyncCounts)[]) total[key] += result.counts[key];
-    if (!(await goAgain(round, result.again))) return { outcome: "synced", counts: total };
+    const next = await goAgain(round, result.again);
+    if (next !== "again") return { outcome: "synced", counts: total, ...(next === "more" && { more: true as const }) };
   }
 }
 
