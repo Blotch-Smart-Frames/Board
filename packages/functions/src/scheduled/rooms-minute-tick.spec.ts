@@ -149,6 +149,16 @@ describe("pingMeetingBoundaries", () => {
     ]);
   });
 
+  it("covers the minute it was scheduled for, however late it runs", async () => {
+    seedBooking("offices/o1/bookings/started", { start: at(-30_000) });
+    const late = { ...boundaryDeps(), now: () => NOW + 90_000 };
+
+    // Run 90 seconds late, the meeting that started 30 seconds before the scheduled
+    // minute is still in this tick, and the next tick starts where this one ends.
+    await expect(pingMeetingBoundaries(late, NOW)).resolves.toBe(1);
+    await expect(pingMeetingBoundaries(late, NOW + TICK_MS)).resolves.toBe(0);
+  });
+
   it("logs a ping it couldn't queue, and carries on", async () => {
     seedBooking("offices/o1/bookings/started", { start: at(-1000) });
     seedBooking("offices/o2/bookings/started", { start: at(-1000) });
@@ -170,8 +180,29 @@ describe("roomsMinuteTick", () => {
     vi.setSystemTime(NOW);
     seedBooking("offices/o1/bookings/late");
     seedBooking("offices/o2/bookings/started", { start: Timestamp.fromMillis(NOW - 1000), checkInDeadline: null });
-    await (roomsMinuteTick as unknown as () => Promise<void>)();
+    const run = roomsMinuteTick as unknown as (event: { scheduleTime: string }) => Promise<void>;
+    await run({ scheduleTime: new Date(NOW).toISOString() });
     expect(db.read("offices/o1/bookings/late")).toMatchObject({ status: "released" });
+    expect(enqueueTask).toHaveBeenCalledWith({ officeId: "o2", roomId: "r1" }, expect.anything());
+    vi.useRealTimers();
+  });
+
+  it("still pings this minute's meeting starts and ends when releasing fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW + 20_000);
+    seedBooking("offices/o2/bookings/started", { start: Timestamp.fromMillis(NOW - 1000), checkInDeadline: null });
+    const failure = new Error("unavailable");
+    const collectionGroup = db.asFirestore().collectionGroup.bind(db.asFirestore());
+    vi.spyOn(db.asFirestore(), "collectionGroup")
+      .mockImplementationOnce(() => {
+        throw failure;
+      })
+      .mockImplementation(collectionGroup);
+
+    const run = roomsMinuteTick as unknown as (event: { scheduleTime: string }) => Promise<void>;
+    await run({ scheduleTime: new Date(NOW).toISOString() });
+
+    expect(logger.error).toHaveBeenCalledWith("Couldn't release missed check-ins", { error: failure });
     expect(enqueueTask).toHaveBeenCalledWith({ officeId: "o2", roomId: "r1" }, expect.anything());
     vi.useRealTimers();
   });

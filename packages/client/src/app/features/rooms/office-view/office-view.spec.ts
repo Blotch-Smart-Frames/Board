@@ -357,6 +357,27 @@ describe('OfficeView', () => {
       await waitFor(() => expect(router.url).toBe('/rooms/hq'));
     });
 
+    it('opens the settings once the office has loaded', async () => {
+      const store = makeStore();
+      store.office.set(undefined);
+      await returnFromGoogle('connected', store);
+
+      expect(toast.success).toHaveBeenCalledWith(
+        "Google account connected. Choose each room's calendar.",
+      );
+      expect(screen.queryByRole('heading', { name: 'Google Calendar' })).not.toBeInTheDocument();
+
+      store.office.set({
+        ...office,
+        google: { email: 'rooms@example.com', status: 'connected' },
+      } as unknown as Office);
+      expect(await screen.findByRole('heading', { name: 'Google Calendar' })).toBeInTheDocument();
+      expect(screen.getByText('rooms@example.com')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Connect Google account' }),
+      ).not.toBeInTheDocument();
+    });
+
     it.each([
       ['denied', "The Google account wasn't connected: Google says access wasn't allowed."],
       [

@@ -1,4 +1,4 @@
-import { Component, input, signal, viewChild } from '@angular/core';
+import { Component, computed, input, signal, viewChild } from '@angular/core';
 import { FormField, form, maxLength, required, submit, validate } from '@angular/forms/signals';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
@@ -97,7 +97,11 @@ export class BookingDialog {
         : null,
     );
   });
-  protected readonly saving = signal(false);
+  /**
+   * The form's own submitting state, not one reset on reopening: while an earlier
+   * booking is still being made, `submit()` ignores another, so Book waits for it.
+   */
+  protected readonly saving = computed(() => this.bookingForm().submitting());
   protected readonly error = signal<string | null>(null);
   /**
    * Counts openings. The dialog can be closed and reopened while a booking is
@@ -108,7 +112,6 @@ export class BookingDialog {
   open(slot: BookingSlotDraft): void {
     this.model.set({ title: '', ...slot });
     this.error.set(null);
-    this.saving.set(false);
     this.session += 1;
     this.dialog().open();
   }
@@ -122,7 +125,6 @@ export class BookingDialog {
       const session = this.session;
       const current = () => session === this.session;
       this.error.set(null);
-      this.saving.set(true);
       try {
         const { title, date, start, end } = this.model();
         await this.saveHandler()({
@@ -133,8 +135,6 @@ export class BookingDialog {
         if (current()) this.dialog().close(undefined);
       } catch (err) {
         if (current()) this.error.set(bookingErrorMessage(err));
-      } finally {
-        if (current()) this.saving.set(false);
       }
     });
   }

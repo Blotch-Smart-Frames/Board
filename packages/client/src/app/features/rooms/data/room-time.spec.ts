@@ -104,12 +104,22 @@ describe('suggestedSlot', () => {
     expect(suggestedSlot('2026-10-13', '2026-10-13', NOW, 'Europe/London').start).toBe('10:00');
   });
 
-  it('never suggests a slot that runs past midnight', () => {
-    const late = Date.UTC(2026, 9, 13, 22, 50); // 23:50 in London
+  it('keeps the last half hour of the day', () => {
+    const late = Date.UTC(2026, 9, 13, 22, 15); // 23:15 in London
     expect(suggestedSlot('2026-10-13', '2026-10-13', late, 'Europe/London')).toEqual({
       date: '2026-10-13',
       start: '23:15',
       end: '23:45',
+    });
+  });
+
+  it('moves to the next morning once a half hour no longer fits today', () => {
+    // 23:50 in London: 23:15 would already be in the past, and the server refuses that.
+    const late = Date.UTC(2026, 9, 13, 22, 50);
+    expect(suggestedSlot('2026-10-13', '2026-10-13', late, 'Europe/London')).toEqual({
+      date: '2026-10-14',
+      start: '09:00',
+      end: '09:30',
     });
   });
 

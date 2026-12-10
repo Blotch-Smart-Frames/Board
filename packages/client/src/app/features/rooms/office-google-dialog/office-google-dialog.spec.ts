@@ -213,6 +213,23 @@ describe('OfficeGoogleDialog', () => {
       expect(screen.queryByLabelText('Boardroom')).not.toBeInTheDocument();
     });
 
+    it('keeps a room that is still saving disabled after reopening', async () => {
+      const user = userEvent.setup();
+      const admin = adminService();
+      let finish!: () => void;
+      admin.linkCalendar.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+      const { fixture } = await open(connected, ROOMS, admin, { settle: false });
+
+      await user.selectOptions(await screen.findByLabelText('Huddle'), 'team@example.com');
+      fixture.componentInstance.close();
+      fixture.componentInstance.open();
+      fixture.detectChanges();
+
+      expect(await screen.findByLabelText('Huddle')).toBeDisabled();
+      finish();
+      await waitFor(() => expect(screen.getByLabelText('Huddle')).toBeEnabled());
+    });
+
     it('reads the calendars afresh each time it opens', async () => {
       const { admin, fixture } = await open();
       await screen.findByLabelText('Boardroom');
