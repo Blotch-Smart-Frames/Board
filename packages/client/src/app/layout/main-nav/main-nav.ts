@@ -41,7 +41,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
     <div class="bg-background flex items-center gap-4 border-b px-4 py-2">
       <!-- On a phone the tabs show only their icons, so all four fit beside the account menu. -->
       <nav hlmNavigationMenu>
-        <ul hlmNavigationMenuList>
+        <ul hlmNavigationMenuList class="gap-1">
           <li hlmNavigationMenuItem>
             <a
               hlmNavigationMenuLink
