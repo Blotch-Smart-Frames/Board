@@ -345,7 +345,7 @@ describe('OfficeView', () => {
     await user.click(await screen.findByRole('button', { name: 'Remove Zoom Room' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(store.updateFacilities).toHaveBeenCalledWith({});
+    expect(store.updateFacilities).toHaveBeenCalledWith({ set: {}, removed: ['f-zoom'] });
   });
 
   describe('filters', () => {

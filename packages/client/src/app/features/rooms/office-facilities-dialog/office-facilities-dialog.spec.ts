@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { OfficeFacilitiesDialog } from './office-facilities-dialog';
-import type { OfficeFacilities } from '../../../shared/types/board';
+import type { OfficeFacilities, OfficeFacilityChanges } from '../../../shared/types/board';
 
 async function open(
   facilities: OfficeFacilities = {},
@@ -40,10 +40,10 @@ describe('OfficeFacilitiesDialog', () => {
     await save(user);
 
     expect(saveHandler).toHaveBeenCalledTimes(1);
-    const saved = saveHandler.mock.calls[0]![0] as OfficeFacilities;
-    expect(saved['f-tv']).toBe('Big TV');
-    expect(Object.values(saved).sort()).toEqual(['Big TV', 'Coffee machine', 'Zoom Room']);
-    expect(Object.keys(saved).every((id) => /^f-[0-9a-f]{8}$|^f-tv$/.test(id))).toBe(true);
+    const { set, removed } = saveHandler.mock.calls[0]![0] as OfficeFacilityChanges;
+    expect(Object.values(set).sort()).toEqual(['Coffee machine', 'Zoom Room']);
+    expect(Object.keys(set).every((id) => /^f-[0-9a-f]{8}$/.test(id))).toBe(true);
+    expect(removed).toEqual([]);
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Facilities' })).not.toBeInTheDocument(),
     );
@@ -80,7 +80,27 @@ describe('OfficeFacilitiesDialog', () => {
     expect(screen.getByText(/takes it off every room/)).toBeInTheDocument();
     await save(user);
 
-    expect(saveHandler).toHaveBeenCalledWith({ 'f-tv': 'Large TV' });
+    expect(saveHandler).toHaveBeenCalledWith({ set: { 'f-tv': 'Large TV' }, removed: ['f-zoom'] });
+  });
+
+  it('saves only what changed since it opened, so a facility added meanwhile stays', async () => {
+    const user = userEvent.setup();
+    const { saveHandler, fixture } = await open({ 'f-tv': 'Big TV', 'f-zoom': 'Zoom Room' });
+
+    // Another manager adds a facility while this dialog is open.
+    fixture.componentRef.setInput('facilities', {
+      'f-tv': 'Big TV',
+      'f-zoom': 'Zoom Room',
+      'f-new': 'Coffee machine',
+    });
+    fixture.detectChanges();
+    expect(screen.queryByText(/takes it off every room/)).not.toBeInTheDocument();
+    const name = screen.getByLabelText('Name for Big TV');
+    await user.clear(name);
+    await user.type(name, 'Large TV');
+    await save(user);
+
+    expect(saveHandler).toHaveBeenCalledWith({ set: { 'f-tv': 'Large TV' }, removed: [] });
   });
 
   it('needs every facility named, and no two named alike', async () => {

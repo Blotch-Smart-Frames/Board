@@ -9,7 +9,9 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  FieldPath,
   getDoc,
   getDocs,
   query,
@@ -294,6 +296,26 @@ describe('offices: room managers', () => {
       }),
     );
     await assertFails(updateDoc(officeRef('manager'), { adminIds: ['admin', 'manager'] }));
+  });
+
+  it('lets a room manager add, rename and remove facilities one at a time', async () => {
+    const facility = (id: string) => new FieldPath('facilities', id);
+    await assertSucceeds(
+      updateDoc(
+        officeRef('manager'),
+        facility('f-coffee'),
+        'Coffee machine',
+        facility('f-zoom'),
+        deleteField(),
+        'updatedAt',
+        serverTimestamp(),
+      ),
+    );
+    await assertSucceeds(updateDoc(officeRef('manager'), facility('f-coffee'), 'Coffee'));
+    await assertFails(updateDoc(officeRef('member'), facility('f-tv'), 'Big TV'));
+    await assertFails(
+      updateDoc(officeRef('manager'), facility('f-tv'), 'Big TV', 'name', 'Rooms HQ'),
+    );
   });
 
   it('refuses members changing the facilities, and holds the office to 30 of them', async () => {

@@ -348,28 +348,20 @@ describe('OfficeStore', () => {
       ]),
     );
 
-    await store.updateFacilities({ 'f-tv': 'Large TV', 'f-new': 'Coffee machine' });
+    const changes = { set: { 'f-tv': 'Large TV', 'f-new': 'Coffee machine' }, removed: ['f-zoom'] };
+    await store.updateFacilities(changes);
 
-    expect(officeService.updateFacilities).toHaveBeenCalledWith(
-      'hq',
-      { 'f-tv': 'Large TV', 'f-new': 'Coffee machine' },
-      ['f-zoom'],
-      ['r1'],
-    );
+    expect(officeService.updateFacilities).toHaveBeenCalledWith('hq', changes, ['r1']);
   });
 
   it('saves facilities before the rooms have loaded', async () => {
     const store = setUp();
     emitOffice();
 
-    await store.updateFacilities({ 'f-new': 'Coffee machine' });
+    const changes = { set: { 'f-new': 'Coffee machine' }, removed: [] };
+    await store.updateFacilities(changes);
 
-    expect(officeService.updateFacilities).toHaveBeenCalledWith(
-      'hq',
-      { 'f-new': 'Coffee machine' },
-      [],
-      [],
-    );
+    expect(officeService.updateFacilities).toHaveBeenCalledWith('hq', changes, []);
   });
 
   it('refuses to leave when signed out', async () => {

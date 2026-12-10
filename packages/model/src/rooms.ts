@@ -166,6 +166,13 @@ export const ROOM_AMENITY_LABELS: Record<RoomAmenity, string> = {
  */
 export type OfficeFacilities = Record<string, string>;
 
+/**
+ * An edit to the office's own facilities: the ones added or renamed, by id,
+ * and the ids removed. Facilities it doesn't name are left as they are, so
+ * one made meanwhile by someone else survives.
+ */
+export type OfficeFacilityChanges = { set: OfficeFacilities; removed: string[] };
+
 /** Firestore rules (`isValidOffice`, `isValidRoom`) hold offices and rooms to these. */
 export const MAX_OFFICE_FACILITIES = 30;
 export const MAX_ROOM_CUSTOM_FACILITIES = 20;

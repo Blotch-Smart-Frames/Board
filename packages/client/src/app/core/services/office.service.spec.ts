@@ -6,6 +6,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  FieldPath,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -22,6 +23,10 @@ vi.mock('firebase/firestore', () => ({
   arrayUnion: vi.fn((value: string) => ({ union: value })),
   arrayRemove: vi.fn((...values: string[]) => ({ remove: values.join(',') })),
   writeBatch: vi.fn(),
+  deleteField: vi.fn(() => 'DELETE'),
+  FieldPath: vi.fn(function (this: { path: string }, ...segments: string[]) {
+    this.path = segments.join('/');
+  }),
 }));
 
 describe('OfficeService', () => {
@@ -128,13 +133,26 @@ describe('OfficeService', () => {
     const batch = { update: vi.fn(), commit: vi.fn().mockResolvedValue(undefined) };
     vi.mocked(writeBatch).mockReturnValue(batch as never);
 
-    await service.updateFacilities('office-1', { 'f-a': 'Zoom Room' }, ['f-b', 'f-c'], ['r1']);
+    await service.updateFacilities(
+      'office-1',
+      { set: { 'f-a': 'Zoom Room' }, removed: ['f-b', 'f-c'] },
+      ['r1'],
+    );
 
     expect(batch.update).toHaveBeenCalledTimes(2);
+    // Only the facilities edited, by path, so others on the office stay.
     expect(batch.update).toHaveBeenCalledWith(
       { path: 'offices/office-1' },
-      { facilities: { 'f-a': 'Zoom Room' }, updatedAt: 'NOW' },
+      'updatedAt',
+      'NOW',
+      expect.objectContaining({ path: 'facilities/f-a' }),
+      'Zoom Room',
+      expect.objectContaining({ path: 'facilities/f-b' }),
+      'DELETE',
+      expect.objectContaining({ path: 'facilities/f-c' }),
+      'DELETE',
     );
+    expect(FieldPath).toHaveBeenCalledWith('facilities', 'f-a');
     expect(batch.update).toHaveBeenCalledWith(
       { path: 'offices/office-1/rooms/r1' },
       { customFacilities: { remove: 'f-b,f-c' }, updatedAt: 'NOW' },

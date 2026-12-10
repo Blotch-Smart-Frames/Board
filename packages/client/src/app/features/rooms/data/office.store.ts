@@ -33,6 +33,7 @@ import {
   type RoomSettingsInput,
   type Office,
   type OfficeFacilities,
+  type OfficeFacilityChanges,
   type OfficeRole,
   type Room,
   type UpdateOfficeInput,
@@ -227,14 +228,13 @@ export class OfficeStore {
     return this.officeService.setRole(this.requireOfficeId(), userId, role);
   }
 
-  /** Saves the office's own facilities, taking any removed off the rooms that had them. */
-  updateFacilities(facilities: OfficeFacilities): Promise<void> {
+  /** Saves an edit to the office's own facilities, taking any removed off the rooms that had them. */
+  updateFacilities(changes: OfficeFacilityChanges): Promise<void> {
     const officeId = this.requireOfficeId();
-    const removedIds = Object.keys(this.facilities()).filter((id) => !(id in facilities));
     const roomIds = (this.rooms() ?? [])
-      .filter((room) => room.customFacilities?.some((id) => removedIds.includes(id)))
+      .filter((room) => room.customFacilities?.some((id) => changes.removed.includes(id)))
       .map((room) => room.id);
-    return this.officeService.updateFacilities(officeId, facilities, removedIds, roomIds);
+    return this.officeService.updateFacilities(officeId, changes, roomIds);
   }
 
   leaveOffice(): Promise<void> {

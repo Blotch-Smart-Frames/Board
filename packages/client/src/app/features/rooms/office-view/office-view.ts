@@ -31,7 +31,7 @@ import type {
   FacilityOption,
   GoogleConnectOutcome,
   Office,
-  OfficeFacilities,
+  OfficeFacilityChanges,
   Room,
   RoomSettingsInput,
 } from '../../../shared/types/board';
@@ -444,8 +444,8 @@ export class OfficeView {
   protected readonly setRole = (userId: string, role: AssignableRole): Promise<void> =>
     this.store.setRole(userId, role);
 
-  protected readonly saveFacilities = (facilities: OfficeFacilities): Promise<void> =>
-    this.store.updateFacilities(facilities);
+  protected readonly saveFacilities = (changes: OfficeFacilityChanges): Promise<void> =>
+    this.store.updateFacilities(changes);
 
   protected async deleteRoom(room: Room): Promise<void> {
     try {

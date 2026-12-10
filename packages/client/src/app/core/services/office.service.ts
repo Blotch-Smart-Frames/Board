@@ -5,7 +5,9 @@ import {
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  FieldPath,
   serverTimestamp,
   updateDoc,
   writeBatch,
@@ -13,7 +15,7 @@ import {
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import {
   type CreateOfficeInput,
-  type OfficeFacilities,
+  type OfficeFacilityChanges,
   type OfficeRole,
   type RoomSettingsInput,
   type UpdateOfficeInput,
@@ -103,21 +105,26 @@ export class OfficeService {
   }
 
   /**
-   * Replaces the office's own facilities. Rooms that had one taken away
-   * (`roomIds`) drop it in the same batch, so no room keeps a facility the
-   * office no longer has.
+   * Adds, renames and removes the office's own facilities one by one, so
+   * any the edit doesn't name, such as one another manager just added, stay.
+   * Rooms that had one taken away (`roomIds`) drop it in the same batch, so
+   * no room keeps a facility the office no longer has.
    */
   async updateFacilities(
     officeId: string,
-    facilities: OfficeFacilities,
-    removedIds: string[],
+    { set, removed }: OfficeFacilityChanges,
     roomIds: string[],
   ): Promise<void> {
+    // Paths built from parts, so an id is never split at a dot.
+    const edits = [
+      ...Object.entries(set).flatMap(([id, label]) => [new FieldPath('facilities', id), label]),
+      ...removed.flatMap((id) => [new FieldPath('facilities', id), deleteField()]),
+    ];
     const batch = writeBatch(this.db);
-    batch.update(this.officeRef(officeId), { facilities, updatedAt: serverTimestamp() });
+    batch.update(this.officeRef(officeId), 'updatedAt', serverTimestamp(), ...edits);
     for (const roomId of roomIds) {
       batch.update(this.roomRef(officeId, roomId), {
-        customFacilities: arrayRemove(...removedIds),
+        customFacilities: arrayRemove(...removed),
         updatedAt: serverTimestamp(),
       });
     }

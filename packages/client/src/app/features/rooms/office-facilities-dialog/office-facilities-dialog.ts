@@ -13,6 +13,7 @@ import {
   ROOM_AMENITIES,
   ROOM_AMENITY_LABELS,
   type OfficeFacilities,
+  type OfficeFacilityChanges,
 } from '../../../shared/types/board';
 
 /** One of the office's own facilities as it's being edited. */
@@ -32,9 +33,10 @@ function newFacilityId(): string {
 
 /**
  * The office's own facilities, beyond the built-in ones: adding, renaming
- * and removing them, saved together. For admins and room managers. Opened
- * with `open()`; runs the parent's `saveHandler`, closing on success and
- * showing an error on failure.
+ * and removing them, saved together as the changes made since it opened, so
+ * a facility someone else adds meanwhile isn't lost. For admins and room
+ * managers. Opened with `open()`; runs the parent's `saveHandler`, closing on
+ * success and showing an error on failure.
  */
 @Component({
   selector: 'app-office-facilities-dialog',
@@ -143,7 +145,7 @@ function newFacilityId(): string {
 export class OfficeFacilitiesDialog {
   /** The office's own facilities as saved, kept live. */
   readonly facilities = input<OfficeFacilities>({});
-  readonly saveHandler = input.required<(facilities: OfficeFacilities) => Promise<void>>();
+  readonly saveHandler = input.required<(changes: OfficeFacilityChanges) => Promise<void>>();
 
   private readonly dialog = viewChild.required<HlmDialog>('dialog');
 
@@ -152,20 +154,22 @@ export class OfficeFacilitiesDialog {
   protected readonly maxLabelLength = MAX_FACILITY_LABEL_LENGTH;
 
   protected readonly rows = signal<FacilityRow[]>([]);
-  /** How many of the saved facilities are no longer listed. */
-  protected readonly removedCount = computed(
-    () =>
-      Object.keys(this.facilities()).filter((id) => !this.rows().some((row) => row.id === id))
-        .length,
+  /** The facilities as they were when the dialog opened: what the edit is made against. */
+  private readonly baseline = signal<OfficeFacilities>({});
+  /** The ids of the facilities the dialog opened with that are no longer listed. */
+  private readonly removedIds = computed(() =>
+    Object.keys(this.baseline()).filter((id) => !this.rows().some((row) => row.id === id)),
   );
+  protected readonly removedCount = computed(() => this.removedIds().length);
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
   /** Counts openings, so a save still running from an earlier one leaves this one alone. */
   private session = 0;
 
   open(): void {
+    this.baseline.set(this.facilities());
     this.rows.set(
-      Object.entries(this.facilities())
+      Object.entries(this.baseline())
         .map(([id, label]) => ({ id, label, saved: label }))
         .sort((a, b) => a.label.localeCompare(b.label)),
     );
@@ -208,12 +212,19 @@ export class OfficeFacilitiesDialog {
       this.error.set(problem);
       return;
     }
+    const baseline = this.baseline();
+    const changes: OfficeFacilityChanges = {
+      set: Object.fromEntries(
+        rows.filter(({ id, label }) => baseline[id] !== label).map(({ id, label }) => [id, label]),
+      ),
+      removed: this.removedIds(),
+    };
     const session = this.session;
     const current = () => session === this.session;
     this.error.set(null);
     this.saving.set(true);
     try {
-      await this.saveHandler()(Object.fromEntries(rows.map(({ id, label }) => [id, label])));
+      await this.saveHandler()(changes);
       if (current()) this.dialog().close(undefined);
     } catch (err) {
       console.error('Saving facilities failed:', err);
