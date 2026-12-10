@@ -24,12 +24,14 @@ import {
   addDays,
   dayKeyAt,
   dayKeyBounds,
+  facilityOptions,
   officeRoleOf,
   type ActionItemsInput,
   type AgendaInput,
   type Booking,
   type RoomSettingsInput,
   type Office,
+  type OfficeFacilities,
   type OfficeRole,
   type Room,
   type UpdateOfficeInput,
@@ -106,8 +108,13 @@ export class OfficeStore {
 
   /** Runs the office: its members, settings and Google account, and everyone's bookings. */
   readonly canManage = computed(() => this.role() === 'owner' || this.role() === 'admin');
-  /** Sets up rooms: their details, door displays and calendars. */
+  /** Sets up rooms (their details, door displays and calendars) and the office's facilities. */
   readonly canManageRooms = computed(() => this.canManage() || this.role() === 'roomManager');
+
+  /** The office's own facilities, by id. */
+  readonly facilities = computed<OfficeFacilities>(() => this.office()?.facilities ?? {});
+  /** Every facility a room can have: the built-in ones, then the office's own. */
+  readonly facilityOptions = computed(() => facilityOptions(this.facilities()));
 
   /** Room times are in the office's zone, wherever the person looking is. */
   readonly timeZone = computed(() => this.office()?.timeZone ?? browserTimeZone());
@@ -215,6 +222,16 @@ export class OfficeStore {
 
   setRole(userId: string, role: Exclude<OfficeRole, 'owner'>): Promise<void> {
     return this.officeService.setRole(this.requireOfficeId(), userId, role);
+  }
+
+  /** Saves the office's own facilities, taking any removed off the rooms that had them. */
+  updateFacilities(facilities: OfficeFacilities): Promise<void> {
+    const officeId = this.requireOfficeId();
+    const removedIds = Object.keys(this.facilities()).filter((id) => !(id in facilities));
+    const roomIds = (this.rooms() ?? [])
+      .filter((room) => room.customFacilities?.some((id) => removedIds.includes(id)))
+      .map((room) => room.id);
+    return this.officeService.updateFacilities(officeId, facilities, removedIds, roomIds);
   }
 
   leaveOffice(): Promise<void> {

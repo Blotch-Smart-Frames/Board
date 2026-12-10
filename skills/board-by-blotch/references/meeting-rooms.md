@@ -7,7 +7,7 @@ Rooms belong to an office: a shared space with its own members, apart from any b
 | Role         | Can                                                                                                                                                      |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Member       | See the office's rooms and book them.                                                                                                                    |
-| Room manager | Also add, change and remove rooms, make door display keys, and link rooms to Google calendars.                                                           |
+| Room manager | Also add, change and remove rooms, make door display keys, link rooms to Google calendars, and keep the office's list of its own facilities.             |
 | Admin        | Also invite and remove members, choose room managers, change the office's name and time zone, connect Google Calendar, and change or cancel any booking. |
 | Owner        | Also choose the admins and delete the office.                                                                                                            |
 
@@ -15,7 +15,7 @@ Membership is changed in the app, never through the MCP server.
 
 ## Rooms
 
-Each room has a name, a number of seats, where it is, its equipment (`display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`), and these settings, which admins and room managers change in the app:
+Each room has a name, a number of seats, where it is, its facilities, and these settings, which admins and room managers change in the app. Facilities are the built-in ones (`display`, `projector`, `video-call`, `speakerphone`, `screen-sharing`, `whiteboard`, `phone`, `air-conditioning`, `step-free-access`), plus any the office added itself, such as a Zoom Room, which `list_rooms` names under `customFacilities`:
 
 - **Privacy:** how much of a booking the door display and the room's QR code page show: the meeting's title and who booked it, only who booked it (the default for a new room), or only that the room is busy. People in the office see every booking in the app.
 - **Check-in:** whether people must check in, or the room is given back. Off by default.

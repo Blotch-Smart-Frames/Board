@@ -13,6 +13,7 @@ import {
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import {
   type CreateOfficeInput,
+  type OfficeFacilities,
   type OfficeRole,
   type RoomSettingsInput,
   type UpdateOfficeInput,
@@ -22,8 +23,8 @@ import {
 /**
  * Firestore writes for offices and their rooms. What each person may change is
  * enforced by firestore.rules: admins manage members and the office, admins
- * and room managers set up rooms, only the owner chooses admins or deletes the
- * office, and members can leave.
+ * and room managers set up rooms and the office's facilities, only the owner
+ * chooses admins or deletes the office, and members can leave.
  */
 @Service()
 export class OfficeService {
@@ -99,6 +100,28 @@ export class OfficeService {
       roomManagerIds: role === 'roomManager' ? arrayUnion(userId) : arrayRemove(userId),
       updatedAt: serverTimestamp(),
     });
+  }
+
+  /**
+   * Replaces the office's own facilities. Rooms that had one taken away
+   * (`roomIds`) drop it in the same batch, so no room keeps a facility the
+   * office no longer has.
+   */
+  async updateFacilities(
+    officeId: string,
+    facilities: OfficeFacilities,
+    removedIds: string[],
+    roomIds: string[],
+  ): Promise<void> {
+    const batch = writeBatch(this.db);
+    batch.update(this.officeRef(officeId), { facilities, updatedAt: serverTimestamp() });
+    for (const roomId of roomIds) {
+      batch.update(this.roomRef(officeId, roomId), {
+        customFacilities: arrayRemove(...removedIds),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
   }
 
   async createRoom(officeId: string, input: RoomSettingsInput, order: string): Promise<string> {

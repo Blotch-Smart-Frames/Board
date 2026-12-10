@@ -15,8 +15,8 @@ import type { FirestoreTimestamp } from './index';
  * - `owner`: everything an admin can do, plus deleting the office and choosing admins.
  * - `admin`: runs the office: its members, settings and Google account, its
  *   rooms, and everyone's bookings.
- * - `roomManager`: sets up rooms (their details, door displays and calendars),
- *   but not members or the office itself.
+ * - `roomManager`: sets up rooms (their details, facilities, door displays and
+ *   calendars) and the office's own facilities, but not members or the office itself.
  * - `member`: sees the rooms and books them.
  */
 export type OfficeRole = 'owner' | 'admin' | 'roomManager' | 'member';
@@ -41,6 +41,8 @@ export type Office = {
    * the owner. Absent until someone is first made a room manager.
    */
   roomManagerIds?: string[];
+  /** Facilities the office added to the built-in {@link ROOM_AMENITIES}. Absent until the first. */
+  facilities?: OfficeFacilities;
   /** IANA time zone, e.g. `Europe/London`. Room schedules and day views use it. */
   timeZone: string;
   /** The Google account whose calendars the rooms use. Written by the functions. */
@@ -157,6 +159,18 @@ export const ROOM_AMENITY_LABELS: Record<RoomAmenity, string> = {
   'step-free-access': 'Step-free access',
 };
 
+/**
+ * An office's own facilities, by id: what it has beyond the built-in
+ * {@link ROOM_AMENITIES}, e.g. `{ 'f-3k9x2a': 'Zoom Room' }`. Ids start with
+ * `f-`, so they never clash with a built-in one.
+ */
+export type OfficeFacilities = Record<string, string>;
+
+/** Firestore rules (`isValidOffice`, `isValidRoom`) hold offices and rooms to these. */
+export const MAX_OFFICE_FACILITIES = 30;
+export const MAX_ROOM_CUSTOM_FACILITIES = 20;
+export const MAX_FACILITY_LABEL_LENGTH = 40;
+
 export type Room = {
   id: string;
   name: string;
@@ -165,6 +179,11 @@ export type Room = {
   /** Where to find it, e.g. "3rd floor". Free text. */
   floor: string | null;
   amenities: RoomAmenity[];
+  /**
+   * Ids from the office's {@link OfficeFacilities}. An id the office has since
+   * removed is ignored. Absent until the room is given one.
+   */
+  customFacilities?: string[];
   /** Fractional index for the office's room list. */
   order: string;
   privacy: RoomPrivacy;
@@ -205,6 +224,7 @@ export type CreateRoomInput = {
   capacity: number;
   floor: string | null;
   amenities: RoomAmenity[];
+  customFacilities: string[];
 };
 
 /** Everything an admin sets on a room: its details and how its door behaves. */
@@ -252,10 +272,36 @@ export function canManageOffice(office: OfficeAccess, uid: string): boolean {
   return role === 'owner' || role === 'admin';
 }
 
-/** Whether `uid` can set up the office's rooms. */
+/** Whether `uid` can set up the office's rooms and its own facilities. */
 export function canManageRooms(office: OfficeAccess, uid: string): boolean {
   const role = officeRoleOf(office, uid);
   return role === 'owner' || role === 'admin' || role === 'roomManager';
+}
+
+/** A facility a room can have: built-in (keyed by name) or one of the office's own (by id). */
+export type FacilityOption = { key: string; label: string };
+
+/**
+ * Every facility a room in the office can have: the built-in ones in their
+ * usual order, then the office's own by name.
+ */
+export function facilityOptions(facilities: OfficeFacilities = {}): FacilityOption[] {
+  const custom = Object.entries(facilities)
+    .map(([key, label]) => ({ key, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  return [...ROOM_AMENITIES.map((key) => ({ key, label: ROOM_AMENITY_LABELS[key] })), ...custom];
+}
+
+/**
+ * What a room has, as facility options: built-in ones first, then the office's
+ * own. Ids the office has since removed are left out.
+ */
+export function roomFacilities(
+  room: Pick<Room, 'amenities' | 'customFacilities'>,
+  facilities: OfficeFacilities = {},
+): FacilityOption[] {
+  const keys = new Set<string>([...room.amenities, ...(room.customFacilities ?? [])]);
+  return facilityOptions(facilities).filter(({ key }) => keys.has(key));
 }
 
 // --- Bookings ---------------------------------------------------------------

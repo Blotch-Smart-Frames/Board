@@ -109,12 +109,15 @@ describe('offices: create', () => {
     await assertFails(setDoc(officeRef('alice', 'studio'), { ...newOffice, adminIds: ['alice'] }));
   });
 
-  it('refuses an office that starts with room managers', async () => {
+  it('refuses an office that starts with room managers or facilities of its own', async () => {
     await assertSucceeds(
-      setDoc(officeRef('alice', 'studio'), { ...newOffice, roomManagerIds: [] }),
+      setDoc(officeRef('alice', 'studio'), { ...newOffice, roomManagerIds: [], facilities: {} }),
     );
     await assertFails(
       setDoc(officeRef('alice', 'other'), { ...newOffice, roomManagerIds: ['alice'] }),
+    );
+    await assertFails(
+      setDoc(officeRef('alice', 'other'), { ...newOffice, facilities: { 'f-zoom': 'Zoom Room' } }),
     );
   });
 
@@ -250,6 +253,7 @@ describe('offices: room managers', () => {
       await updateDoc(doc(context.firestore(), 'offices', OFFICE_ID), {
         memberIds: ['owner', 'admin', 'member', 'manager'],
         roomManagerIds: ['manager'],
+        facilities: { 'f-zoom': 'Zoom Room' },
       });
     });
   });
@@ -279,14 +283,26 @@ describe('offices: room managers', () => {
     );
   });
 
-  it("doesn't let a room manager change the office itself", async () => {
+  it("lets a room manager change the office's facilities, and nothing else", async () => {
+    const facilities = { 'f-zoom': 'Zoom Room', 'f-coffee': 'Coffee machine' };
+    await assertSucceeds(updateDoc(officeRef('manager'), { facilities }));
     await assertFails(updateDoc(officeRef('manager'), { name: 'Rooms HQ' }));
+    await assertFails(updateDoc(officeRef('manager'), { facilities: {}, name: 'Rooms HQ' }));
     await assertFails(
       updateDoc(officeRef('manager'), {
         memberIds: ['owner', 'admin', 'member', 'manager', 'new'],
       }),
     );
     await assertFails(updateDoc(officeRef('manager'), { adminIds: ['admin', 'manager'] }));
+  });
+
+  it('refuses members changing the facilities, and holds the office to 30 of them', async () => {
+    await assertFails(updateDoc(officeRef('member'), { facilities: {} }));
+    const many = Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`f-${i}`, `Thing ${i}`]));
+    await assertFails(updateDoc(officeRef('admin'), { facilities: many }));
+    await assertFails(updateDoc(officeRef('admin'), { facilities: ['Zoom Room'] }));
+    delete many['f-30'];
+    await assertSucceeds(updateDoc(officeRef('admin'), { facilities: many }));
   });
 
   it('lets a room manager leave, dropping the role too', async () => {
@@ -397,8 +413,12 @@ describe('rooms', () => {
 
     it('lets room managers create, edit and delete rooms', async () => {
       await managing(['owner', 'admin', 'member', 'manager']);
-      await assertSucceeds(setDoc(roomRef('manager', 'focus'), { ...room, name: 'Focus room' }));
-      await assertSucceeds(updateDoc(roomRef('manager', 'focus'), { capacity: 2 }));
+      await assertSucceeds(
+        setDoc(roomRef('manager', 'focus'), { ...room, customFacilities: ['f-zoom'] }),
+      );
+      await assertSucceeds(
+        updateDoc(roomRef('manager', 'focus'), { capacity: 2, customFacilities: [] }),
+      );
       await assertSucceeds(deleteDoc(roomRef('manager', 'focus')));
     });
 
@@ -409,9 +429,16 @@ describe('rooms', () => {
     });
   });
 
-  it('accepts the newer built-in facilities', async () => {
+  it('accepts the newer built-in facilities and a short list of custom ones', async () => {
     const amenities = ['projector', 'speakerphone', 'screen-sharing', 'air-conditioning'];
     await assertSucceeds(updateDoc(roomRef('admin'), { amenities }));
+    await assertSucceeds(updateDoc(roomRef('admin'), { customFacilities: ['f-zoom', 'f-gone'] }));
+    await assertFails(updateDoc(roomRef('admin'), { customFacilities: 'f-zoom' }));
+    await assertFails(
+      updateDoc(roomRef('admin'), {
+        customFacilities: Array.from({ length: 21 }, (_, i) => `f-${i}`),
+      }),
+    );
   });
 
   it('validates room fields', async () => {

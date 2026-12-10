@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   canManageOffice,
   canManageRooms,
+  facilityOptions,
   officeRoleOf,
+  roomFacilities,
   roomStateAt,
   type BookingSpan,
 } from './rooms';
@@ -54,6 +56,42 @@ describe('canManageRooms', () => {
     expect(canManageRooms(office, 'manager')).toBe(true);
     expect(canManageRooms(office, 'member')).toBe(false);
     expect(canManageRooms(office, 'stranger')).toBe(false);
+  });
+});
+
+describe('facilityOptions', () => {
+  it("lists the built-in facilities, then the office's own by name", () => {
+    const options = facilityOptions({ 'f-b': 'Zoom Room', 'f-a': 'Coffee machine' });
+    expect(options[0]).toEqual({ key: 'display', label: 'Display' });
+    expect(options.slice(-2)).toEqual([
+      { key: 'f-a', label: 'Coffee machine' },
+      { key: 'f-b', label: 'Zoom Room' },
+    ]);
+  });
+
+  it('offers only the built-in ones when the office has none of its own', () => {
+    expect(facilityOptions().map(({ key }) => key)).toContain('projector');
+    expect(facilityOptions()).toHaveLength(9);
+  });
+});
+
+describe('roomFacilities', () => {
+  it("gives a room's built-in facilities, then its custom ones, skipping ids the office removed", () => {
+    const room = {
+      amenities: ['whiteboard', 'display'] as const,
+      customFacilities: ['f-z', 'f-gone'],
+    };
+    expect(
+      roomFacilities({ ...room, amenities: [...room.amenities] }, { 'f-z': 'Zoom Room' }),
+    ).toEqual([
+      { key: 'display', label: 'Display' },
+      { key: 'whiteboard', label: 'Whiteboard' },
+      { key: 'f-z', label: 'Zoom Room' },
+    ]);
+  });
+
+  it('reads a room that has never had a custom facility', () => {
+    expect(roomFacilities({ amenities: ['phone'] })).toEqual([{ key: 'phone', label: 'Phone' }]);
   });
 });
 

@@ -134,6 +134,39 @@ describe("list_offices", () => {
   });
 });
 
+describe("the office's own facilities", () => {
+  const slot = { officeId: "hq", start: "2026-10-13T11:00", end: "2026-10-13T12:00" };
+
+  beforeEach(() => {
+    db.seed("offices/hq", { ...db.read("offices/hq"), facilities: { "f-zoom": "Zoom Room", "f-tv": "Big TV" } });
+    db.seed("offices/hq/rooms/huddle", room("Huddle", "b", { customFacilities: ["f-zoom", "f-gone"] }));
+  });
+
+  it("names them on each room, leaving out any the office removed", async () => {
+    const { offices } = await result(ALICE, "list_rooms", { officeId: "hq" });
+    expect(offices[0].rooms[1]).toMatchObject({ name: "Huddle", amenities: [], customFacilities: ["Zoom Room"] });
+    expect(offices[0].rooms[2]).not.toHaveProperty("customFacilities");
+
+    const schedule = await result(ALICE, "get_room_schedule", { officeId: "hq", room: "huddle" });
+    expect(schedule.room).toMatchObject({ customFacilities: ["Zoom Room"] });
+  });
+
+  it("finds free rooms that have them, by name in any case", async () => {
+    const roomsFor = async (customFacilities: string[]) =>
+      (await result(ALICE, "find_free_room", { ...slot, customFacilities })).rooms.map((found: { name: string }) => found.name);
+
+    await expect(roomsFor([" zoom room "])).resolves.toEqual(["Huddle"]);
+    await expect(roomsFor(["Zoom Room", "Big TV"])).resolves.toEqual([]);
+    await expect(roomsFor(["Hot tub"])).resolves.toEqual([]);
+    await expect(roomsFor([])).resolves.toEqual(["Phone booth", "Huddle"]);
+  });
+
+  it("finds nothing in an office that has none of its own", async () => {
+    const { rooms } = await result(ALICE, "find_free_room", { ...slot, officeId: "annex", customFacilities: ["Zoom Room"] });
+    expect(rooms).toEqual([]);
+  });
+});
+
 describe("list_rooms", () => {
   it("shows every room and whether it's free now", async () => {
     const { offices } = await result(ALICE, "list_rooms");

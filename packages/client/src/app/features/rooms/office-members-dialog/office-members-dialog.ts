@@ -42,8 +42,9 @@ export type AssignableRole = Exclude<OfficeRole, 'owner'>;
         <hlm-dialog-header>
           <h3 hlmDialogTitle>Members</h3>
           <p hlmDialogDescription>
-            Members can see this office's rooms and book them. Room managers also set up rooms.
-            Admins also manage members, the office's settings and everyone's bookings.
+            Members can see this office's rooms and book them. Room managers also set up rooms and
+            their facilities. Admins also manage members, the office's settings and everyone's
+            bookings.
           </p>
         </hlm-dialog-header>
 

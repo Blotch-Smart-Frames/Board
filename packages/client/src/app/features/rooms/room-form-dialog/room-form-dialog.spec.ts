@@ -5,6 +5,7 @@ import {
   DEFAULT_ROOM_CHECK_IN,
   DEFAULT_ROOM_WALK_UP,
   type CreateRoomInput,
+  type OfficeFacilities,
   type RoomSettingsInput,
 } from '../../../shared/types/board';
 
@@ -15,14 +16,28 @@ const DOOR = {
   walkUp: DEFAULT_ROOM_WALK_UP,
 } as const;
 
-const room = (details: CreateRoomInput): RoomSettingsInput => ({ ...details, ...DOOR });
+type RoomDetails = Omit<CreateRoomInput, 'customFacilities'> & {
+  customFacilities?: string[];
+};
+
+const room = (details: RoomDetails): RoomSettingsInput => ({
+  customFacilities: [],
+  ...details,
+  ...DOOR,
+});
 
 async function open(
   initial?: RoomSettingsInput,
   saveHandler = vi.fn().mockResolvedValue(undefined),
+  facilities?: OfficeFacilities,
 ) {
   const view = await render(RoomFormDialog, {
-    inputs: { heading: 'New room', submitLabel: 'Add room', saveHandler },
+    inputs: {
+      heading: 'New room',
+      submitLabel: 'Add room',
+      saveHandler,
+      ...(facilities && { facilities }),
+    },
   });
   view.fixture.componentInstance.open(initial);
   view.fixture.detectChanges();
@@ -68,6 +83,7 @@ describe('RoomFormDialog', () => {
       capacity: 2,
       floor: '3rd floor',
       amenities: ['display', 'phone'],
+      customFacilities: [],
       ...DOOR,
     });
     await waitFor(() =>
@@ -89,8 +105,85 @@ describe('RoomFormDialog', () => {
       capacity: 12,
       floor: null,
       amenities: ['phone'],
+      customFacilities: [],
       ...DOOR,
     });
+  });
+
+  it("offers the office's own facilities after the built-in ones, and saves them", async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open(
+      room({ name: 'Huddle', capacity: 4, floor: null, amenities: [], customFacilities: ['f-tv'] }),
+      undefined,
+      { 'f-zoom': 'Zoom Room', 'f-tv': 'Big TV' },
+    );
+
+    const labels = screen
+      .getAllByRole('checkbox')
+      .map((box) => box.closest('label')?.textContent?.trim());
+    expect(labels.slice(0, 9)).toContain('Projector');
+    expect(labels.slice(9, 11)).toEqual(['Big TV', 'Zoom Room']);
+    expect(screen.getByText("This office's own")).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Big TV' })).toBeChecked();
+    expect(screen.queryByText(/from its Facilities/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Zoom Room' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Big TV' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Air conditioning' }));
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
+
+    expect(saveHandler).toHaveBeenCalledWith(
+      expect.objectContaining({ amenities: ['air-conditioning'], customFacilities: ['f-zoom'] }),
+    );
+  });
+
+  it('points to the Facilities list when the office has none of its own', async () => {
+    await open();
+    expect(await screen.findByText(/from its Facilities/)).toBeInTheDocument();
+  });
+
+  it('drops facilities the office has removed when saving', async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open(
+      room({
+        name: 'Huddle',
+        capacity: 4,
+        floor: null,
+        amenities: [],
+        customFacilities: ['f-gone', 'f-tv'],
+      }),
+      undefined,
+      { 'f-tv': 'Big TV' },
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
+
+    expect(saveHandler).toHaveBeenCalledWith(
+      expect.objectContaining({ customFacilities: ['f-tv'] }),
+    );
+  });
+
+  it("stops at the rules' limit of the office's own facilities per room", async () => {
+    const user = userEvent.setup();
+    const facilities = Object.fromEntries(
+      Array.from({ length: 21 }, (_, i) => [`f-${i}`, `Thing ${String(i).padStart(2, '0')}`]),
+    );
+    await open(
+      room({
+        name: 'Huddle',
+        capacity: 4,
+        floor: null,
+        amenities: [],
+        customFacilities: Object.keys(facilities).slice(0, 20),
+      }),
+      undefined,
+      facilities,
+    );
+
+    expect(screen.getByRole('checkbox', { name: 'Thing 20' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Display' })).toBeEnabled();
+    await user.click(screen.getByRole('checkbox', { name: 'Thing 00' }));
+    expect(screen.getByRole('checkbox', { name: 'Thing 20' })).toBeEnabled();
   });
 
   it('needs a name and a sensible number of seats', async () => {

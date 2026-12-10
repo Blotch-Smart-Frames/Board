@@ -1,4 +1,5 @@
-import { Component, input, signal, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, computed, input, signal, viewChild } from '@angular/core';
 import {
   FormField,
   applyWhenValue,
@@ -19,10 +20,12 @@ import {
   DEFAULT_ROOM_CHECK_IN,
   DEFAULT_ROOM_PRIVACY,
   DEFAULT_ROOM_WALK_UP,
+  MAX_ROOM_CUSTOM_FACILITIES,
   ROOM_AMENITIES,
-  ROOM_AMENITY_LABELS,
   ROOM_PRIVACY_OPTIONS,
   WALK_UP_MINUTES,
+  facilityOptions,
+  type OfficeFacilities,
   type RoomAmenity,
   type RoomPrivacy,
   type RoomSettingsInput,
@@ -31,11 +34,15 @@ import {
 
 type RoomFormModel = Omit<RoomSettingsInput, 'floor'> & { floor: string };
 
+const isBuiltIn = (key: string): key is RoomAmenity =>
+  (ROOM_AMENITIES as readonly string[]).includes(key);
+
 const EMPTY_ROOM: RoomFormModel = {
   name: '',
   capacity: 4,
   floor: '',
   amenities: [],
+  customFacilities: [],
   privacy: DEFAULT_ROOM_PRIVACY,
   checkIn: DEFAULT_ROOM_CHECK_IN,
   walkUp: DEFAULT_ROOM_WALK_UP,
@@ -59,7 +66,15 @@ function minutesWithin(value: number | null, low: number, high: number, fallback
  */
 @Component({
   selector: 'app-room-form-dialog',
-  imports: [HlmDialogImports, HlmButton, HlmFieldImports, HlmInput, HlmSpinner, FormField],
+  imports: [
+    HlmDialogImports,
+    HlmButton,
+    HlmFieldImports,
+    HlmInput,
+    HlmSpinner,
+    FormField,
+    NgTemplateOutlet,
+  ],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="max-h-[90dvh] overflow-y-auto sm:max-w-md">
@@ -100,19 +115,43 @@ function minutesWithin(value: number | null, low: number, high: number, fallback
           @for (err of roomForm.capacity().errors(); track err.kind) {
             <hlm-field-error forceShow>{{ err.message }}</hlm-field-error>
           }
-          <fieldset class="flex flex-col gap-2">
-            <legend class="mb-2 text-sm font-medium">Equipment</legend>
-            @for (amenity of amenities; track amenity) {
+          <fieldset>
+            <legend class="mb-2 text-sm font-medium">Facilities</legend>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              @for (option of builtInOptions; track option.key) {
+                <ng-container
+                  [ngTemplateOutlet]="facilityBox"
+                  [ngTemplateOutletContext]="{ $implicit: option }"
+                />
+              }
+            </div>
+            @if (customOptions().length > 0) {
+              <p class="text-muted-foreground mt-3 mb-2 text-xs font-medium">This office's own</p>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                @for (option of customOptions(); track option.key) {
+                  <ng-container
+                    [ngTemplateOutlet]="facilityBox"
+                    [ngTemplateOutletContext]="{ $implicit: option }"
+                  />
+                }
+              </div>
+            } @else {
+              <p class="text-muted-foreground mt-2 text-xs">
+                Add the office's own, like a Zoom Room, from its Facilities.
+              </p>
+            }
+            <ng-template #facilityBox let-option>
               <label class="flex items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   class="accent-primary size-4"
-                  [checked]="model().amenities.includes(amenity)"
-                  (change)="toggleAmenity(amenity)"
+                  [checked]="has(option.key)"
+                  [disabled]="!has(option.key) && atCustomLimit(option.key)"
+                  (change)="toggleFacility(option.key)"
                 />
-                {{ amenityLabels[amenity] }}
+                {{ option.label }}
               </label>
-            }
+            </ng-template>
           </fieldset>
           <fieldset class="flex flex-col gap-2">
             <legend class="mb-2 text-sm font-medium">
@@ -227,11 +266,16 @@ export class RoomFormDialog {
   readonly heading = input('Room');
   readonly submitLabel = input('Save');
   readonly saveHandler = input.required<(room: RoomSettingsInput) => Promise<void>>();
+  /** The office's own facilities, offered after the built-in ones. */
+  readonly facilities = input<OfficeFacilities>({});
 
   private readonly dialog = viewChild.required<HlmDialog>('dialog');
 
-  protected readonly amenities = ROOM_AMENITIES;
-  protected readonly amenityLabels = ROOM_AMENITY_LABELS;
+  protected readonly builtInOptions = facilityOptions();
+  /** The office's own facilities, listed apart from the built-in ones. */
+  protected readonly customOptions = computed(() =>
+    facilityOptions(this.facilities()).slice(ROOM_AMENITIES.length),
+  );
   protected readonly privacyOptions = ROOM_PRIVACY_OPTIONS;
   protected readonly walkUpMinutes = WALK_UP_MINUTES;
 
@@ -283,13 +327,29 @@ export class RoomFormDialog {
     this.dialog().close(undefined);
   }
 
-  protected toggleAmenity(amenity: RoomAmenity): void {
-    this.model.update((room) => ({
-      ...room,
-      amenities: room.amenities.includes(amenity)
-        ? room.amenities.filter((existing) => existing !== amenity)
-        : ROOM_AMENITIES.filter((known) => known === amenity || room.amenities.includes(known)),
-    }));
+  protected has(key: string): boolean {
+    const room = this.model();
+    return isBuiltIn(key) ? room.amenities.includes(key) : room.customFacilities.includes(key);
+  }
+
+  /** Whether the room already has as many of the office's own facilities as the rules allow. */
+  protected atCustomLimit(key: string): boolean {
+    return !isBuiltIn(key) && this.model().customFacilities.length >= MAX_ROOM_CUSTOM_FACILITIES;
+  }
+
+  protected toggleFacility(key: string): void {
+    this.model.update((room) => {
+      if (!isBuiltIn(key)) {
+        const customFacilities = room.customFacilities.includes(key)
+          ? room.customFacilities.filter((existing) => existing !== key)
+          : [...room.customFacilities, key];
+        return { ...room, customFacilities };
+      }
+      const amenities = room.amenities.includes(key)
+        ? room.amenities.filter((existing) => existing !== key)
+        : ROOM_AMENITIES.filter((known) => known === key || room.amenities.includes(known));
+      return { ...room, amenities };
+    });
   }
 
   protected setPrivacy(privacy: RoomPrivacy): void {
@@ -308,12 +368,16 @@ export class RoomFormDialog {
       this.error.set(null);
       this.saving.set(true);
       try {
-        const { name, capacity, floor, amenities, privacy, checkIn, walkUp } = this.model();
+        const { name, capacity, floor, amenities, customFacilities, privacy, checkIn, walkUp } =
+          this.model();
+        const facilities = this.facilities();
         await this.saveHandler()({
           name: name.trim(),
           capacity: Math.round(capacity),
           floor: floor.trim() || null,
           amenities,
+          // Leave out any the office removed while the room had them.
+          customFacilities: customFacilities.filter((id) => id in facilities),
           privacy,
           checkIn: {
             required: checkIn.required,

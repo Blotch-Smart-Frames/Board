@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucidePencil, lucidePlus, lucideQrCode, lucideTrash2 } from '@ng-icons/lucide';
@@ -6,7 +6,7 @@ import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
-import { ROOM_AMENITY_LABELS, type Room } from '../../../shared/types/board';
+import { roomFacilities, type OfficeFacilities, type Room } from '../../../shared/types/board';
 import type { RoomStatus } from '../data/room-time';
 import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
 
@@ -86,10 +86,10 @@ import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
         @if (status(); as status) {
           <app-room-status-badge [status]="status" />
         }
-        @if (room().amenities.length > 0) {
-          <ul class="flex flex-wrap gap-1" aria-label="Equipment">
-            @for (amenity of room().amenities; track amenity) {
-              <li hlmBadge variant="outline">{{ amenityLabels[amenity] }}</li>
+        @if (roomFacilities().length > 0) {
+          <ul class="flex flex-wrap gap-1" aria-label="Facilities">
+            @for (facility of roomFacilities(); track facility.key) {
+              <li hlmBadge variant="outline">{{ facility.label }}</li>
             }
           </ul>
         }
@@ -114,12 +114,17 @@ export class RoomCard {
   readonly room = input.required<Room>();
   readonly officeId = input.required<string>();
   readonly status = input<RoomStatus>();
+  /** Whether to offer the room's door, edit and delete buttons. */
   readonly canManage = input(false);
+  /** The office's own facilities, to name the ones the room has. */
+  readonly facilities = input<OfficeFacilities>({});
   readonly edit = output<void>();
   readonly remove = output<void>();
   /** Open the room's door display settings: display keys and its QR code. */
   readonly door = output<void>();
   readonly book = output<void>();
 
-  protected readonly amenityLabels = ROOM_AMENITY_LABELS;
+  protected readonly roomFacilities = computed(() =>
+    roomFacilities(this.room(), this.facilities()),
+  );
 }

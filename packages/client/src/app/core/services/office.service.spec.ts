@@ -124,6 +124,25 @@ describe('OfficeService', () => {
     });
   });
 
+  it("saves the office's facilities, taking removed ones off rooms in the same batch", async () => {
+    const batch = { update: vi.fn(), commit: vi.fn().mockResolvedValue(undefined) };
+    vi.mocked(writeBatch).mockReturnValue(batch as never);
+
+    await service.updateFacilities('office-1', { 'f-a': 'Zoom Room' }, ['f-b', 'f-c'], ['r1']);
+
+    expect(batch.update).toHaveBeenCalledTimes(2);
+    expect(batch.update).toHaveBeenCalledWith(
+      { path: 'offices/office-1' },
+      { facilities: { 'f-a': 'Zoom Room' }, updatedAt: 'NOW' },
+    );
+    expect(batch.update).toHaveBeenCalledWith(
+      { path: 'offices/office-1/rooms/r1' },
+      { customFacilities: { remove: 'f-b,f-c' }, updatedAt: 'NOW' },
+    );
+    expect(arrayRemove).toHaveBeenCalledWith('f-b', 'f-c');
+    expect(batch.commit).toHaveBeenCalled();
+  });
+
   it('creates a room with its door settings', async () => {
     vi.mocked(addDoc).mockResolvedValue({ id: 'room-1' } as never);
 
@@ -134,6 +153,7 @@ describe('OfficeService', () => {
         capacity: 8,
         floor: null,
         amenities: ['display'],
+        customFacilities: [],
         privacy: 'organizer',
         checkIn: { required: false, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
         walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },
@@ -149,6 +169,7 @@ describe('OfficeService', () => {
         capacity: 8,
         floor: null,
         amenities: ['display'],
+        customFacilities: [],
         privacy: 'organizer',
         checkIn: { required: false, releaseAfterMinutes: 10, opensMinutesBefore: 5 },
         walkUp: { enabled: true, anonymous: false, maxMinutes: 60 },
