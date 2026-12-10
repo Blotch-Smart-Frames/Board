@@ -123,6 +123,20 @@ describe("mirrorBooking", () => {
     await expect(mirror(before, extended)).resolves.toBeNull();
   });
 
+  it("moves an event without sending its title, so one made private in Google stays", async () => {
+    const before = linked();
+    const extended = linked({ end: NOW + 3 * HOUR });
+    google.addEvent(CALENDAR_ID, { ...google.event(CALENDAR_ID, EVENT_ID)!, summary: "1:1 with Ada", visibility: "private" });
+    db.seed("offices/o1/bookings/b1", extended);
+
+    await expect(mirror(before, extended)).resolves.toBe("patched");
+
+    expect(google.event(CALENDAR_ID, EVENT_ID)).toMatchObject({
+      summary: "1:1 with Ada",
+      end: { dateTime: new Date(NOW + 3 * HOUR).toISOString() },
+    });
+  });
+
   it("shortens the event of a meeting ended early", async () => {
     const before = linked();
     const ended = bookingDoc({ google: link, status: "ended", end: NOW + 90 * 60_000 });

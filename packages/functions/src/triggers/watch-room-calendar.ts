@@ -39,18 +39,22 @@ export async function runWatchRoomCalendar(
   // Changes can arrive out of order. One the room has moved on from leaves the work to the newer one.
   if (!stillLinked(await current.get())) return;
 
-  const state = (await ref.get()).data() as CalendarSyncDoc | undefined;
-  if (state?.channel) await stopWatch(google, room.officeId, state.channel);
-  // A deleted room's bookings go with it (see cleanupDeletedRoom).
-  const removed = was && after ? await removeGoogleBookings(google.db, room, now) : 0;
-  const released = was && after ? await releaseBoardEvents(google, room, was, now) : 0;
-  const settled = await google.db.runTransaction(async (tx) => {
-    if (!stillLinked(await tx.get(current))) return false;
+  // Takes the room's sync state over before closing anything, and closes only the channel it
+  // replaced: a change the room moves on from meanwhile can't close the newer calendar's.
+  const replaced = await google.db.runTransaction(async (tx) => {
+    if (!stillLinked(await tx.get(current))) return undefined;
+    const state = (await tx.get(ref)).data() as CalendarSyncDoc | undefined;
     if (!calendarId) tx.delete(ref);
     else tx.set(ref, { ...room, calendarId, channel: null, leaseUntil: 0, dirty: false } satisfies CalendarSyncDoc);
-    return true;
+    return state?.channel ?? null;
   });
-  if (!settled) return;
+  if (replaced === undefined) return;
+  if (replaced) await stopWatch(google, room.officeId, replaced);
+  // Whatever calendar they came from, even one a skipped change left: the room uses only this one now.
+  // Each write checks the room still does, or leaves the rest to the newer change.
+  // A deleted room's bookings go with it (see cleanupDeletedRoom).
+  const removed = after ? await removeGoogleBookings(google.db, room, now, calendarId) : 0;
+  const released = after ? await releaseBoardEvents(google, room, calendarId, now) : 0;
   if (!calendarId) {
     logger.info("Room calendar unlinked", { ...room, removed, released });
     return;

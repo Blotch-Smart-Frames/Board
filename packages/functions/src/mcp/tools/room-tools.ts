@@ -503,7 +503,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
           .min(1)
           .optional()
           .describe("Board to add them to. Defaults to the board of the meeting's agenda."),
-        list: z.string().min(1).optional().describe("List name or id. Defaults to the board's first list."),
+        list: z.string().min(1).optional().describe("List name or id. Defaults to the board's first list that isn't an archive."),
       }),
       annotations: WRITE,
     },

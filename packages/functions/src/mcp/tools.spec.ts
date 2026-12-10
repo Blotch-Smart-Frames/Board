@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("firebase-admin/firestore", () => import("../testing/fake-firestore"));
@@ -107,6 +108,17 @@ describe("tool listing", () => {
     expect(byName.get("create_task")?.annotations.readOnlyHint).toBe(false);
     expect(byName.get("find_free_room")?.annotations.readOnlyHint).toBe(true);
     expect(byName.get("cancel_booking")?.annotations.destructiveHint).toBe(true);
+  });
+
+  it("documents every tool, and no other, in the Board by Blotch skill", async () => {
+    const { result } = await rpc(app, token, "tools/list");
+    const tools = (result?.tools as { name: string }[]).map((tool) => tool.name).sort();
+    const reference = readFileSync(
+      new URL("../../../../skills/board-by-blotch/references/tools.md", import.meta.url),
+      "utf8",
+    );
+    const documented = [...reference.matchAll(/^### `([a-z_]+)`$/gm)].map((match) => match[1]).sort();
+    expect(documented).toEqual(tools);
   });
 });
 

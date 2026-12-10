@@ -123,6 +123,10 @@ export class ActionItemsDialog {
   private readonly existing = signal(0);
   protected readonly boardId = signal<string | null>(null);
   protected readonly text = signal('');
+  /**
+   * A save still on its way. It outlasts closing and reopening the dialog, so
+   * the same items can't be sent twice while the first request is pending.
+   */
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
   /** Counts openings, so a save from an earlier one can't close or fail this one. */
@@ -140,11 +144,23 @@ export class ActionItemsDialog {
       : undefined,
   );
 
-  /** The board's first list that isn't an archive, until another is picked. */
-  protected readonly listId = linkedSignal<string | null>(() => {
-    const archival = this.boards().find((board) => board.id === this.boardId())?.archivalListIds;
-    const lists = this.lists() ?? [];
-    return (lists.find((list) => !archival?.includes(list.id)) ?? lists[0])?.id ?? null;
+  /**
+   * The list picked, or else the board's first list that isn't an archive. A
+   * pick holds while its list is still on the board, so lists being renamed,
+   * moved or added meanwhile don't send the tasks somewhere else.
+   */
+  protected readonly listId = linkedSignal<
+    { lists: List[]; archival: string[] | undefined },
+    string | null
+  >({
+    source: () => ({
+      lists: this.lists() ?? [],
+      archival: this.boards().find((board) => board.id === this.boardId())?.archivalListIds,
+    }),
+    computation: ({ lists, archival }, previous) => {
+      if (lists.some((list) => list.id === previous?.value)) return previous!.value;
+      return (lists.find((list) => !archival?.includes(list.id)) ?? lists[0])?.id ?? null;
+    },
   });
 
   protected readonly titles = computed(() =>
@@ -166,7 +182,6 @@ export class ActionItemsDialog {
     this.boardId.set(booking.agenda?.boardId ?? null);
     this.text.set('');
     this.error.set(null);
-    this.saving.set(false);
     this.session += 1;
     this.dialog().open();
   }
@@ -200,7 +215,7 @@ export class ActionItemsDialog {
     } catch (err) {
       if (current()) this.error.set(bookingErrorMessage(err));
     } finally {
-      if (current()) this.saving.set(false);
+      this.saving.set(false);
     }
   }
 }

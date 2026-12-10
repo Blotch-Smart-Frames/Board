@@ -1,0 +1,12 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/skills/board-by-blotch/**"]
+    },
+    "test:ci:coverage": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/skills/board-by-blotch/**"]
+    }
+  }
+}
