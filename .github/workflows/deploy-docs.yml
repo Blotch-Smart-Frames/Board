@@ -1,0 +1,75 @@
+name: Deploy Docs
+
+# Builds the documentation site in packages/docs and publishes it to GitHub Pages
+# (https://blotch-smart-frames.github.io/Board/). Pull requests that touch the site
+# build it without publishing, so a broken link fails before the merge.
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - packages/docs/**
+      - package-lock.json
+      - .github/workflows/deploy-docs.yml
+  pull_request:
+    paths:
+      - packages/docs/**
+      - package-lock.json
+      - .github/workflows/deploy-docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One publish at a time, and a newer push replaces a waiting one. A pull request's
+  # newer commit cancels its older build.
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the site
+        run: npm run build --workspace=@blotch/board-docs
+
+      - name: Upload the site for GitHub Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: packages/docs/dist
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

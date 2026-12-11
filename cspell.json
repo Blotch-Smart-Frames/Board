@@ -86,6 +86,7 @@
     "*.tsbuildinfo",
     ".angular",
     ".turbo",
+    ".docusaurus",
     ".firebase",
     ".env",
     ".env.*",
