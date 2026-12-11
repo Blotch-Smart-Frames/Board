@@ -26,6 +26,7 @@
               }
             ],
             "styles": ["https://cdn.blotch.app/fonts/font-awesome/css/all.css", "src/styles.css"],
+            "externalDependencies": ["marked-katex-extension"],
             "define": {
               "__BUILD_HASH__": "\"dev\""
             }
