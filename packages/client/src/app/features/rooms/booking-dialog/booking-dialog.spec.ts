@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/angular';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { BookingDialog, type BookingEdit, type BookingRequest } from './booking-dialog';
 import type { BookingSlotDraft } from '../data/room-time';
@@ -210,6 +210,12 @@ describe('BookingDialog', () => {
     }
 
     const hold = () => screen.getByRole('button', { name: 'Hold to cancel booking' });
+    // The dialog's corner X is named Close too, so look in the footer.
+    const close = () => {
+      const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]');
+      if (!footer) throw new Error('The dialog has no footer');
+      return within(footer).getByRole('button', { name: 'Close' });
+    };
 
     it('opens on the booking', async () => {
       await edit();
@@ -220,7 +226,7 @@ describe('BookingDialog', () => {
       expect(screen.getByLabelText('Start')).toHaveValue('10:00');
       expect(screen.getByLabelText('End')).toHaveValue('10:30');
       expect(screen.getByLabelText('Start')).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+      expect(close()).toBeEnabled();
       expect(hold()).toBeEnabled();
       expect(screen.queryByText(/only its end can change/)).not.toBeInTheDocument();
     });

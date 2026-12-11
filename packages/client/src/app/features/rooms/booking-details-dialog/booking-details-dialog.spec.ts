@@ -1,5 +1,5 @@
 import { provideRouter } from '@angular/router';
-import { render, screen, waitFor } from '@testing-library/angular';
+import { render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import type { Booking, BookingStatus } from '../../../shared/types/board';
 import { BookingDetailsDialog } from './booking-details-dialog';
@@ -36,7 +36,10 @@ describe('BookingDetailsDialog', () => {
     expect(screen.getByText('Booked by Bob')).toBeInTheDocument();
     expect(screen.queryByText(/Google Calendar|Ended early/)).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Close' }));
+    // The dialog's corner X is named Close too, so use the footer's button.
+    const footer = document.querySelector<HTMLElement>('[data-slot="dialog-footer"]');
+    if (!footer) throw new Error('The dialog has no footer');
+    await user.click(within(footer).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
