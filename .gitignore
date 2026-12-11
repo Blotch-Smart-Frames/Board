@@ -29,3 +29,6 @@ packages/client/public/version.json
 
 # Turborepo
 .turbo
+
+# Docusaurus
+.docusaurus

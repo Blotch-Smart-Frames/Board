@@ -110,13 +110,13 @@ describe("tool listing", () => {
     expect(byName.get("cancel_booking")?.annotations.destructiveHint).toBe(true);
   });
 
-  it("documents every tool, and no other, in the Board by Blotch skill", async () => {
+  it.each([
+    ["the Board by Blotch skill", "../../../../skills/board-by-blotch/references/tools.md"],
+    ["the docs site", "../../../docs/docs/mcp/tools.md"],
+  ])("documents every tool, and no other, in %s", async (_where, path) => {
     const { result } = await rpc(app, token, "tools/list");
     const tools = (result?.tools as { name: string }[]).map((tool) => tool.name).sort();
-    const reference = readFileSync(
-      new URL("../../../../skills/board-by-blotch/references/tools.md", import.meta.url),
-      "utf8",
-    );
+    const reference = readFileSync(new URL(path, import.meta.url), "utf8");
     const documented = [...reference.matchAll(/^### `([a-z_]+)`$/gm)].map((match) => match[1]).sort();
     expect(documented).toEqual(tools);
   });
