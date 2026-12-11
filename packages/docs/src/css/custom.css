@@ -70,12 +70,21 @@
 
 /* "Open Board" reads as the site's one call to action, like the app's primary button. */
 .navbar-open-board {
-  margin-left: 0.5rem;
-  padding: 0.375rem 0.875rem;
   border-radius: var(--ifm-global-radius);
   background: var(--ifm-color-primary);
   color: #fff;
   font-weight: 600;
+}
+
+/* In the top bar, keep it clear of GitHub on its left and the theme toggle on its right. */
+.navbar__item.navbar-open-board {
+  margin: 0 0.75rem 0 0.5rem;
+  padding: 0.375rem 0.875rem;
+}
+
+/* In the phone menu, keep the menu's own padding so it lines up, and set it off from GitHub. */
+.menu__link.navbar-open-board {
+  margin-top: 0.5rem;
 }
 
 .navbar-open-board:hover {
