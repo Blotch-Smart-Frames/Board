@@ -1,4 +1,4 @@
-import { Service, inject, computed } from '@angular/core';
+import { Service, inject, computed, effect } from '@angular/core';
 import { FIREBASE_AUTH } from '../firebase/firebase.config';
 import { authStateSignal } from '../interop/signal-interop';
 import { AuthService, CalendarAccessError } from './auth.service';
@@ -22,11 +22,23 @@ export class AuthStore {
 
   /** When CalendarService's token stops working, in ms since the epoch; 0 without one. */
   private calendarAccessExpiresAt = 0;
+  /** Who gave CalendarService's token; null without one. */
+  private calendarAccessUid: string | null = null;
 
   readonly user = authStateSignal(this.auth);
 
   readonly isAuthReady = computed(() => this.user() !== undefined);
   readonly isAuthenticated = computed(() => !!this.user());
+
+  constructor() {
+    // Calendar access belongs to the person who gave it. Drop it once anyone
+    // else, or nobody, is signed in: a sign-out in another tab reaches this
+    // tab only through Firebase's auth state, never through logout().
+    effect(() => {
+      const uid = this.user()?.uid;
+      if (this.calendarAccessUid && uid !== this.calendarAccessUid) this.dropCalendarAccess();
+    });
+  }
 
   /**
    * Signs in with Google. It asks for no calendar access: that's asked for
@@ -56,11 +68,17 @@ export class AuthStore {
     if (!uid || this.auth.currentUser?.uid !== uid) throw new CalendarAccessError('cancelled');
     this.calendarService.setAccessToken(accessToken);
     this.calendarAccessExpiresAt = expiresAt;
+    this.calendarAccessUid = uid;
   }
 
   async logout(): Promise<void> {
     await this.authService.signOut();
+    this.dropCalendarAccess();
+  }
+
+  private dropCalendarAccess(): void {
     this.calendarService.setAccessToken(null);
     this.calendarAccessExpiresAt = 0;
+    this.calendarAccessUid = null;
   }
 }

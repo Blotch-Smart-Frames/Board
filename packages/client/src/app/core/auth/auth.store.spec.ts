@@ -146,6 +146,45 @@ describe('AuthStore', () => {
     });
   });
 
+  describe('when someone else signs in, or nobody is', () => {
+    async function grantAsU1(): Promise<AuthStore> {
+      const store = TestBed.inject(AuthStore);
+      TestBed.flushEffects();
+      authCallback({ uid: 'u1' });
+      TestBed.flushEffects();
+      authService.requestCalendarAccess.mockResolvedValue({
+        accessToken: 'u1-token',
+        expiresAt: Date.now() + 3_600_000,
+      });
+      await store.requestCalendarAccess();
+      return store;
+    }
+
+    it.each([
+      ['a sign-out in another tab', null],
+      ['another person signing in', { uid: 'u2' }],
+    ])('drops calendar access after %s, which never calls logout()', async (_, user) => {
+      const store = await grantAsU1();
+
+      authCallback(user);
+      TestBed.flushEffects();
+
+      expect(calendarService.setAccessToken).toHaveBeenLastCalledWith(null);
+      expect(store.hasCalendarAccess()).toBe(false);
+      expect(authService.signOut).not.toHaveBeenCalled();
+    });
+
+    it('keeps calendar access while the same person stays signed in', async () => {
+      const store = await grantAsU1();
+
+      authCallback({ uid: 'u1' });
+      TestBed.flushEffects();
+
+      expect(calendarService.setAccessToken).toHaveBeenLastCalledWith('u1-token');
+      expect(store.hasCalendarAccess()).toBe(true);
+    });
+  });
+
   describe('logout', () => {
     it("signs out and drops the calendar token, so the next person to sign in can't use it", async () => {
       const store = TestBed.inject(AuthStore);
