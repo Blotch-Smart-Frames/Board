@@ -541,6 +541,43 @@ describe('OfficeStore', () => {
       });
     });
 
+    it("shows every room's status as unavailable when today's bookings can't be read, until a retry works", () => {
+      const failures = new Map<string, (error: unknown) => void>();
+      vi.mocked(onSnapshot).mockImplementation((ref: unknown, next: unknown, fail?: unknown) => {
+        const target = ref as { path?: string; ref?: { path: string } };
+        const path = target.path ?? target.ref!.path;
+        callbacks.set(path, next as SnapshotCallback);
+        failures.set(path, fail as (error: unknown) => void);
+        return vi.fn();
+      });
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const store = setUp();
+      emitOffice();
+      TestBed.flushEffects();
+      callbacks.get('offices/hq/rooms')!(collectionSnapshot([{ id: 'r1', order: 'a0' }]));
+
+      failures.get('offices/hq/bookings')!(new Error('permission-denied'));
+      TestBed.flushEffects();
+
+      // Not "Free": nothing is known about the room.
+      expect(store.roomStatuses().get('r1')).toEqual({
+        tone: 'unknown',
+        label: 'Status unavailable',
+      });
+      expect(store.bookingsUnavailable()).toBe(true);
+
+      const listens = vi.mocked(onSnapshot).mock.calls.length;
+      store.retryBookings();
+      TestBed.flushEffects();
+
+      expect(vi.mocked(onSnapshot).mock.calls.length).toBe(listens + 1);
+      expect(store.bookingsUnavailable()).toBe(false);
+      expect(store.roomStatuses().get('r1')).toBeUndefined();
+      emitBookings('offices/hq/bookings', []);
+      expect(store.roomStatuses().get('r1')?.tone).toBe('free');
+      logged.mockRestore();
+    });
+
     it('sends booking changes to the server', async () => {
       const store = setUp();
 

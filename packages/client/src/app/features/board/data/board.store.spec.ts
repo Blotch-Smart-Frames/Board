@@ -137,6 +137,37 @@ describe('BoardStore', () => {
     expect(store.isLoading()).toBe(false);
   });
 
+  it("reports a load error when the lists or tasks can't be read, and retries only what failed", () => {
+    const failures = new Map<string, (error: unknown) => void>();
+    vi.mocked(onSnapshot).mockImplementation((ref: unknown, onNext: unknown, onError?: unknown) => {
+      const path =
+        (ref as { path?: string; ref?: { path: string } }).path ??
+        (ref as { ref: { path: string } }).ref.path;
+      onSnapshotCallbacks.set(path, onNext as SnapshotCallback);
+      failures.set(path, onError as (error: unknown) => void);
+      return vi.fn();
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = TestBed.inject(BoardStore);
+    TestBed.flushEffects();
+    expect(store.loadError()).toBeNull();
+
+    const boom = new Error('unavailable');
+    failures.get('boards/board-1/lists')!(boom);
+    TestBed.flushEffects();
+    expect(store.loadError()).toBe(boom);
+
+    const listens = vi.mocked(onSnapshot).mock.calls.length;
+    store.retryLoad();
+    TestBed.flushEffects();
+
+    // Only the lists listen again; the board and tasks were fine.
+    expect(vi.mocked(onSnapshot).mock.calls.length).toBe(listens + 1);
+    expect(store.loadError()).toBeNull();
+    expect(store.isLoadingLists()).toBe(true);
+    logged.mockRestore();
+  });
+
   it('reports isLoadingLists until the lists snapshot arrives, then false even when empty', () => {
     const store = TestBed.inject(BoardStore);
     TestBed.flushEffects();

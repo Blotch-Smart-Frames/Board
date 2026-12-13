@@ -39,7 +39,13 @@ import {
   type UpdateOfficeInput,
   type UpdateRoomInput,
 } from '../../../shared/types/board';
-import { LOOK_BACK_MS, roomStatuses, timeFormatter, type RoomStatus } from './room-time';
+import {
+  LOOK_BACK_MS,
+  roomStatuses,
+  STATUS_UNAVAILABLE,
+  timeFormatter,
+  type RoomStatus,
+} from './room-time';
 import { browserTimeZone } from './time-zones';
 
 /** How often room statuses are worked out again. */
@@ -156,19 +162,25 @@ export class OfficeStore {
   /** Today's bookings across the office, cancelled ones included. */
   readonly todayBookings = collectionSignal<Booking>(() => this.dayBookingsQuery(this.today()));
 
+  /** Whether today's bookings couldn't be read, so no room's status is known. */
+  readonly bookingsUnavailable = computed(() => !!this.todayBookings.error());
+
+  /** Listens to today's bookings again, after they couldn't be read. */
+  retryBookings(): void {
+    this.todayBookings.retry();
+  }
+
   /**
    * Each room's status now: free, busy or waiting for check-in. Empty until
-   * today's bookings have loaded, so a busy room never shows as free meanwhile.
+   * today's bookings have loaded, so a busy room never shows as free meanwhile,
+   * and unavailable if they couldn't be read.
    */
   readonly roomStatuses = computed<Map<string, RoomStatus>>(() => {
+    const roomIds = (this.rooms() ?? []).map((room) => room.id);
+    if (this.bookingsUnavailable()) return new Map(roomIds.map((id) => [id, STATUS_UNAVAILABLE]));
     const bookings = this.todayBookings();
     if (!bookings) return new Map();
-    return roomStatuses(
-      (this.rooms() ?? []).map((room) => room.id),
-      bookings,
-      this.now(),
-      this.formatTime(),
-    );
+    return roomStatuses(roomIds, bookings, this.now(), this.formatTime());
   });
 
   private readonly profiles = resource({

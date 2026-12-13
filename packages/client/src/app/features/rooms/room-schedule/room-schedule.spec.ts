@@ -105,6 +105,7 @@ function makeStore() {
 }
 
 let emit: (bookings: Booking[]) => void;
+let fail: (error: unknown) => void;
 
 /**
  * Renders the schedule. It opens on the week's calendar; most of these tests
@@ -115,8 +116,9 @@ async function setUp(
   bookings?: Booking[],
   { view = 'list', phone = false }: { view?: 'list' | 'calendar'; phone?: boolean } = {},
 ) {
-  vi.mocked(onSnapshot).mockImplementation((query: unknown, next: unknown) => {
+  vi.mocked(onSnapshot).mockImplementation((query: unknown, next: unknown, error?: unknown) => {
     if ((query as { board?: boolean }).board) return vi.fn();
+    fail = error as (error: unknown) => void;
     emit = (list) =>
       (next as (snapshot: unknown) => void)({
         docs: list.map(({ id, ...data }) => ({ id, data: () => data })),
@@ -185,6 +187,26 @@ describe('RoomSchedule', () => {
     emit([]);
     expect(await screen.findByText('Nothing booked')).toBeInTheDocument();
   });
+
+  it.each(['list', 'calendar'] as const)(
+    "says the bookings couldn't load, not that the room is free, in the %s, and retries",
+    async (view) => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await setUp(makeStore(), undefined, { view });
+
+      fail(new Error('unavailable'));
+
+      expect(await screen.findByText("Couldn't load this room's bookings")).toBeInTheDocument();
+      expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
+      expect(document.querySelector('app-room-calendar')).toBeNull();
+
+      const listens = vi.mocked(onSnapshot).mock.calls.length;
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(vi.mocked(onSnapshot).mock.calls.length).toBe(listens + 1));
+      expect(screen.queryByText("Couldn't load this room's bookings")).not.toBeInTheDocument();
+      logged.mockRestore();
+    },
+  );
 
   it("lists the day's bookings, skipping cancelled ones and ones that ended the day before", async () => {
     await setUp(makeStore(), [

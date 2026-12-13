@@ -140,6 +140,31 @@ describe('docSignal', () => {
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
   });
+
+  it('keeps the error, so a failed read can be told from a missing document, and retry() listens again', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ref = fakeDocRef();
+    const result = TestBed.runInInjectionContext(() => docSignal(() => ref));
+    await flush();
+    expect(result.error()).toBeNull();
+
+    const boom = new Error('boom');
+    const first = docCallbacks.get(ref)!;
+    first.onError(boom);
+    await flush();
+    expect(result.error()).toBe(boom);
+
+    result.retry();
+    await flush();
+    expect(docCallbacks.get(ref)).not.toBe(first);
+    expect(result()).toBeUndefined();
+    expect(result.error()).toBeNull();
+
+    docCallbacks.get(ref)!.onNext({ exists: () => true, id: 'a', data: () => ({ v: 1 }) });
+    await flush();
+    expect(result()).toEqual({ id: 'a', v: 1 });
+    spy.mockRestore();
+  });
 });
 
 describe('collectionSignal', () => {
@@ -195,6 +220,51 @@ describe('collectionSignal', () => {
 
     expect(result()).toEqual([]);
     expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('keeps the error, so a failed read can be told from an empty one, and retry() listens again', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const q = fakeQuery();
+    const result = TestBed.runInInjectionContext(() => collectionSignal(() => q));
+    await flush();
+    expect(result.error()).toBeNull();
+
+    const boom = new Error('permission-denied');
+    const first = colCallbacks.get(q)!;
+    first.onError(boom);
+    await flush();
+    expect(result.error()).toBe(boom);
+
+    result.retry();
+    await flush();
+    expect(first.unsubscribe).toHaveBeenCalled();
+    expect(colCallbacks.get(q)).not.toBe(first);
+    expect(result()).toBeUndefined();
+    expect(result.error()).toBeNull();
+
+    colCallbacks.get(q)!.onNext({ docs: [{ id: 'x', data: () => ({}) }] });
+    await flush();
+    expect(result()).toEqual([{ id: 'x' }]);
+    spy.mockRestore();
+  });
+
+  it('forgets the error when the query changes', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const which = signal<'a' | 'b'>('a');
+    const qA = fakeQuery('a');
+    const qB = fakeQuery('b');
+    const result = TestBed.runInInjectionContext(() =>
+      collectionSignal(() => (which() === 'a' ? qA : qB)),
+    );
+    await flush();
+
+    colCallbacks.get(qA)!.onError(new Error('boom'));
+    await flush();
+    which.set('b');
+    await flush();
+
+    expect(result.error()).toBeNull();
     spy.mockRestore();
   });
 

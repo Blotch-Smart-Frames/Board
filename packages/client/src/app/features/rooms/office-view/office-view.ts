@@ -12,6 +12,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import {
   lucideCalendar,
+  lucideCloudAlert,
   lucideDoorOpen,
   lucideListChecks,
   lucideLogOut,
@@ -21,6 +22,7 @@ import {
   lucideUsers,
 } from '@ng-icons/lucide';
 import { toast } from '@spartan-ng/brain/sonner';
+import { HlmAlertImports } from '@spartan-ng/helm/alert';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
@@ -73,6 +75,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
   selector: 'app-office-view',
   imports: [
     BookingDialog,
+    HlmAlertImports,
     HlmButton,
     HlmEmptyImports,
     HlmSpinner,
@@ -90,6 +93,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
   providers: [
     provideIcons({
       lucideCalendar,
+      lucideCloudAlert,
       lucideDoorOpen,
       lucideListChecks,
       lucideLogOut,
@@ -215,6 +219,25 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
               </button>
             }
           </div>
+          @if (store.bookingsUnavailable()) {
+            <div hlmAlert variant="destructive" class="mt-4">
+              <ng-icon name="lucideCloudAlert" />
+              <h2 hlmAlertTitle>Couldn't load today's bookings</h2>
+              <p hlmAlertDescription>
+                Rooms' status is unavailable until they load. Check your connection, then try again.
+              </p>
+              <button
+                hlmAlertAction
+                hlmBtn
+                variant="outline"
+                size="sm"
+                type="button"
+                (click)="store.retryBookings()"
+              >
+                Retry
+              </button>
+            </div>
+          }
           @let visible = visibleRooms(rooms);
           @if (visible.length > 0) {
             <ul class="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Rooms">

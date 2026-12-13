@@ -98,6 +98,44 @@ describe('BoardWorkspace', () => {
     expect(screen.getByRole('link', { name: /go to boards/i })).toHaveAttribute('href', '/');
   });
 
+  it("says the board couldn't load, not that it's empty, and loads it on Retry", async () => {
+    const user = userEvent.setup();
+    stubMatchMedia();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let listsFail = true;
+    vi.mocked(onSnapshot).mockImplementation((ref: unknown, onNext: unknown, onError: unknown) => {
+      const path = (ref as { path?: string }).path ?? (ref as { ref: { path: string } }).ref.path;
+      if (path === 'boards/board-1/lists' && listsFail) {
+        (onError as (error: unknown) => void)(new Error('unavailable'));
+      } else {
+        (onNext as (snapshot: unknown) => void)({
+          exists: () => true,
+          id: 'board-1',
+          data: () => ({ title: 'My Board', ownerId: 'u1', collaborators: [] }),
+          docs: [],
+        });
+      }
+      return vi.fn();
+    });
+
+    await render(BoardWorkspace, {
+      providers: [
+        ...commonProviders('board-1'),
+        { provide: UserService, useValue: { getUsersByIds: vi.fn().mockResolvedValue([]) } },
+      ],
+    });
+
+    expect(await screen.findByText("Couldn't load this board")).toBeInTheDocument();
+    expect(screen.queryByText(/no lists yet/i)).not.toBeInTheDocument();
+
+    listsFail = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText(/no lists yet/i)).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load this board")).not.toBeInTheDocument();
+    logged.mockRestore();
+  });
+
   it('renders the kanban board by default and switches to the timeline view', async () => {
     const user = userEvent.setup();
     stubMatchMedia();
