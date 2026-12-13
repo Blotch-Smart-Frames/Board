@@ -235,6 +235,27 @@ describe('TaskSprintTab', () => {
       expect(store.updateTask).toHaveBeenCalledWith('t1', { calendarSyncEnabled: true });
     });
 
+    it('shows the task as it is now when access is refused, if it changed meanwhile', async () => {
+      const user = userEvent.setup();
+      const task = fakeTask({ ...due, calendarSyncEnabled: false });
+      const { store, authStore, providers } = setup(task, [], null, { calendarAccess: false });
+      let refuse!: (error: unknown) => void;
+      authStore.requestCalendarAccess.mockReturnValue(
+        new Promise<void>((_, reject) => (refuse = reject)),
+      );
+      const view = await render(TaskSprintTab, { providers, inputs: { task, boardId: 'board-1' } });
+
+      const toggle = screen.getByLabelText('Sync with Google Calendar');
+      await user.click(toggle);
+      // A teammate turns sync on for the task while Google's window is open.
+      view.fixture.componentRef.setInput('task', { ...task, calendarSyncEnabled: true });
+      refuse(new CalendarAccessError('cancelled'));
+
+      await waitFor(() => expect(toggle).not.toBeDisabled());
+      expect(toggle).toBeChecked();
+      expect(store.updateTask).not.toHaveBeenCalled();
+    });
+
     it('asks for access before turning sync off, when there is an event to delete', async () => {
       const user = userEvent.setup();
       const task = fakeTask({ ...due, calendarSyncEnabled: true, calendarEventId: 'event-1' });

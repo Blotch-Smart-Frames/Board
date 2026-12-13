@@ -133,7 +133,8 @@ export class TaskSprintTab {
       try {
         await this.authStore.requestCalendarAccess();
       } catch (error) {
-        this.calendarSync.set(!enabled);
+        // The task as it is now: a teammate may have changed it while Google's window was open.
+        this.calendarSync.set(this.task().calendarSyncEnabled);
         const reason = error instanceof CalendarAccessError ? error.reason : 'error';
         if (reason !== 'cancelled') toast.error(CALENDAR_ACCESS_ERRORS[reason]);
         return;
