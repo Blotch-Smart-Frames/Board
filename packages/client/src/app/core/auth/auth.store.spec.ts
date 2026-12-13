@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { onAuthStateChanged } from 'firebase/auth';
 import { FIREBASE_AUTH } from '../firebase/firebase.config';
-import { AuthService } from './auth.service';
+import { AuthService, CalendarAccessError } from './auth.service';
 import { UserService } from '../services/user.service';
 import { CalendarService } from '../services/calendar.service';
 import { AuthStore } from './auth.store';
@@ -21,9 +21,11 @@ describe('AuthStore', () => {
   let userService: { syncUserProfile: ReturnType<typeof vi.fn> };
   let calendarService: { setAccessToken: ReturnType<typeof vi.fn> };
   let authCallback: AuthCallback;
+  let fakeAuth: { currentUser: { uid: string } | null };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    fakeAuth = { currentUser: { uid: 'u1' } };
     authService = {
       signInWithGoogle: vi.fn(),
       requestCalendarAccess: vi.fn(),
@@ -39,7 +41,7 @@ describe('AuthStore', () => {
 
     TestBed.configureTestingModule({
       providers: [
-        { provide: FIREBASE_AUTH, useValue: {} },
+        { provide: FIREBASE_AUTH, useValue: fakeAuth },
         { provide: AuthService, useValue: authService },
         { provide: UserService, useValue: userService },
         { provide: CalendarService, useValue: calendarService },
@@ -108,6 +110,29 @@ describe('AuthStore', () => {
       vi.setSystemTime(new Date('2026-12-13T10:59:00Z'));
       expect(store.hasCalendarAccess()).toBe(false);
     });
+
+    it.each([
+      ['the person signed out', null],
+      ['someone else signed in', { uid: 'u2' }],
+    ])(
+      "drops a grant that finishes after %s, so it can't reach the next person",
+      async (_, currentUser) => {
+        const store = TestBed.inject(AuthStore);
+        let grant!: (access: { accessToken: string; expiresAt: number }) => void;
+        authService.requestCalendarAccess.mockReturnValue(
+          new Promise((resolve) => (grant = resolve)),
+        );
+
+        const request = store.requestCalendarAccess();
+        await store.logout();
+        fakeAuth.currentUser = currentUser;
+        grant({ accessToken: 'u1-token', expiresAt: Date.now() + 3_600_000 });
+
+        await expect(request).rejects.toEqual(new CalendarAccessError('cancelled'));
+        expect(calendarService.setAccessToken).not.toHaveBeenCalledWith('u1-token');
+        expect(store.hasCalendarAccess()).toBe(false);
+      },
+    );
 
     it('passes on a refusal, and keeps no access', async () => {
       const store = TestBed.inject(AuthStore);

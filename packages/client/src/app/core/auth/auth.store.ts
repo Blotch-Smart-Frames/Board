@@ -1,7 +1,7 @@
 import { Service, inject, computed } from '@angular/core';
 import { FIREBASE_AUTH } from '../firebase/firebase.config';
 import { authStateSignal } from '../interop/signal-interop';
-import { AuthService } from './auth.service';
+import { AuthService, CalendarAccessError } from './auth.service';
 import { UserService } from '../services/user.service';
 import { CalendarService } from '../services/calendar.service';
 
@@ -48,7 +48,12 @@ export class AuthStore {
    * Rejects with a CalendarAccessError when access isn't given.
    */
   async requestCalendarAccess(): Promise<void> {
+    const uid = this.auth.currentUser?.uid;
     const { accessToken, expiresAt } = await this.authService.requestCalendarAccess();
+    // Google's window stays open beside Board, so the person may have signed
+    // out, here or in another tab, before it finished. The token is theirs:
+    // never hand it to whoever is signed in now.
+    if (!uid || this.auth.currentUser?.uid !== uid) throw new CalendarAccessError('cancelled');
     this.calendarService.setAccessToken(accessToken);
     this.calendarAccessExpiresAt = expiresAt;
   }
