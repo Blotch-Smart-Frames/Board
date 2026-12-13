@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, linkedSignal } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { toast } from '@spartan-ng/brain/sonner';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmCalendarImports } from '@spartan-ng/helm/calendar';
@@ -64,7 +64,7 @@ const CALENDAR_ACCESS_ERRORS: Record<Exclude<CalendarAccessFailure, 'cancelled'>
       <hlm-switch
         inputId="task-calendar-sync"
         [checked]="calendarSync()"
-        [disabled]="!task().dueDate"
+        [disabled]="!task().dueDate || askingForAccess()"
         (checkedChange)="onCalendarSyncChange($event)"
       />
       <div hlmFieldContent>
@@ -89,6 +89,8 @@ export class TaskSprintTab {
   protected readonly sprints = computed(() => this.store.sprints() ?? []);
   /** The switch: it can run ahead of the task while Google is asked for access, and go back if access isn't given. */
   protected readonly calendarSync = linkedSignal(() => this.task().calendarSyncEnabled);
+  /** Google's window is open beside Board, so the switch waits for it rather than take another change. */
+  protected readonly askingForAccess = signal(false);
 
   protected onStartDateChange(date: Date | undefined): void {
     const task = this.task();
@@ -127,6 +129,7 @@ export class TaskSprintTab {
     // calendar access, which sign-in doesn't ask for, so ask now: from the
     // click, since browsers block popups that don't follow one.
     if ((enabled || task.calendarEventId) && !this.authStore.hasCalendarAccess()) {
+      this.askingForAccess.set(true);
       try {
         await this.authStore.requestCalendarAccess();
       } catch (error) {
@@ -134,6 +137,8 @@ export class TaskSprintTab {
         const reason = error instanceof CalendarAccessError ? error.reason : 'error';
         if (reason !== 'cancelled') toast.error(CALENDAR_ACCESS_ERRORS[reason]);
         return;
+      } finally {
+        this.askingForAccess.set(false);
       }
     }
     this.store.updateTask(task.id, { calendarSyncEnabled: enabled });

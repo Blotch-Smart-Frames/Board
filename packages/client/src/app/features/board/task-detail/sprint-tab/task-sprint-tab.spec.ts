@@ -210,6 +210,31 @@ describe('TaskSprintTab', () => {
       expect(store.updateTask).not.toHaveBeenCalled();
     });
 
+    it("doesn't take another change while Google's window is open", async () => {
+      const user = userEvent.setup();
+      const task = fakeTask({ ...due, calendarSyncEnabled: false });
+      const { store, authStore, providers } = setup(task, [], null, { calendarAccess: false });
+      let grant!: () => void;
+      authStore.requestCalendarAccess.mockReturnValue(
+        new Promise<void>((resolve) => (grant = resolve)),
+      );
+      await render(TaskSprintTab, { providers, inputs: { task, boardId: 'board-1' } });
+
+      const toggle = screen.getByLabelText('Sync with Google Calendar');
+      await user.click(toggle);
+
+      await waitFor(() => expect(toggle).toBeDisabled());
+      await user.click(toggle);
+      expect(store.updateTask).not.toHaveBeenCalled();
+
+      grant();
+
+      await waitFor(() => expect(toggle).not.toBeDisabled());
+      expect(toggle).toBeChecked();
+      expect(store.updateTask).toHaveBeenCalledTimes(1);
+      expect(store.updateTask).toHaveBeenCalledWith('t1', { calendarSyncEnabled: true });
+    });
+
     it('asks for access before turning sync off, when there is an event to delete', async () => {
       const user = userEvent.setup();
       const task = fakeTask({ ...due, calendarSyncEnabled: true, calendarEventId: 'event-1' });
