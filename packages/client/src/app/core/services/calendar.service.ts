@@ -10,7 +10,7 @@ import type {
 export class CalendarService {
   private accessToken: string | null = null;
 
-  setAccessToken(token: string): void {
+  setAccessToken(token: string | null): void {
     this.accessToken = token;
   }
 

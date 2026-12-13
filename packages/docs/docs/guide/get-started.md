@@ -6,7 +6,7 @@ sidebar_position: 1
 
 ## Sign in
 
-Open [Board](https://board-by-blotch.web.app) and choose **Sign in with Google**. There's no separate account to make: Board uses your Google account, and asks for access to your Google Calendar so it can [put tasks' due dates on it](./boards/google-calendar.md) when you ask it to.
+Open [Board](https://board-by-blotch.web.app) and choose **Sign in with Google**. There's no separate account to make: Board uses your Google account. It asks for access to your Google Calendar only when you [put a task's due date on it](./boards/google-calendar.md).
 
 ## Find your way around
 

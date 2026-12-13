@@ -15,6 +15,7 @@ vi.mock('firebase/auth', () => ({
 describe('AuthStore', () => {
   let authService: {
     signInWithGoogle: ReturnType<typeof vi.fn>;
+    requestCalendarAccess: ReturnType<typeof vi.fn>;
     signOut: ReturnType<typeof vi.fn>;
   };
   let userService: { syncUserProfile: ReturnType<typeof vi.fn> };
@@ -23,7 +24,11 @@ describe('AuthStore', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    authService = { signInWithGoogle: vi.fn(), signOut: vi.fn().mockResolvedValue(undefined) };
+    authService = {
+      signInWithGoogle: vi.fn(),
+      requestCalendarAccess: vi.fn(),
+      signOut: vi.fn().mockResolvedValue(undefined),
+    };
     userService = { syncUserProfile: vi.fn().mockResolvedValue(undefined) };
     calendarService = { setAccessToken: vi.fn() };
 
@@ -65,29 +70,71 @@ describe('AuthStore', () => {
     expect(store.user()).toEqual({ uid: 'u1' });
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   describe('login', () => {
-    it('stores the access token, forwards it to CalendarService, and syncs the profile', async () => {
+    it('syncs the profile, and gives CalendarService nothing: sign-in asks for no calendar access', async () => {
       const store = TestBed.inject(AuthStore);
       const user = { uid: 'u1' };
-      authService.signInWithGoogle.mockResolvedValue({ user, accessToken: 'gcal-token' });
+      authService.signInWithGoogle.mockResolvedValue(user);
 
       await store.login();
 
-      expect(store.accessToken()).toBe('gcal-token');
-      expect(calendarService.setAccessToken).toHaveBeenCalledWith('gcal-token');
       expect(userService.syncUserProfile).toHaveBeenCalledWith(user);
+      expect(calendarService.setAccessToken).not.toHaveBeenCalled();
+      expect(store.hasCalendarAccess()).toBe(false);
+    });
+  });
+
+  describe('requestCalendarAccess', () => {
+    it('hands the token to CalendarService, and counts as access until a minute before it ends', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-13T10:00:00Z') });
+      const store = TestBed.inject(AuthStore);
+      authService.requestCalendarAccess.mockResolvedValue({
+        accessToken: 'gcal-token',
+        expiresAt: new Date('2026-12-13T11:00:00Z').getTime(),
+      });
+
+      await store.requestCalendarAccess();
+
+      expect(calendarService.setAccessToken).toHaveBeenCalledWith('gcal-token');
+      expect(store.hasCalendarAccess()).toBe(true);
+
+      vi.setSystemTime(new Date('2026-12-13T10:58:59Z'));
+      expect(store.hasCalendarAccess()).toBe(true);
+
+      vi.setSystemTime(new Date('2026-12-13T10:59:00Z'));
+      expect(store.hasCalendarAccess()).toBe(false);
+    });
+
+    it('passes on a refusal, and keeps no access', async () => {
+      const store = TestBed.inject(AuthStore);
+      const refusal = new Error('cancelled');
+      authService.requestCalendarAccess.mockRejectedValue(refusal);
+
+      await expect(store.requestCalendarAccess()).rejects.toBe(refusal);
+
+      expect(calendarService.setAccessToken).not.toHaveBeenCalled();
+      expect(store.hasCalendarAccess()).toBe(false);
     });
   });
 
   describe('logout', () => {
-    it('signs out and clears the access token', async () => {
+    it("signs out and drops the calendar token, so the next person to sign in can't use it", async () => {
       const store = TestBed.inject(AuthStore);
-      store.accessToken.set('stale-token');
+      authService.requestCalendarAccess.mockResolvedValue({
+        accessToken: 'gcal-token',
+        expiresAt: Date.now() + 3_600_000,
+      });
+      await store.requestCalendarAccess();
 
       await store.logout();
 
       expect(authService.signOut).toHaveBeenCalled();
-      expect(store.accessToken()).toBeNull();
+      expect(calendarService.setAccessToken).toHaveBeenLastCalledWith(null);
+      expect(store.hasCalendarAccess()).toBe(false);
     });
   });
 });

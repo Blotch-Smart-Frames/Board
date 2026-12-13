@@ -1,11 +1,27 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal } from '@angular/core';
+import { toast } from '@spartan-ng/brain/sonner';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmCalendarImports } from '@spartan-ng/helm/calendar';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmSwitch } from '@spartan-ng/helm/switch';
 import { SprintManagement } from '../sprint/sprint-management';
 import { BoardStore } from '../../data/board.store';
+import { AuthStore } from '../../../../core/auth/auth.store';
+import {
+  CalendarAccessError,
+  type CalendarAccessFailure,
+} from '../../../../core/auth/auth.service';
 import type { Task } from '../../../../shared/types/board';
+
+/** What to say when Google didn't give calendar access. Closing Google's window needs no message. */
+const CALENDAR_ACCESS_ERRORS: Record<Exclude<CalendarAccessFailure, 'cancelled'>, string> = {
+  blocked: "Your browser blocked Google's window. Allow pop-ups for Board, then try again.",
+  scopes:
+    'Board needs to see and edit your calendar events to sync this task. Try again, and leave that box checked.',
+  account:
+    'Choose the Google account you signed in to Board with. Its calendar is the one Board syncs with.',
+  error: "Couldn't connect to Google Calendar. Please try again.",
+};
 
 @Component({
   selector: 'app-task-sprint-tab',
@@ -47,7 +63,7 @@ import type { Task } from '../../../../shared/types/board';
     <div hlmField orientation="horizontal">
       <hlm-switch
         inputId="task-calendar-sync"
-        [checked]="task().calendarSyncEnabled"
+        [checked]="calendarSync()"
         [disabled]="!task().dueDate"
         (checkedChange)="onCalendarSyncChange($event)"
       />
@@ -62,6 +78,7 @@ import type { Task } from '../../../../shared/types/board';
 })
 export class TaskSprintTab {
   protected readonly store = inject(BoardStore);
+  private readonly authStore = inject(AuthStore);
 
   readonly task = input.required<Task>();
   readonly boardId = input.required<string>();
@@ -70,6 +87,8 @@ export class TaskSprintTab {
   protected readonly dueDate = computed(() => this.task().dueDate?.toDate());
   /* v8 ignore next -- defensive: sprints() is seeded to an array before this template reads it @preserve */
   protected readonly sprints = computed(() => this.store.sprints() ?? []);
+  /** The switch: it can run ahead of the task while Google is asked for access, and go back if access isn't given. */
+  protected readonly calendarSync = linkedSignal(() => this.task().calendarSyncEnabled);
 
   protected onStartDateChange(date: Date | undefined): void {
     const task = this.task();
@@ -101,7 +120,22 @@ export class TaskSprintTab {
     this.store.updateTask(this.task().id, { startDate, dueDate: endDate });
   }
 
-  protected onCalendarSyncChange(enabled: boolean): void {
-    this.store.updateTask(this.task().id, { calendarSyncEnabled: enabled });
+  protected async onCalendarSyncChange(enabled: boolean): Promise<void> {
+    const task = this.task();
+    this.calendarSync.set(enabled);
+    // Turning sync on adds an event, and turning it off deletes one. Both need
+    // calendar access, which sign-in doesn't ask for, so ask now: from the
+    // click, since browsers block popups that don't follow one.
+    if ((enabled || task.calendarEventId) && !this.authStore.hasCalendarAccess()) {
+      try {
+        await this.authStore.requestCalendarAccess();
+      } catch (error) {
+        this.calendarSync.set(!enabled);
+        const reason = error instanceof CalendarAccessError ? error.reason : 'error';
+        if (reason !== 'cancelled') toast.error(CALENDAR_ACCESS_ERRORS[reason]);
+        return;
+      }
+    }
+    this.store.updateTask(task.id, { calendarSyncEnabled: enabled });
   }
 }

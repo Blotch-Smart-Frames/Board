@@ -9,11 +9,8 @@ describe('GOOGLE_CONFIG', () => {
     expect(GOOGLE_CONFIG.calendarId).toBe('primary');
   });
 
-  it('requests full calendar and event scopes', () => {
-    expect(GOOGLE_CONFIG.scopes).toEqual([
-      'https://www.googleapis.com/auth/calendar',
-      'https://www.googleapis.com/auth/calendar.events',
-    ]);
+  it('asks for calendar events only, not full access to every calendar', () => {
+    expect(GOOGLE_CONFIG.scopes).toEqual(['https://www.googleapis.com/auth/calendar.events']);
   });
 });
 
