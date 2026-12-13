@@ -10,6 +10,8 @@ Anyone in an office can book its rooms. A booking lasts up to 12 hours, can star
 
 Open **Rooms**, then the office. Each room's card shows its seats, where it is, its facilities, and whether it's free now and until when. Narrow the list with **Free now** and the facility filters above the rooms.
 
+If Board can't read today's bookings, when you're offline for instance, the cards say **Status unavailable** rather than showing a room as free. Choose **Retry** above the rooms to try again.
+
 ## Book from the room's card
 
 1. Choose **Book** on the room's card.
@@ -26,6 +28,8 @@ Choose a room to see its week.
 - **Click** your booking to change it. Choose someone else's to see who booked it.
 
 **List** shows the room's day as a list instead, with what you can do to each meeting.
+
+If the room's bookings can't be read, the page says so in place of the calendar or list, so a room never looks free when it might not be. Choose **Retry** to try again.
 
 ## Change or cancel a booking
 

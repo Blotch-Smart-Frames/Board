@@ -1,4 +1,4 @@
-import { computed, type Signal } from '@angular/core';
+import { computed, signal, type Signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { Observable, of, switchMap } from 'rxjs';
 import {
@@ -11,65 +11,86 @@ import {
 import { onAuthStateChanged, type Auth, type User } from 'firebase/auth';
 
 /**
- * Bridges a reactive Firestore document reference into a signal of its data.
- * Re-subscribes via switchMap whenever the ref changes (e.g. a different
- * boardId), immediately clearing to `undefined` first so a new subscription
- * never briefly shows the previous document's data.
+ * A live Firestore read as a signal: `undefined` until the first snapshot.
+ *
+ * When the listener fails (permission denied, a missing index, the network),
+ * the value is `null` or `[]`, as it always has been, so callers that don't
+ * look at `error` keep working. `error` holds what went wrong, so a failed
+ * read can be told from one that found nothing, and `retry()` listens again.
  */
-export function docSignal<T>(
-  refFn: () => DocumentReference<DocumentData> | null,
-): Signal<T | null | undefined> {
-  const value$ = toObservable(computed(refFn)).pipe(
-    switchMap((ref) => {
-      if (!ref) return of(null);
-      return new Observable<T | null | undefined>((subscriber) => {
-        subscriber.next(undefined);
-        return onSnapshot(
-          ref,
-          (snapshot) => {
-            subscriber.next(
-              snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as T) : null,
-            );
-          },
-          (error) => {
-            console.error(error);
-            subscriber.next(null);
-          },
-        );
-      });
-    }),
-  );
-
-  return toSignal(value$, { initialValue: undefined });
-}
+export type LiveSignal<T> = Signal<T | undefined> & {
+  /** Why the listener stopped, or null while it's live or loading. */
+  readonly error: Signal<unknown>;
+  /** Listens again, from loading, after an error. */
+  retry(): void;
+};
 
 /**
- * Bridges a reactive Firestore collection/query into a signal of its docs.
- * Same switchMap-based resubscription and stale-data-clearing as docSignal.
+ * Bridges a reactive Firestore source into a LiveSignal. Re-subscribes via
+ * switchMap whenever the source changes (e.g. a different boardId) or on
+ * retry(), immediately clearing to `undefined` first so a new subscription
+ * never briefly shows the previous source's data.
  */
-export function collectionSignal<T>(
-  queryFn: () => Query<DocumentData> | CollectionReference<DocumentData> | null,
-): Signal<T[] | undefined> {
-  const value$ = toObservable(computed(queryFn)).pipe(
-    switchMap((queryOrCollection) => {
-      if (!queryOrCollection) return of([]);
-      return new Observable<T[] | undefined>((subscriber) => {
+function liveSignal<S, T>(
+  sourceFn: () => S | null,
+  none: T,
+  listen: (source: S, next: (value: T) => void, fail: (error: unknown) => void) => () => void,
+): LiveSignal<T> {
+  const source = computed(sourceFn);
+  const attempt = signal(0);
+  const error = signal<unknown>(null);
+  const value$ = toObservable(computed(() => ({ source: source(), attempt: attempt() }))).pipe(
+    switchMap(({ source }) => {
+      error.set(null);
+      if (!source) return of(none);
+      return new Observable<T | undefined>((subscriber) => {
         subscriber.next(undefined);
-        return onSnapshot(
-          queryOrCollection,
-          (snapshot) => {
-            subscriber.next(snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as T));
-          },
-          (error) => {
-            console.error(error);
-            subscriber.next([]);
+        return listen(
+          source,
+          (value) => subscriber.next(value),
+          (err) => {
+            console.error(err);
+            error.set(err);
+            subscriber.next(none);
           },
         );
       });
     }),
   );
 
-  return toSignal(value$, { initialValue: undefined });
+  return Object.assign(toSignal(value$, { initialValue: undefined }), {
+    error: error.asReadonly(),
+    retry: () => attempt.update((n) => n + 1),
+  });
+}
+
+/** Bridges a reactive Firestore document reference into a LiveSignal of its data. */
+export function docSignal<T>(
+  refFn: () => DocumentReference<DocumentData> | null,
+): LiveSignal<T | null> {
+  return liveSignal<DocumentReference<DocumentData>, T | null>(refFn, null, (ref, next, fail) =>
+    onSnapshot(
+      ref,
+      (snapshot) => next(snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as T) : null),
+      fail,
+    ),
+  );
+}
+
+/** Bridges a reactive Firestore collection/query into a LiveSignal of its docs. */
+export function collectionSignal<T>(
+  queryFn: () => Query<DocumentData> | CollectionReference<DocumentData> | null,
+): LiveSignal<T[]> {
+  return liveSignal<Query<DocumentData> | CollectionReference<DocumentData>, T[]>(
+    queryFn,
+    [],
+    (queryOrCollection, next, fail) =>
+      onSnapshot(
+        queryOrCollection,
+        (snapshot) => next(snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as T)),
+        fail,
+      ),
+  );
 }
 
 /** Bridges Firebase Auth's callback-based state into a signal. `undefined` until the first callback fires. */

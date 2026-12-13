@@ -14,8 +14,12 @@ import {
 /** A booking with the times `roomStateAt` works from. */
 export type BookingSlot = BookingSpan & { booking: Booking };
 
-export type RoomStatusTone = RoomState['status'];
+/** A room's state, or `unknown` when its bookings couldn't be read. */
+export type RoomStatusTone = RoomState['status'] | 'unknown';
 export type RoomStatus = { tone: RoomStatusTone; label: string };
+
+/** Shown in place of a status when the room's bookings couldn't be read, so it never looks free. */
+export const STATUS_UNAVAILABLE: RoomStatus = { tone: 'unknown', label: 'Status unavailable' };
 
 /** Formats instants as wall-clock times in one zone. */
 export type TimeFormatter = (instant: number) => string;

@@ -179,6 +179,21 @@ export class BoardStore {
   readonly isLoading = computed(() => !!this.boardId() && this.board() === undefined);
 
   /**
+   * Why the board, its lists or its tasks couldn't be read, or null. Without
+   * it, a failed read looks like a board that doesn't exist or has no lists.
+   */
+  readonly loadError = computed(
+    () => this.board.error() ?? this.lists.error() ?? this.tasks.error() ?? null,
+  );
+
+  /** Listens again to whichever of the board, its lists and its tasks couldn't be read. */
+  retryLoad(): void {
+    for (const live of [this.board, this.lists, this.tasks]) {
+      if (live.error()) live.retry();
+    }
+  }
+
+  /**
    * True until the board's lists collection has received its first snapshot.
    * Distinct from an empty board (`lists()` is `[]`): lets the UI show a spinner
    * during the initial fetch instead of flashing the "No lists yet" empty state.

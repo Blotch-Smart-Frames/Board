@@ -67,6 +67,8 @@ function makeStore(role: OfficeRole = 'owner', facilities: OfficeFacilities = {}
       new Map<string, RoomStatus>([['r1', { tone: 'free', label: 'Free until 11:00 AM' }]]),
     ),
     todayBookings: signal<Booking[] | undefined>(undefined),
+    bookingsUnavailable: signal(false),
+    retryBookings: vi.fn(),
     bookRoom: vi.fn().mockResolvedValue('b1'),
     updateOffice: vi.fn().mockResolvedValue(undefined),
     deleteOffice: vi.fn().mockResolvedValue(undefined),
@@ -169,6 +171,20 @@ describe('OfficeView', () => {
     await user.click(screen.getByRole('button', { name: 'Book Boardroom' }));
     expect(await screen.findByLabelText('Start')).toHaveValue('11:00');
     expect(screen.getByLabelText('End')).toHaveValue('11:30');
+  });
+
+  it("says rooms' status is unavailable when today's bookings can't be read, and retries", async () => {
+    const store = makeStore();
+    store.bookingsUnavailable.set(true);
+    store.roomStatuses.set(new Map([['r1', { tone: 'unknown', label: 'Status unavailable' }]]));
+    await setUp(store);
+
+    expect(screen.getByText('Status unavailable')).toBeInTheDocument();
+    expect(screen.queryByText(/Free until/)).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn't load today's bookings")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(store.retryBookings).toHaveBeenCalled();
   });
 
   it('shows a spinner while rooms load', async () => {

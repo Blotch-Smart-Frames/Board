@@ -11,6 +11,7 @@ import { KanbanBoard } from '../../features/board/kanban-board/kanban-board';
 import { TimelineView } from '../../features/timeline/timeline-view/timeline-view';
 import { BackgroundImageUpload } from '../../features/board/background-image-upload/background-image-upload';
 import { BoardSettingsDialog } from '../../features/collaboration/board-settings-dialog/board-settings-dialog';
+import { LoadError } from '../../shared/components/load-error/load-error';
 
 @Component({
   selector: 'app-board-workspace',
@@ -26,6 +27,7 @@ import { BoardSettingsDialog } from '../../features/collaboration/board-settings
     TimelineView,
     BackgroundImageUpload,
     BoardSettingsDialog,
+    LoadError,
   ],
   template: `
     <div class="flex h-full overflow-hidden">
@@ -51,6 +53,14 @@ import { BoardSettingsDialog } from '../../features/collaboration/board-settings
                 </div>
               </hlm-empty-header>
             </hlm-empty>
+          </div>
+        } @else if (store.loadError()) {
+          <div class="flex h-full items-center justify-center p-4">
+            <app-load-error
+              class="w-96"
+              title="Couldn't load this board"
+              (retry)="store.retryLoad()"
+            />
           </div>
         } @else if (store.isLoading()) {
           <div class="flex h-full items-center justify-center">

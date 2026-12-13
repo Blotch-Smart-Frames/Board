@@ -26,6 +26,7 @@ import { isMobileSignal } from '../../../core/interop/breakpoint-signal';
 import { collectionSignal } from '../../../core/interop/signal-interop';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
+import { LoadError } from '../../../shared/components/load-error/load-error';
 import {
   addDays,
   dayKeyAt,
@@ -95,6 +96,7 @@ function noteFor(booking: Booking): string | null {
     HlmSpinner,
     HlmToggleGroupImports,
     HoldToConfirm,
+    LoadError,
     MeetingAgendaDialog,
     MeetingTasks,
     NgIcon,
@@ -183,7 +185,14 @@ function noteFor(booking: Booking): string | null {
         </div>
       </nav>
 
-      @if (view() === 'week') {
+      @if (bookings.error()) {
+        <!-- Not an empty calendar or "free all day": nothing is known about the room. -->
+        <app-load-error
+          class="mt-6"
+          title="Couldn't load this room's bookings"
+          (retry)="bookings.retry()"
+        />
+      } @else if (view() === 'week') {
         <app-room-calendar
           class="mt-4"
           [days]="shownDays()"
