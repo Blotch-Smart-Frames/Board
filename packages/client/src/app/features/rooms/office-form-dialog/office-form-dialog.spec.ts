@@ -34,7 +34,9 @@ describe('OfficeFormDialog', () => {
     expect(screen.getByLabelText('Time zone')).toHaveTextContent('Asia/Tokyo');
   });
 
-  it('saves the trimmed name and chosen time zone, then closes', async () => {
+  // Opening the time zone list renders every zone, about 400 options: 4 to 6
+  // seconds when the whole suite runs at once, around the default 5 s limit.
+  it('saves the trimmed name and chosen time zone, then closes', { timeout: 15_000 }, async () => {
     const user = userEvent.setup();
     const { saveHandler } = await open();
 
