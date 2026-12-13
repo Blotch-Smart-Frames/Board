@@ -32,7 +32,6 @@ const REQUEST_TIMEOUT_MS = 10_000;
 export const REQUIRED_GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-  "https://www.googleapis.com/auth/calendar.freebusy",
 ];
 const GOOGLE_SCOPES = ["openid", "email", ...REQUIRED_GOOGLE_SCOPES];
 const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];

@@ -98,18 +98,17 @@
       <p>
         If an office admin connects a Google account to an office for its meeting rooms, we ask that
         account for its email address and the
-        <code>https://www.googleapis.com/auth/calendar.events</code>,
-        <code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code>, and
-        <code>https://www.googleapis.com/auth/calendar.freebusy</code> OAuth scopes. We store the
-        account's email address and an encrypted refresh token, so Board can keep the office's room
-        calendars up to date when nobody is signed in. Board lists the calendars the account can
-        see, so that admins and room managers can link a room to one, and reads and writes events
-        only on calendars linked to rooms. When a room's calendar is unlinked or changed, Board
-        removes the room's current and upcoming bookings made in Board from the old calendar. For
-        each event on a linked calendar, we store its start and end times, its title, and its
-        organizer's name and email address, as a booking of the room. Events made private in Google
-        are stored without their titles. A booking made in Board keeps the title it was given in
-        Board, even if its event is later made private in Google.
+        <code>https://www.googleapis.com/auth/calendar.events</code> and
+        <code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code> OAuth scopes. We
+        store the account's email address and an encrypted refresh token, so Board can keep the
+        office's room calendars up to date when nobody is signed in. Board lists the calendars the
+        account can see, so that admins and room managers can link a room to one, and reads and
+        writes events only on calendars linked to rooms. When a room's calendar is unlinked or
+        changed, Board removes the room's current and upcoming bookings made in Board from the old
+        calendar. For each event on a linked calendar, we store its start and end times, its title,
+        and its organizer's name and email address, as a booking of the room. Events made private in
+        Google are stored without their titles. A booking made in Board keeps the title it was given
+        in Board, even if its event is later made private in Google.
       </p>
 
       <h2>2. How We Use Your Information</h2>
