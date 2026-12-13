@@ -11,6 +11,7 @@ import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getFunctions, type Functions } from 'firebase/functions';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import { environment } from '../../../environments/environment';
+import { GOOGLE_CONFIG } from '../config/google.config';
 
 // Injection tokens (rather than plain module-level consts) so tests can
 // override each Firebase SDK handle via TestBed instead of module-mocking —
@@ -55,12 +56,24 @@ export const FIREBASE_FUNCTIONS = new InjectionToken<Functions>('FIREBASE_FUNCTI
   factory: () => getFunctions(inject(FIREBASE_APP), 'us-central1'),
 });
 
+// Sign-in asks only for Google's default openid, email and profile scopes.
+// They aren't sensitive, so signing in shows no "unverified app" warning and
+// doesn't count toward Google's 100-user cap for unverified apps.
 export const GOOGLE_AUTH_PROVIDER = new InjectionToken<GoogleAuthProvider>('GOOGLE_AUTH_PROVIDER', {
   providedIn: 'root',
-  factory: () => {
-    const provider = new GoogleAuthProvider();
-    provider.addScope('https://www.googleapis.com/auth/calendar');
-    provider.addScope('https://www.googleapis.com/auth/calendar.events');
-    return provider;
-  },
+  factory: () => new GoogleAuthProvider(),
 });
+
+// Calendar access is asked for on its own, when someone turns on a task's
+// calendar sync (AuthService.requestCalendarAccess).
+export const GOOGLE_CALENDAR_PROVIDER = new InjectionToken<GoogleAuthProvider>(
+  'GOOGLE_CALENDAR_PROVIDER',
+  {
+    providedIn: 'root',
+    factory: () => {
+      const provider = new GoogleAuthProvider();
+      for (const scope of GOOGLE_CONFIG.scopes) provider.addScope(scope);
+      return provider;
+    },
+  },
+);

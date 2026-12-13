@@ -6,6 +6,7 @@ import {
   FIRESTORE_DB,
   FIREBASE_STORAGE,
   GOOGLE_AUTH_PROVIDER,
+  GOOGLE_CALENDAR_PROVIDER,
 } from './firebase.config';
 
 // The real Firebase SDK boots the network stack in the token factories, which
@@ -72,11 +73,13 @@ describe('firebase config injection tokens', () => {
     expect(getFunctions).toHaveBeenCalledWith(expect.anything(), 'us-central1');
   });
 
-  it('provides a GoogleAuthProvider with calendar scopes', () => {
+  it("signs in with only Google's default scopes, so sign-in asks for nothing sensitive", () => {
     const provider = TestBed.inject(GOOGLE_AUTH_PROVIDER) as unknown as { scopes: string[] };
-    expect(provider.scopes).toEqual([
-      'https://www.googleapis.com/auth/calendar',
-      'https://www.googleapis.com/auth/calendar.events',
-    ]);
+    expect(provider.scopes).toEqual([]);
+  });
+
+  it('provides a separate GoogleAuthProvider that asks for calendar events alone', () => {
+    const provider = TestBed.inject(GOOGLE_CALENDAR_PROVIDER) as unknown as { scopes: string[] };
+    expect(provider.scopes).toEqual(['https://www.googleapis.com/auth/calendar.events']);
   });
 });

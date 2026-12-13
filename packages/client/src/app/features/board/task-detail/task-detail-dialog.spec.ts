@@ -150,7 +150,11 @@ function setup(task: Task, opts: SetupOpts = {}) {
       provideRouter([]),
       { provide: BoardStore, useValue: store },
       { provide: FIRESTORE_DB, useValue: {} },
-      { provide: AuthStore, useValue: { user: signal({ uid: 'u1' }) } },
+      {
+        provide: AuthStore,
+        // Calendar access is already given; the Sprint tab's spec covers asking for it.
+        useValue: { user: signal({ uid: 'u1' }), hasCalendarAccess: () => true },
+      },
       { provide: BoardService, useValue: {} },
       { provide: StorageService, useValue: {} },
       { provide: SprintService, useValue: sprintService },

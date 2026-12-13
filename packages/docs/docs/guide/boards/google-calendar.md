@@ -16,9 +16,15 @@ Board adds an hour-long event at the due date to your main Google calendar, name
 
 The event is on your own calendar, not your teammates'.
 
+## Access to your calendar
+
+Signing in to Board doesn't give it access to your Google Calendar. The first time you turn on **Sync with Google Calendar**, Google opens a window asking you to let Board see and edit your calendar's events. Choose the Google account you signed in to Board with, and leave the calendar box checked.
+
+That access lasts about an hour, or until you reload Board. After that, Board asks again the next time you turn sync on, or turn it off for a task that's on your calendar.
+
 ## Good to know
 
-- Board updates the event from the app, using the Google access you gave when you signed in. If you've reloaded Board since signing in and a change doesn't reach your calendar, sign out and in again.
+- Board updates the event from the app while it has access to your calendar. If a change doesn't reach your calendar, turn **Sync with Google Calendar** off and on again.
 - Changes made by an [AI assistant](../../mcp/index.md) don't update the event until the task is next edited in the app.
 - Changing the event in Google Calendar doesn't change the task.
 
