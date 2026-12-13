@@ -104,9 +104,11 @@
         account's email address and an encrypted refresh token, so Board can keep the office's room
         calendars up to date when nobody is signed in. Board lists the calendars the account can
         see, so that admins and room managers can link a room to one, and reads and writes events
-        only on calendars linked to rooms. For each event on a linked calendar, we store its start
-        and end times, its title, and its organizer's name and email address, as a booking of the
-        room. Private events are stored without their titles.
+        only on calendars linked to rooms. When a room's calendar is unlinked or changed, Board
+        removes the room's current and upcoming bookings made in Board from the old calendar. For
+        each event on a linked calendar, we store its start and end times, its title, and its
+        organizer's name and email address, as a booking of the room. Private events are stored
+        without their titles.
       </p>
 
       <h2>2. How We Use Your Information</h2>
