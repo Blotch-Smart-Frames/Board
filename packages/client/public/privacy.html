@@ -84,12 +84,29 @@
         </li>
         <li><strong>Profile photo URL</strong> — displayed as your avatar within the app.</li>
       </ul>
-      <p>We also store data you create within the app, including boards, lists, and cards.</p>
+      <p>
+        We also store data you create within the app, including boards, lists, cards, offices,
+        meeting rooms, and room bookings.
+      </p>
       <p>
         Signing in doesn't give us access to your Google Calendar. If you turn on Google Calendar
-        sync for a task, we ask for it then, with the <code>calendar.events</code> OAuth scope. This
-        allows us to read, create, update, and delete calendar events linked to your tasks. We only
-        access calendar events that are created or managed by Board by Blotch.
+        sync for a task, we ask for it then, with the
+        <code>https://www.googleapis.com/auth/calendar.events</code> OAuth scope. This allows us to
+        read, create, update, and delete calendar events linked to your tasks. We only access
+        calendar events that are created or managed by Board by Blotch.
+      </p>
+      <p>
+        If an office admin connects a Google account to an office for its meeting rooms, we ask that
+        account for its email address and the
+        <code>https://www.googleapis.com/auth/calendar.events</code>,
+        <code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code>, and
+        <code>https://www.googleapis.com/auth/calendar.freebusy</code> OAuth scopes. We store the
+        account's email address and an encrypted refresh token, so Board can keep the office's room
+        calendars up to date when nobody is signed in. Board lists the calendars the account can
+        see, so that admins and room managers can link a room to one, and reads and writes events
+        only on calendars linked to rooms. For each event on a linked calendar, we store its start
+        and end times, its title, and its organizer's name and email address, as a booking of the
+        room. Private events are stored without their titles.
       </p>
 
       <h2>2. How We Use Your Information</h2>
@@ -104,8 +121,13 @@
           and removing calendar events to reflect your task due dates.
         </li>
         <li>
-          Read changes from your Google Calendar to keep linked tasks up to date (e.g. if you
-          reschedule an event in Google Calendar, the task's due date is updated accordingly).
+          Keep a meeting room's bookings and its linked Google calendar in step: events on the
+          room's calendar become bookings in Board, and meetings booked in Board are added to the
+          room's calendar.
+        </li>
+        <li>
+          Show each meeting room's schedule on its door displays and on the page its QR code opens,
+          with as much of each meeting as the room's privacy setting allows.
         </li>
       </ul>
 
@@ -123,6 +145,19 @@
       </p>
       <ul>
         <li>Other users you explicitly invite to collaborate on a board.</li>
+        <li>
+          Members of an office you belong to, who see its rooms' bookings, including who booked each
+          one.
+        </li>
+        <li>
+          Anyone at a meeting room: its door displays and the page its QR code opens show the room's
+          schedule. The room's privacy setting decides whether they show each meeting's title and
+          who booked it, only who booked it, or only that the room is busy.
+        </li>
+        <li>
+          AI assistants you connect to Board through its MCP server, which can see and change what
+          you can in Board, including room bookings.
+        </li>
         <li>Firebase/Google Cloud infrastructure as our hosting and database provider.</li>
       </ul>
 
@@ -132,7 +167,8 @@
         <li><strong>Google Firebase</strong> — authentication, database, and hosting.</li>
         <li><strong>Google OAuth 2.0</strong> — sign-in authentication.</li>
         <li>
-          <strong>Google Calendar API</strong> — two-way sync between tasks and calendar events.
+          <strong>Google Calendar API</strong> — putting tasks' due dates on your calendar, and
+          keeping meeting rooms' calendars and bookings in step.
         </li>
       </ul>
       <p>
@@ -161,12 +197,12 @@
       <p>Specifically:</p>
       <ul>
         <li>
-          We only request access to the Google Calendar scopes that are necessary to provide
-          calendar sync functionality.
+          We only request access to the Google Calendar scopes that are necessary to provide Board's
+          calendar features: task sync and room calendars.
         </li>
         <li>
           We do not use Google Calendar data for advertising, market research, or any purpose
-          unrelated to providing the app's task-to-calendar sync feature.
+          unrelated to providing Board's calendar features.
         </li>
         <li>
           We do not allow humans to read your Google Calendar data unless it is necessary to provide
@@ -190,6 +226,11 @@
           <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener"
             >myaccount.google.com/permissions</a
           >.
+        </li>
+        <li>
+          <strong>Disconnect an office's Google account</strong>, if you're an office admin, in the
+          office's <strong>Google Calendar</strong> dialog. This deletes the stored refresh token
+          and revokes Board's access to the account.
         </li>
         <li><strong>Request full account deletion</strong> by contacting us at the email below.</li>
       </ul>
