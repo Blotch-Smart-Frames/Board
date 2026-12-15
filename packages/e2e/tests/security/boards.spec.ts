@@ -323,6 +323,19 @@ test.describe("Security - Collaborators", () => {
     expect(
       (await collaborator.update(scene.collaboratorComment, { text: "Rewritten" })).status(),
     ).toBe(200);
+    // Editing changes what a comment says, never who said it.
+    expect(
+      (
+        await collaborator.update(scene.collaboratorComment, {
+          text: "Said by the owner",
+          authorId: scene.owner.uid,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(await readDocument(request, scene.collaboratorComment)).toMatchObject({
+      text: "Rewritten",
+      authorId: scene.collaborator.uid,
+    });
 
     // A comment can't be posted under someone else's name.
     const comment = { text: "Posted", createdAt: now, updatedAt: now };
