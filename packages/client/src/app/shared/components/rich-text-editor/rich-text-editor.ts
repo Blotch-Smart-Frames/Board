@@ -12,6 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { HlmInput } from '@spartan-ng/helm/input';
+import { toRegularSpaces } from '../../utils/html-text';
 import { RichTextToolbar, type RichTextCommand } from './rich-text-toolbar';
 
 // Quill/KaTeX are lazy-loaded — importing them synchronously would double the
@@ -279,13 +280,12 @@ export class RichTextEditor {
   }
 
   private emitIfChanged(quill: QuillInstance): void {
-    const html = quill.getSemanticHTML().trim();
     const plain = quill.getText().trim();
     // Quill's empty state is `<p><br></p>`; treat any all-whitespace document
     // as a clear so the parent stores `undefined` and resets the field.
-    const value = plain ? html : '';
-    if (this.normalize(value) === this.lastEmitted) return;
-    this.lastEmitted = this.normalize(value);
+    const value = plain ? this.normalize(quill.getSemanticHTML()) : '';
+    if (value === this.lastEmitted) return;
+    this.lastEmitted = value;
     this.htmlChange.emit(value || undefined);
   }
 
@@ -296,8 +296,12 @@ export class RichTextEditor {
     this.htmlChange.emit(trimmed || undefined);
   }
 
+  // Quill's semantic HTML writes every space as `&nbsp;`; `toRegularSpaces`
+  // keeps only those a plain space would lose. Applying it to the seed too
+  // means a description stored with `&nbsp;` throughout isn't saved again
+  // just because the editor was focused and left.
   private normalize(html: string): string {
-    return (html ?? '').trim();
+    return toRegularSpaces((html ?? '').trim());
   }
 }
 
