@@ -221,10 +221,24 @@ service cloud.firestore {
     // Users collection
     match /users/{userId} {
       allow read: if isAuthenticated();
-      allow create: if isOwner(userId) && isOwnEmail(request.resource.data.email);
+      // Escalation contacts belong in the private settings below, never on the
+      // profile everyone signed in can read: a profile can drop contacts it
+      // holds, but never take them on.
+      allow create: if isOwner(userId) && isOwnEmail(request.resource.data.email)
+        && !('escalationContacts' in request.resource.data);
       allow update: if isOwner(userId)
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])
-            || isOwnEmail(request.resource.data.email));
+            || isOwnEmail(request.resource.data.email))
+        && (!request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['escalationContacts'])
+            || !('escalationContacts' in request.resource.data));
+
+      // What only the person sees, such as the WhatsApp numbers their
+      // past-due tasks escalate to. Only the functions write it: the
+      // escalatePastDue function messages whatever numbers it lists.
+      match /private/{docId} {
+        allow read: if isOwner(userId);
+      }
 
       // User preferences subcollection (board order, etc.)
       match /preferences/{prefId} {

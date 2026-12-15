@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { ScheduledEvent } from "firebase-functions/v2/scheduler";
-import type { Firestore } from "firebase-admin/firestore";
+import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import type { EscalationContact } from "@blotch/model";
 
 vi.mock("firebase-functions/v2", () => ({
@@ -70,11 +70,25 @@ type FakeDoc = {
   };
 };
 
+type Data = Record<string, unknown>;
+
+type Write = { op: "set" | "update"; path: string; data: Data };
+
+/**
+ * A Firestore holding the given tasks, boards, escalation settings and
+ * profiles. It applies the batches the handler commits, and records every
+ * document read and batched write.
+ */
 function makeDb(opts: {
   tasks: FakeTaskInput[];
   boards?: Record<string, string>;
-  users?: Record<string, { escalationContacts?: EscalationContact[] }>;
-}): { db: Firestore; docs: Map<string, FakeDoc> } {
+  /** The contacts in each person's escalation settings, by uid. */
+  contacts?: Record<string, EscalationContact[]>;
+  /** Profiles by uid, which can still hold contacts of their own. */
+  profiles?: Record<string, Data>;
+  /** What every batch commit throws, if anything. */
+  commitError?: unknown;
+}) {
   const docs = new Map<string, FakeDoc>();
   const taskDocs: FakeDoc[] = opts.tasks.map((t) => {
     const doc: FakeDoc = {
@@ -89,6 +103,39 @@ function makeDb(opts: {
     return doc;
   });
 
+  const store = new Map<string, Data>();
+  for (const [id, title] of Object.entries(opts.boards ?? {})) {
+    store.set(`boards/${id}`, { title });
+  }
+  for (const [uid, contacts] of Object.entries(opts.contacts ?? {})) {
+    store.set(`users/${uid}/private/escalation`, { contacts });
+  }
+  for (const [uid, profile] of Object.entries(opts.profiles ?? {})) {
+    store.set(`users/${uid}`, profile);
+  }
+
+  const reads: string[] = [];
+  const writes: Write[] = [];
+
+  const ref = (path: string) => ({
+    path,
+    get: async () => {
+      reads.push(path);
+      const data = store.get(path);
+      return { exists: data !== undefined, data: () => data };
+    },
+  });
+
+  function apply(write: Write) {
+    const next: Data = write.op === "set" ? {} : { ...store.get(write.path) };
+    for (const [key, value] of Object.entries(write.data)) {
+      if (value === FieldValue.delete()) delete next[key];
+      else next[key] = value;
+    }
+    store.set(write.path, next);
+    writes.push(write);
+  }
+
   const db = {
     collectionGroup: (_name: string) => ({
       where: (..._args: unknown[]) => ({
@@ -96,21 +143,47 @@ function makeDb(opts: {
       }),
     }),
     collection: (name: string) => ({
-      doc: (id: string) => ({
-        get: async () => {
-          if (name === "boards") {
-            const title = opts.boards?.[id];
-            return { exists: title !== undefined, data: () => ({ title }) };
-          }
-          const user = opts.users?.[id];
-          return { exists: !!user, id, data: () => user };
-        },
-      }),
+      doc: (id: string) => ref(`${name}/${id}`),
     }),
+    doc: (path: string) => ref(path),
+    batch: () => {
+      const pending: Write[] = [];
+      const batch = {
+        set: (target: { path: string }, data: Data) => {
+          pending.push({ op: "set", path: target.path, data });
+          return batch;
+        },
+        update: (target: { path: string }, data: Data) => {
+          pending.push({ op: "update", path: target.path, data });
+          return batch;
+        },
+        commit: async () => {
+          if (opts.commitError !== undefined) throw opts.commitError;
+          pending.forEach(apply);
+        },
+      };
+      return batch;
+    },
   } as unknown as Firestore;
 
-  return { db, docs };
+  return { db, docs, store, reads, writes };
 }
+
+/** A spy standing in for the WhatsApp sender. */
+const sender = () => vi.fn(async (_to: string, _body: string) => undefined);
+
+/** Task `t1` on board `b1`, a day overdue and not yet escalated. */
+const overdue = (assignedTo: string[], data: Data = {}): FakeTaskInput => ({
+  id: "t1",
+  boardId: "b1",
+  data: {
+    title: "Ship it",
+    dueDate: past(),
+    escalation: "none",
+    assignedTo,
+    ...data,
+  },
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -132,29 +205,15 @@ describe("nextEscalationLevel", () => {
 
 describe("runEscalatePastDue", () => {
   it("escalates an overdue task and messages only the new level's contacts", async () => {
-    const send = vi.fn(async () => undefined);
+    const send = sender();
     const { db, docs } = makeDb({
-      tasks: [
-        {
-          id: "t1",
-          boardId: "b1",
-          data: {
-            title: "Ship it",
-            dueDate: past(),
-            escalation: "none",
-            assignedTo: ["u1"],
-            calendarSyncEnabled: false,
-          },
-        },
-      ],
+      tasks: [overdue(["u1"], { calendarSyncEnabled: false })],
       boards: { b1: "Roadmap" },
-      users: {
-        u1: {
-          escalationContacts: [
-            { name: "Me", number: "+111", escalation: "level-1" },
-            { name: "Boss", number: "+222", escalation: "level-2" },
-          ],
-        },
+      contacts: {
+        u1: [
+          { name: "Me", number: "+111", escalation: "level-1" },
+          { name: "Boss", number: "+222", escalation: "level-2" },
+        ],
       },
     });
 
@@ -175,7 +234,7 @@ describe("runEscalatePastDue", () => {
   });
 
   it("skips archived, not-yet-due, and already-max tickets", async () => {
-    const send = vi.fn(async () => undefined);
+    const send = sender();
     const { db, docs } = makeDb({
       tasks: [
         {
@@ -209,12 +268,8 @@ describe("runEscalatePastDue", () => {
           },
         },
       ],
-      users: {
-        u1: {
-          escalationContacts: [
-            { name: "Me", number: "+111", escalation: "level-1" },
-          ],
-        },
+      contacts: {
+        u1: [{ name: "Me", number: "+111", escalation: "level-1" }],
       },
     });
 
@@ -227,31 +282,12 @@ describe("runEscalatePastDue", () => {
   });
 
   it("de-dupes the same number across multiple assignees", async () => {
-    const send = vi.fn(async () => undefined);
+    const send = sender();
     const { db } = makeDb({
-      tasks: [
-        {
-          id: "t1",
-          boardId: "b1",
-          data: {
-            title: "Shared",
-            dueDate: past(),
-            escalation: "none",
-            assignedTo: ["u1", "u2"],
-          },
-        },
-      ],
-      users: {
-        u1: {
-          escalationContacts: [
-            { name: "A", number: "+111", escalation: "level-1" },
-          ],
-        },
-        u2: {
-          escalationContacts: [
-            { name: "B", number: "+111", escalation: "level-1" },
-          ],
-        },
+      tasks: [overdue(["u1", "u2"])],
+      contacts: {
+        u1: [{ name: "A", number: "+111", escalation: "level-1" }],
+        u2: [{ name: "B", number: "+111", escalation: "level-1" }],
       },
     });
 
@@ -262,27 +298,12 @@ describe("runEscalatePastDue", () => {
   });
 
   it("bumps the level and warns when no contact is configured for it", async () => {
-    const send = vi.fn(async () => undefined);
+    const send = sender();
     const { db, docs } = makeDb({
-      tasks: [
-        {
-          id: "t1",
-          boardId: "b1",
-          data: {
-            title: "Orphan",
-            dueDate: past(),
-            escalation: "none",
-            assignedTo: ["u1"],
-          },
-        },
-      ],
-      users: {
-        // Only a level-2 contact — nothing matches the level-1 bump.
-        u1: {
-          escalationContacts: [
-            { name: "Boss", number: "+222", escalation: "level-2" },
-          ],
-        },
+      tasks: [overdue(["u1"])],
+      // Only a level-2 contact — nothing matches the level-1 bump.
+      contacts: {
+        u1: [{ name: "Boss", number: "+222", escalation: "level-2" }],
       },
     });
 
@@ -298,66 +319,144 @@ describe("runEscalatePastDue", () => {
     );
   });
 
-  it("caches the board title across tasks that share a board", async () => {
-    const send = vi.fn(async () => undefined);
-    let boardReads = 0;
-    // Custom db so we can count how many times the board doc is read.
-    const taskDocs = [
-      {
-        id: "t1",
-        data: () => ({
-          title: "First",
-          dueDate: past(),
-          escalation: "none",
-          assignedTo: ["u1"],
-        }),
-        ref: {
-          parent: { parent: { id: "b1" } },
-          update: vi.fn(async () => undefined),
-        },
-      },
-      {
-        id: "t2",
-        data: () => ({
-          title: "Second",
-          dueDate: past(),
-          escalation: "none",
-          assignedTo: ["u1"],
-        }),
-        ref: {
-          parent: { parent: { id: "b1" } },
-          update: vi.fn(async () => undefined),
-        },
-      },
-    ];
-    const db = {
-      collectionGroup: () => ({
-        where: () => ({ get: async () => ({ docs: taskDocs }) }),
-      }),
-      collection: (name: string) => ({
-        doc: (id: string) => ({
-          get: async () => {
-            if (name === "boards") {
-              boardReads++;
-              return { exists: true, data: () => ({ title: "Cached" }) };
-            }
-            return {
-              exists: true,
-              id,
-              data: () => ({
-                escalationContacts: [
-                  { name: "Me", number: "+111", escalation: "level-1" },
-                ],
-              }),
-            };
-          },
-        }),
-      }),
-    } as unknown as Firestore;
+  it("finds no contacts for someone without settings or contacts on their profile", async () => {
+    const send = sender();
+    const { db, store, writes } = makeDb({
+      tasks: [overdue(["u1", "u2", "u3"])],
+      profiles: { u2: { email: "u2@example.com", displayName: "U2" } },
+    });
+    // Settings without contacts, a profile without any, and no profile at all.
+    store.set("users/u1/private/escalation", {});
 
     await runEscalatePastDue(makeEvent(), { db, sendWhatsApp: send });
 
-    expect(boardReads).toBe(1); // second task hits the cache
+    expect(send).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "No escalation contacts configured for level",
+      expect.objectContaining({ taskId: "t1" }),
+    );
+  });
+
+  it("reads contacts from the person's settings, never from their profile", async () => {
+    const send = sender();
+    const { db, reads } = makeDb({
+      tasks: [overdue(["u1"])],
+      contacts: {
+        u1: [{ name: "Me", number: "+111", escalation: "level-1" }],
+      },
+      profiles: {
+        u1: {
+          email: "u1@example.com",
+          escalationContacts: [
+            { name: "Stale", number: "+999", escalation: "level-1" },
+          ],
+        },
+      },
+    });
+
+    await runEscalatePastDue(makeEvent(), { db, sendWhatsApp: send });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("+111", expect.any(String));
+    expect(reads).not.toContain("users/u1");
+  });
+
+  it("moves contacts still on a profile into the settings, off the profile", async () => {
+    const send = sender();
+    const legacy: EscalationContact[] = [
+      { name: "Me", number: "+111", escalation: "level-1" },
+    ];
+    const { db, store, writes } = makeDb({
+      tasks: [overdue(["u1"])],
+      profiles: {
+        u1: {
+          email: "u1@example.com",
+          displayName: "U1",
+          escalationContacts: legacy,
+        },
+      },
+    });
+
+    await runEscalatePastDue(makeEvent(), { db, sendWhatsApp: send });
+
+    expect(send).toHaveBeenCalledWith("+111", expect.any(String));
+    expect(writes).toEqual([
+      {
+        op: "set",
+        path: "users/u1/private/escalation",
+        data: { contacts: legacy },
+      },
+      {
+        op: "update",
+        path: "users/u1",
+        data: { escalationContacts: FieldValue.delete() },
+      },
+    ]);
+    expect(store.get("users/u1")).toEqual({
+      email: "u1@example.com",
+      displayName: "U1",
+    });
+
+    // The next run finds them in the settings, with nothing left to move.
+    await runEscalatePastDue(makeEvent(), { db, sendWhatsApp: send });
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(writes).toHaveLength(2);
+  });
+
+  it.each([
+    [new Error("unavailable"), "unavailable"],
+    ["boom", "boom"],
+  ])(
+    "logs a failed move (%s) and still messages the contacts",
+    async (commitError, logged) => {
+      const send = sender();
+      const { db, docs, store } = makeDb({
+        tasks: [overdue(["u1"])],
+        profiles: {
+          u1: {
+            escalationContacts: [
+              { name: "Me", number: "+111", escalation: "level-1" },
+            ],
+          },
+        },
+        commitError,
+      });
+
+      await runEscalatePastDue(makeEvent(), { db, sendWhatsApp: send });
+
+      expect(logger.error).toHaveBeenCalledWith(
+        "Failed to move escalation contacts off a profile",
+        { uid: "u1", error: logged },
+      );
+      expect(send).toHaveBeenCalledWith("+111", expect.any(String));
+      expect(store.has("users/u1/private/escalation")).toBe(false);
+      expect(docs.get("t1")!.ref.update).toHaveBeenCalledWith(
+        expect.objectContaining({ escalation: "level-1" }),
+      );
+    },
+  );
+
+  it("reads each board and each assignee's contacts once per run", async () => {
+    const send = sender();
+    const { db, reads } = makeDb({
+      tasks: [
+        overdue(["u1"], { title: "First" }),
+        { ...overdue(["u1"], { title: "Second" }), id: "t2" },
+      ],
+      boards: { b1: "Cached" },
+      contacts: {
+        u1: [{ name: "Me", number: "+111", escalation: "level-1" }],
+      },
+    });
+
+    await runEscalatePastDue(makeEvent(), { db, sendWhatsApp: send });
+
+    expect(reads.filter((path) => path === "boards/b1")).toHaveLength(1);
+    expect(
+      reads.filter((path) => path === "users/u1/private/escalation"),
+    ).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(2);
     for (const call of send.mock.calls) {
       expect(call[1]).toContain("Cached");
@@ -365,28 +464,13 @@ describe("runEscalatePastDue", () => {
   });
 
   it("logs and keeps going when a WhatsApp send throws", async () => {
-    const send = vi.fn(async () => {
+    const send = vi.fn(async (_to: string, _body: string) => {
       throw new Error("twilio down");
     });
     const { db, docs } = makeDb({
-      tasks: [
-        {
-          id: "t1",
-          boardId: "b1",
-          data: {
-            title: "Broken",
-            dueDate: past(),
-            escalation: "none",
-            assignedTo: ["u1"],
-          },
-        },
-      ],
-      users: {
-        u1: {
-          escalationContacts: [
-            { name: "Me", number: "+111", escalation: "level-1" },
-          ],
-        },
+      tasks: [overdue(["u1"], { title: "Broken" })],
+      contacts: {
+        u1: [{ name: "Me", number: "+111", escalation: "level-1" }],
       },
     });
 
@@ -403,29 +487,14 @@ describe("runEscalatePastDue", () => {
   });
 
   it("stringifies non-Error rejections in the failure log", async () => {
-    const send = vi.fn(async () => {
+    const send = vi.fn(async (_to: string, _body: string) => {
       // eslint-disable-next-line @typescript-eslint/no-throw-literal
       throw "boom" as unknown as Error;
     });
     const { db } = makeDb({
-      tasks: [
-        {
-          id: "t1",
-          boardId: "b1",
-          data: {
-            title: "Broken",
-            dueDate: past(),
-            escalation: "none",
-            assignedTo: ["u1"],
-          },
-        },
-      ],
-      users: {
-        u1: {
-          escalationContacts: [
-            { name: "Me", number: "+111", escalation: "level-1" },
-          ],
-        },
+      tasks: [overdue(["u1"], { title: "Broken" })],
+      contacts: {
+        u1: [{ name: "Me", number: "+111", escalation: "level-1" }],
       },
     });
 
@@ -438,7 +507,7 @@ describe("runEscalatePastDue", () => {
   });
 
   it("exposes escalatePastDue as a scheduled function that delegates to runEscalatePastDue", async () => {
-    const send = vi.fn(async () => undefined);
+    const send = sender();
     const { db } = makeDb({ tasks: [] });
     // The mocked onSchedule just returns the handler, so calling
     // escalatePastDue hits the same code path as runEscalatePastDue.

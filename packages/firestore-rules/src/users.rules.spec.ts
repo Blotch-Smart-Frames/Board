@@ -8,9 +8,12 @@ import {
   type TokenOptions,
 } from '@firebase/rules-unit-testing';
 import {
+  collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
+  getDocs,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -171,5 +174,64 @@ describe('users: preferences', () => {
     await assertSucceeds(getDoc(preferencesRef('alice')));
     await assertFails(getDoc(preferencesRef('bob')));
     await assertFails(setDoc(preferencesRef('bob'), { boardIds: [] }));
+  });
+});
+
+describe('users: escalation settings', () => {
+  const contacts = [{ name: 'Their manager', number: '+15550100123', escalation: 'level-1' }];
+  const settingsRef = (uid: string | null, token?: TokenOptions) =>
+    doc(db(uid, token), 'users', 'alice', 'private', 'escalation');
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'users', 'alice'), aliceProfile);
+      await setDoc(doc(context.firestore(), 'users', 'alice', 'private', 'escalation'), {
+        contacts,
+      });
+    });
+  });
+
+  it('lets only the person read the contacts they are escalated to', async () => {
+    const bob = { email: 'bob@example.com', email_verified: true };
+    await assertSucceeds(getDoc(settingsRef('alice')));
+    await assertFails(getDoc(settingsRef('bob', bob)));
+    await assertFails(getDoc(settingsRef(null)));
+    await assertFails(getDocs(collection(db('bob', bob), 'users', 'alice', 'private')));
+  });
+
+  it('keeps every client from writing them, the person included', async () => {
+    await assertFails(setDoc(settingsRef('alice'), { contacts: [] }));
+    await assertFails(updateDoc(settingsRef('alice'), { contacts: [] }));
+    await assertFails(deleteDoc(settingsRef('alice')));
+    await assertFails(
+      setDoc(settingsRef('bob', { email: 'bob@example.com', email_verified: true }), {
+        contacts: [],
+      }),
+    );
+  });
+
+  it('never puts the contacts on the profile, which everyone signed in can read', async () => {
+    await assertFails(updateDoc(profileRef('alice'), { escalationContacts: contacts }));
+    await env.withSecurityRulesDisabled(async (context) => {
+      await deleteDoc(doc(context.firestore(), 'users', 'alice'));
+    });
+    await assertFails(
+      setDoc(profileRef('alice'), {
+        ...synced('alice@example.com'),
+        escalationContacts: contacts,
+      }),
+    );
+    await assertSucceeds(setDoc(profileRef('alice'), synced('alice@example.com')));
+  });
+
+  it('lets a profile that still has the contacts be synced, or drop them', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'users', 'alice'), {
+        escalationContacts: contacts,
+      });
+    });
+    await assertSucceeds(setDoc(profileRef('alice'), synced('alice@example.com'), { merge: true }));
+    await assertFails(updateDoc(profileRef('alice'), { escalationContacts: [] }));
+    await assertSucceeds(updateDoc(profileRef('alice'), { escalationContacts: deleteField() }));
   });
 });
