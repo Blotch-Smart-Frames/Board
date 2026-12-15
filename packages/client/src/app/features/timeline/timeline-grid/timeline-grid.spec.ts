@@ -17,6 +17,7 @@ function fakeScale(): TimelineScaleService {
   const scale = new TimelineScaleService();
   scale.dayWidthPx.set(100);
   scale.range.set({ start: 10 * MS_PER_DAY, end: 20 * MS_PER_DAY });
+  scale.openingDay.set(12 * MS_PER_DAY);
   return scale;
 }
 
@@ -189,7 +190,55 @@ describe('TimelineGrid', () => {
     expect(scale.range().end).toBeGreaterThan(endBefore);
   });
 
-  it('does not expand past when already sitting at scrollLeft 0', async () => {
+  it('leaves the range alone on a scroll away from both edges', async () => {
+    const scale = fakeScale();
+    const view = await render(TimelineGrid, {
+      inputs: { rows: [fakeRow('list-1', 'To Do')], items: [] },
+      providers: [{ provide: TimelineScaleService, useValue: scale }],
+    });
+    const container = view.container.firstElementChild as HTMLElement;
+    const rangeBefore = scale.range();
+
+    stubScrollMetrics(container, { scrollLeft: 500, scrollWidth: 1500, clientWidth: 500 });
+    container.dispatchEvent(new Event('scroll'));
+    view.fixture.detectChanges();
+
+    expect(scale.range()).toEqual(rangeBefore);
+  });
+
+  it('opens scrolled to the opening day, with the earlier days of the range before it', async () => {
+    const scale = fakeScale();
+    const view = await render(TimelineGrid, {
+      inputs: { rows: [fakeRow('list-1', 'To Do')], items: [] },
+      providers: [{ provide: TimelineScaleService, useValue: scale }],
+    });
+    const container = view.container.firstElementChild as HTMLElement;
+
+    // The opening day is 2 days into the range, at 100px a day.
+    expect(container.scrollLeft).toBe(200);
+    expect(scale.range().end).toBe(20 * MS_PER_DAY);
+  });
+
+  it('grows the range forward before opening when the viewport is wider than the days after the opening day', async () => {
+    // Wider than the sidebar plus the 8 days from the opening day to the end of the range.
+    const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1500);
+    const scale = fakeScale();
+    const view = await render(TimelineGrid, {
+      inputs: { rows: [fakeRow('list-1', 'To Do')], items: [] },
+      providers: [{ provide: TimelineScaleService, useValue: scale }],
+    });
+    view.fixture.detectChanges();
+    await view.fixture.whenStable();
+    const container = view.container.firstElementChild as HTMLElement;
+
+    expect(scale.range().end).toBeGreaterThan(20 * MS_PER_DAY);
+    const spareRightPx = 200 + scale.totalWidthPx() - scale.openingOffsetPx() - 1500;
+    expect(spareRightPx).toBeGreaterThanOrEqual(200);
+    expect(container.scrollLeft).toBe(200);
+    clientWidth.mockRestore();
+  });
+
+  it('expands past when a scroll reaches scrollLeft 0, where a further scroll back would not fire', async () => {
     const scale = fakeScale();
     const view = await render(TimelineGrid, {
       inputs: { rows: [fakeRow('list-1', 'To Do')], items: [] },
@@ -198,11 +247,12 @@ describe('TimelineGrid', () => {
     const container = view.container.firstElementChild as HTMLElement;
 
     stubScrollMetrics(container, { scrollLeft: 0, scrollWidth: 1500, clientWidth: 500 });
-    const startBefore = scale.range().start;
     container.dispatchEvent(new Event('scroll'));
     view.fixture.detectChanges();
 
-    expect(scale.range().start).toBe(startBefore);
+    expect(scale.range().start).toBe(3 * MS_PER_DAY);
+    // Scrolled right by the 7 added days (700px), so the same days stay in view.
+    expect(container.scrollLeft).toBe(700);
   });
 
   it('expands past on a near-left-edge scroll and preserves the visual scroll position', async () => {
@@ -214,20 +264,56 @@ describe('TimelineGrid', () => {
     const container = view.container.firstElementChild as HTMLElement;
 
     stubScrollMetrics(container, { scrollLeft: 100, scrollWidth: 1500, clientWidth: 500 });
-    const startBefore = scale.range().start;
-
     container.dispatchEvent(new Event('scroll'));
-    view.fixture.detectChanges();
 
     // The range grew backward...
-    expect(scale.range().start).toBeLessThan(startBefore);
+    expect(scale.range().start).toBe(3 * MS_PER_DAY);
 
-    // ...and once the content is (simulated to be) wider, the effect compensates scrollLeft
-    // so the same content stays under the viewport instead of visually jumping.
-    Object.defineProperty(container, 'scrollWidth', { value: 2200, configurable: true });
+    // ...and a scroll that lands before the added days are drawn is kept: once
+    // they are, the scroll offset grows by their width, from where it is then.
+    container.scrollLeft = 60;
     view.fixture.detectChanges();
     await view.fixture.whenStable();
 
-    expect(container.scrollLeft).toBe(100 + (2200 - 1500));
+    expect(container.scrollLeft).toBe(60 + 700);
+  });
+
+  it('adds days once per edge scroll, and again on the next once they are drawn', async () => {
+    const scale = fakeScale();
+    const view = await render(TimelineGrid, {
+      inputs: { rows: [fakeRow('list-1', 'To Do')], items: [] },
+      providers: [{ provide: TimelineScaleService, useValue: scale }],
+    });
+    const container = view.container.firstElementChild as HTMLElement;
+
+    stubScrollMetrics(container, { scrollLeft: 50, scrollWidth: 1500, clientWidth: 500 });
+    container.dispatchEvent(new Event('scroll'));
+    // A second scroll event before the added days are drawn adds nothing more.
+    container.dispatchEvent(new Event('scroll'));
+    expect(scale.range().start).toBe(3 * MS_PER_DAY);
+
+    view.fixture.detectChanges();
+    stubScrollMetrics(container, { scrollLeft: 50, scrollWidth: 2200, clientWidth: 500 });
+    container.dispatchEvent(new Event('scroll'));
+    expect(scale.range().start).toBe(-4 * MS_PER_DAY);
+  });
+
+  it('still adds earlier days after adding later ones', async () => {
+    const scale = fakeScale();
+    const view = await render(TimelineGrid, {
+      inputs: { rows: [fakeRow('list-1', 'To Do')], items: [] },
+      providers: [{ provide: TimelineScaleService, useValue: scale }],
+    });
+    const container = view.container.firstElementChild as HTMLElement;
+
+    stubScrollMetrics(container, { scrollLeft: 950, scrollWidth: 1500, clientWidth: 500 });
+    container.dispatchEvent(new Event('scroll'));
+    view.fixture.detectChanges();
+    expect(scale.range().end).toBeGreaterThan(20 * MS_PER_DAY);
+
+    stubScrollMetrics(container, { scrollLeft: 100, scrollWidth: 2200, clientWidth: 500 });
+    container.dispatchEvent(new Event('scroll'));
+    view.fixture.detectChanges();
+    expect(scale.range().start).toBe(3 * MS_PER_DAY);
   });
 });

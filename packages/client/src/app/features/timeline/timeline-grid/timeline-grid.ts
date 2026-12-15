@@ -1,6 +1,7 @@
 import {
   Component,
   ElementRef,
+  Injector,
   afterNextRender,
   effect,
   inject,
@@ -22,11 +23,14 @@ const SIDEBAR_WIDTH_PX = 200;
 const EDGE_THRESHOLD_PX = 200;
 
 /**
- * The scrollable grid: a fixed row-title sidebar plus the (much wider) time
- * axis, with near-edge scroll detection that grows the visible date range.
- * Scrolling the sidebar out of view on horizontal scroll matches source's own
- * layout (its row-label column is a plain flex sibling inside the same
- * scrollable element, not sticky) rather than being an oversight here.
+ * The scrollable grid: the row-title sidebar plus the (much wider) time axis,
+ * with near-edge scroll detection that grows the visible date range.
+ *
+ * The range starts a few days before the day the grid opens at, so it opens
+ * scrolled part-way in, with room to scroll back. The sidebar sticks to the
+ * left edge, so the row titles stay in view however far the time axis is
+ * scrolled, and the scroll offset is then also the time axis's offset at the
+ * sidebar's right edge.
  */
 @Component({
   selector: 'app-timeline-grid',
@@ -41,6 +45,7 @@ const EDGE_THRESHOLD_PX = 200;
       <!-- /* v8 ignore stop -- @preserve */ -->
       <div class="flex w-fit min-w-full">
         <app-timeline-sidebar
+          class="bg-card sticky left-0 z-20"
           [rows]="rows()"
           [widthPx]="sidebarWidth"
           [rowHeightPx]="rowHeight"
@@ -65,6 +70,7 @@ const EDGE_THRESHOLD_PX = 200;
 })
 export class TimelineGrid {
   protected readonly scale = inject(TimelineScaleService);
+  private readonly injector = inject(Injector);
 
   readonly rows = input.required<TimelineRow[]>();
   readonly items = input.required<TimelineItemData[]>();
@@ -85,12 +91,11 @@ export class TimelineGrid {
   /* v8 ignore stop -- @preserve */
   protected readonly scrollState = signal<ScrollState>({ scrollLeft: 0, viewportWidth: 0 });
 
+  /** Set from an expansion until the days it adds are drawn, so one scroll adds them once. */
   private isExpanding = false;
-  private prevScrollWidth = 0;
-  private prevScrollLeft = 0;
 
   constructor() {
-    afterNextRender(() => this.syncScrollState());
+    afterNextRender(() => this.scrollToOpeningDay());
 
     effect((onCleanup) => {
       const el = this.scrollContainer().nativeElement;
@@ -99,32 +104,26 @@ export class TimelineGrid {
       observer.observe(el);
       onCleanup(() => observer.disconnect());
     });
-
-    // Preserve the user's visual scroll position when a past-expansion
-    // prepends days (which otherwise shifts everything to the right). The
-    // scrollWidth compensation is deferred with queueMicrotask because the
-    // freshly added day cells only inflate scrollWidth once the template has
-    // re-rendered — reading it synchronously in the effect would see the old
-    // value and no-op. queueMicrotask (rather than afterNextRender) is used
-    // because it interleaves cleanly with the test harness's whenStable /
-    // detectChanges cycle without requiring a rAF flush.
-    let prevRangeStart = this.scale.range().start;
-    effect(() => {
-      const rangeStart = this.scale.range().start;
-      const changed = rangeStart !== prevRangeStart;
-      prevRangeStart = rangeStart;
-      if (!changed || !this.isExpanding) return;
-
-      queueMicrotask(() => this.compensateScrollAfterExpansion());
-    });
   }
 
-  private compensateScrollAfterExpansion(): void {
+  /**
+   * Scrolls to the opening day, once the range reaches far enough past it to
+   * fill the viewport. A viewport wider than the default range past the
+   * opening day would otherwise hold the scroll short of it, so the range first
+   * grows forward by the days missing.
+   */
+  private scrollToOpeningDay(): void {
     const el = this.scrollContainer().nativeElement;
-    const addedWidth = el.scrollWidth - this.prevScrollWidth;
-    /* v8 ignore next -- jsdom doesn't measure element layout so addedWidth is always <= 0 in tests @preserve */
-    if (addedWidth > 0) el.scrollLeft = this.prevScrollLeft + addedWidth;
-    this.isExpanding = false;
+    const spareRightPx =
+      SIDEBAR_WIDTH_PX + this.scale.totalWidthPx() - this.scale.openingOffsetPx() - el.clientWidth;
+    if (spareRightPx < EDGE_THRESHOLD_PX) {
+      const missingPx = EDGE_THRESHOLD_PX - spareRightPx;
+      this.scale.expandFuture(Math.ceil(missingPx / this.scale.dayWidthPx()));
+      afterNextRender(() => this.scrollToOpeningDay(), { injector: this.injector });
+      return;
+    }
+    el.scrollLeft = this.scale.openingOffsetPx();
+    this.syncScrollState();
   }
 
   protected onScroll(): void {
@@ -138,24 +137,46 @@ export class TimelineGrid {
   }
 
   private maybeExpand(): void {
-    /* v8 ignore next -- isExpanding is only true briefly during an in-flight expansion, which tests don't trigger @preserve */
     if (this.isExpanding) return;
     const el = this.scrollContainer().nativeElement;
     const { scrollLeft, scrollWidth, clientWidth } = el;
-    /* v8 ignore next -- jsdom always reports 0 for scrollWidth/clientWidth, so this early-return is always taken but no branch flips it @preserve */
     if (scrollWidth <= clientWidth) return;
 
-    const distanceFromLeft = scrollLeft;
-    const distanceFromRight = scrollWidth - scrollLeft - clientWidth;
-
-    if (distanceFromLeft < EDGE_THRESHOLD_PX && distanceFromLeft > 0) {
-      this.isExpanding = true;
-      this.prevScrollWidth = scrollWidth;
-      this.prevScrollLeft = scrollLeft;
-      this.scale.expandPast();
-    } else if (distanceFromRight < EDGE_THRESHOLD_PX) {
-      this.isExpanding = true;
+    // A scroll that reaches the very start (scrollLeft 0) counts too: from
+    // there a further scroll back can't move, so it would fire no scroll event.
+    if (scrollLeft < EDGE_THRESHOLD_PX) {
+      this.expandPast();
+    } else if (scrollWidth - scrollLeft - clientWidth < EDGE_THRESHOLD_PX) {
       this.scale.expandFuture();
+      this.holdUntilDrawn();
     }
+  }
+
+  /**
+   * Prepended days push what was in view to the right, so once they're drawn
+   * this scrolls right by their width to keep it in place. The width comes from
+   * the range rather than a layout measurement, and is added to the scroll
+   * offset of that moment, so a scroll that lands in between is kept.
+   */
+  private expandPast(): void {
+    const startBefore = this.scale.range().start;
+    this.scale.expandPast();
+    const addedPx = this.scale.valueToPixels(startBefore - this.scale.range().start);
+    this.holdUntilDrawn(() => {
+      this.scrollContainer().nativeElement.scrollLeft += addedPx;
+      this.syncScrollState();
+    });
+  }
+
+  /** Holds off further expansion until the added days are drawn, then runs `then`. */
+  private holdUntilDrawn(then?: () => void): void {
+    this.isExpanding = true;
+    afterNextRender(
+      () => {
+        then?.();
+        this.isExpanding = false;
+      },
+      { injector: this.injector },
+    );
   }
 }

@@ -10,7 +10,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { readDocument } from "../emulator/firestore";
 import { seedBoard } from "../emulator/seed-board";
 import { expect, test } from "../fixtures/test-fixtures";
-import { expectSuspectedBug, getDialog } from "../fixtures/util";
+import { getDialog } from "../fixtures/util";
 import { listColumn, taskCard, waitForBoard } from "../collaboration/board-page";
 import { DAY_MS, shortDate, startOfDayFromToday } from "./dates";
 import { seedSprints } from "./seed-sprint";
@@ -350,10 +350,6 @@ test.describe("Timeline", () => {
     await expect(page.getByText(dayLabel(startOfDayFromToday(-3)), { exact: true })).toBeVisible();
     await expect(page.getByText(earlier, { exact: true })).toHaveCount(0);
 
-    expectSuspectedBug(
-      "the timeline opens scrolled to its first day, and it only adds earlier days on a scroll " +
-        "that ends short of that edge, so scrolling back from where it opens never reaches them",
-    );
     await pointAtTimeline(page);
     for (let turn = 0; turn < 5; turn++) {
       await page.mouse.wheel(-DAY_WIDTH_PX * 2, 0);

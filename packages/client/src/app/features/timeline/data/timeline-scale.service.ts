@@ -3,17 +3,23 @@ import { addDays, endOfDay, startOfDay } from 'date-fns';
 
 export const MS_PER_DAY = 86_400_000;
 
-const DEFAULT_RANGE_PAST_DAYS = 3;
+/** How many days before today the timeline opens at. */
+const OPENING_PAST_DAYS = 3;
+/**
+ * How many days the range starts before the opening day. They sit just out of
+ * view when the timeline opens, so it can be scrolled back from there, and
+ * scrolling into them adds more.
+ */
+const LEAD_IN_DAYS = 7;
 const DEFAULT_RANGE_FUTURE_DAYS = 14;
 const DEFAULT_EXPANSION_DAYS = 7;
 const DEFAULT_DAY_WIDTH_PX = 120;
 
 export type TimeRange = { start: number; end: number };
 
-function defaultRange(): TimeRange {
-  const today = startOfDay(new Date());
+function defaultRange(today: Date): TimeRange {
   return {
-    start: addDays(today, -DEFAULT_RANGE_PAST_DAYS).getTime(),
+    start: addDays(today, -(OPENING_PAST_DAYS + LEAD_IN_DAYS)).getTime(),
     end: endOfDay(addDays(today, DEFAULT_RANGE_FUTURE_DAYS)).getTime(),
   };
 }
@@ -26,13 +32,23 @@ function defaultRange(): TimeRange {
  */
 @Injectable()
 export class TimelineScaleService {
-  readonly range = signal<TimeRange>(defaultRange());
+  private readonly today = startOfDay(new Date());
+
+  /** The day at the timeline's left edge when it opens, a few days before today. */
+  readonly openingDay = signal(addDays(this.today, -OPENING_PAST_DAYS).getTime());
+
+  readonly range = signal<TimeRange>(defaultRange(this.today));
   readonly dayWidthPx = signal(DEFAULT_DAY_WIDTH_PX);
 
   readonly totalWidthPx = computed(() => {
     const { start, end } = this.range();
     return this.valueToPixels(end - start);
   });
+
+  /** How far into the range the opening day sits: where the timeline opens scrolled to. */
+  readonly openingOffsetPx = computed(() =>
+    this.valueToPixels(this.openingDay() - this.range().start),
+  );
 
   valueToPixels(ms: number): number {
     return (ms / MS_PER_DAY) * this.dayWidthPx();
