@@ -3,8 +3,8 @@
  * person's profile by its id, for the names and photos of the people on a board or in an office,
  * but no one can list profiles and collect everyone's address: sharing a board or adding someone to
  * an office finds them through the `findUserByEmail` function instead. Only the person changes
- * their profile, and only they see their preferences and the contacts their overdue tasks escalate
- * to.
+ * their profile, and only they see their preferences, the contacts their overdue tasks escalate
+ * to, and where their sync from Google Calendar left off.
  *
  * The address on a profile is what an invitation is sent to, so a profile carrying an address that
  * isn't its owner's would let that owner receive boards and offices meant for someone else.
@@ -14,7 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { escalationSettingsPath } from "@blotch/model";
+import { calendarSyncPath, escalationSettingsPath } from "@blotch/model";
 
 import { FIRESTORE_BASE } from "../emulator/constants";
 import { firestoreAs, readDocument, seedDocuments } from "../emulator/firestore";
@@ -154,5 +154,32 @@ test.describe("Security - Profiles", () => {
     const lookedUp = await firestoreAs(request, intruder.idToken).get(settings);
     expect(lookedUp.status()).toBe(403);
     expect(await lookedUp.text()).not.toContain(contact.number);
+  });
+
+  test("keeps where a person's calendar sync left off to themselves, off their profile", async ({
+    request,
+    testUser,
+    intruder,
+    leftovers,
+  }) => {
+    const checkpoint = calendarSyncPath(testUser.uid);
+    leftovers.push(checkpoint);
+    const own = firestoreAs(request, testUser.idToken);
+    const token = `sync-${randomUUID()}`;
+
+    // Not on the profile, which everyone signed in can read.
+    const onProfile = await own.update(`users/${testUser.uid}`, { calendarSyncToken: token });
+    expect(onProfile.status()).toBe(403);
+    expect(
+      (await own.set(checkpoint, { calendarSyncToken: token, lastSyncAt: new Date() })).status(),
+    ).toBe(200);
+    expect((await own.get(checkpoint)).status()).toBe(200);
+
+    const outsider = firestoreAs(request, intruder.idToken);
+    const lookedUp = await outsider.get(checkpoint);
+    expect(lookedUp.status()).toBe(403);
+    expect(await lookedUp.text()).not.toContain(token);
+    expect((await outsider.set(checkpoint, { calendarSyncToken: "planted" })).status()).toBe(403);
+    expect(await readDocument(request, checkpoint)).toMatchObject({ calendarSyncToken: token });
   });
 });
