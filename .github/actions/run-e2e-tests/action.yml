@@ -1,0 +1,80 @@
+name: "Run E2E Tests"
+description: "Build the E2E stack and run one shard of the Playwright suite, in one browser, against Board's Firebase emulators and the stand-ins in Docker."
+
+# Expects the repository checked out and its dependencies installed.
+
+inputs:
+  project:
+    description: "The Playwright project to run, which names the browser it runs in: `chromium` or `firefox`. Only that browser is installed."
+    required: true
+  shard:
+    description: "The part of the suite this run takes, written the way Playwright's `--shard` option reads it: the shard's number and the number of shards, such as `2/3`. The shards of one run divide the suite between them, so the whole suite runs only when every shard does."
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    # Per architecture, because the browser is a native binary, and per browser, because a key once
+    # saved is never saved over: a shard of one browser that restored a cache saved by the other
+    # would download its own on every run.
+    - name: Cache Playwright Browsers
+      uses: actions/cache@v5
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ inputs.project }}-${{ hashFiles('package-lock.json') }}
+
+    # The browser alone, without its system dependencies: those are installed below only when the
+    # browser turns out not to launch without them.
+    - name: Install Playwright Browser
+      working-directory: packages/e2e
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: npx playwright install "${PROJECT}"
+
+    # Playwright's own dependency install goes to apt on every run, whether or not the libraries
+    # are there, and can sit on a slow mirror for minutes. The runner image already carries what
+    # the browsers link against, so the shard launches the browser once instead, and goes to apt
+    # only when that fails.
+    - name: Probe Browser
+      id: browser
+      working-directory: packages/e2e
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: |
+        if node -e "require('@playwright/test')[process.env.PROJECT].launch().then((browser) => browser.close())"; then
+          echo "launches=true" >> "${GITHUB_OUTPUT}"
+        else
+          echo "::warning::${PROJECT} does not launch on this runner; installing its system dependencies"
+          echo "launches=false" >> "${GITHUB_OUTPUT}"
+        fi
+
+    - name: Install Browser System Dependencies
+      if: steps.browser.outputs.launches != 'true'
+      working-directory: packages/e2e
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+      run: npx playwright install-deps "${PROJECT}"
+
+    - name: Build E2E Stack
+      working-directory: packages/e2e
+      shell: bash
+      run: npm run stack:build
+
+    - name: Run Playwright tests
+      working-directory: packages/e2e
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        SHARD: ${{ inputs.shard }}
+      run: npm run test:ci -- --project="${PROJECT}" --shard="${SHARD}"
+
+    # What the emulators said, for a failure the test's own report can't explain, such as a
+    # function that threw or an emulator that died. The workflow uploads it.
+    - name: Save Stack Logs
+      if: ${{ failure() }}
+      working-directory: packages/e2e
+      shell: bash
+      run: docker compose logs --no-color > stack-logs.txt

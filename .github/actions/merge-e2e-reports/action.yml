@@ -1,0 +1,33 @@
+name: "Merge E2E Reports"
+description: "Gather the blob reports the E2E shards uploaded and merge them into the one HTML report."
+
+# Expects the repository checked out, for the lockfile the Playwright version is read from.
+
+outputs:
+  report:
+    description: "The directory the merged HTML report was written to, relative to the working directory."
+    value: ${{ steps.merge.outputs.report }}
+
+runs:
+  using: "composite"
+  steps:
+    # Every shard's upload, into one directory: each shard names its blob after its browser and its
+    # own number, and the merge reads all of them from one place.
+    - name: Download Shard Reports
+      uses: actions/download-artifact@v8
+      with:
+        pattern: playwright-blob-*
+        path: blob-reports
+        merge-multiple: true
+
+    # Playwright expects the merge to run on the version that wrote the blobs, so it runs the
+    # version the lockfile pins, through npx, and this job needs no install.
+    - name: Merge Reports
+      id: merge
+      shell: bash
+      run: |
+        set -euo pipefail
+        PLAYWRIGHT_VERSION=$(jq -r '.packages["node_modules/@playwright/test"].version' package-lock.json)
+        REPORT=playwright-report
+        PLAYWRIGHT_HTML_OUTPUT_DIR="${REPORT}" npx --yes --package="@playwright/test@${PLAYWRIGHT_VERSION}" playwright merge-reports --reporter html blob-reports
+        echo "report=${REPORT}" >> "${GITHUB_OUTPUT}"
