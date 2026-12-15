@@ -279,6 +279,18 @@ export type CreateBoardInput = {
   title: string;
 };
 
+export type FindUserByEmailInput = {
+  email: string;
+};
+
+/**
+ * Who signed in to Board with an address, as the `findUserByEmail` callable
+ * answers when someone shares a board or invites a person to an office: their
+ * id alone, or `null` when no one has. Their name and photo are on their
+ * profile, which anyone signed in can read by id.
+ */
+export type FindUserByEmailResult = { id: string } | null;
+
 /**
  * A pending "connect an AI assistant" request, as shown on the consent screen.
  * Created when an MCP client (ChatGPT, Claude, …) starts the OAuth flow; the

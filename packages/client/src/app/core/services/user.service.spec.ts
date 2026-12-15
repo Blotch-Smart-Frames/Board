@@ -1,21 +1,19 @@
 import { TestBed } from '@angular/core/testing';
-import { doc, getDoc, getDocs, setDoc, where } from 'firebase/firestore';
+import { getDoc, setDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import type { User as FirebaseUser } from 'firebase/auth';
-import { FIRESTORE_DB } from '../firebase/firebase.config';
+import { FIREBASE_FUNCTIONS, FIRESTORE_DB } from '../firebase/firebase.config';
 import { UserService } from './user.service';
 
 vi.mock('firebase/firestore', () => ({
-  collection: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
   doc: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
   getDoc: vi.fn(),
-  getDocs: vi.fn(),
   setDoc: vi.fn(),
-  query: vi.fn((collectionRef: unknown, ...constraints: unknown[]) => ({
-    collectionRef,
-    constraints,
-  })),
-  where: vi.fn((field: string, op: string, value: unknown) => ({ field, op, value })),
   serverTimestamp: vi.fn(() => 'SERVER_TIMESTAMP'),
+}));
+
+vi.mock('firebase/functions', () => ({
+  httpsCallable: vi.fn(),
 }));
 
 describe('UserService', () => {
@@ -23,7 +21,12 @@ describe('UserService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    TestBed.configureTestingModule({ providers: [{ provide: FIRESTORE_DB, useValue: {} }] });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: FIRESTORE_DB, useValue: {} },
+        { provide: FIREBASE_FUNCTIONS, useValue: { __fake: 'functions' } },
+      ],
+    });
     service = TestBed.inject(UserService);
   });
 
@@ -69,22 +72,28 @@ describe('UserService', () => {
     });
   });
 
-  describe('getUserByEmail', () => {
-    it('queries by lower-cased email and returns the first match', async () => {
-      vi.mocked(getDocs).mockResolvedValue({
-        docs: [{ id: 'u1', data: () => ({ email: 'a@b.com', displayName: 'A' }) }],
-      } as never);
+  describe('findUserIdByEmail', () => {
+    it('asks the findUserByEmail callable, which alone can search profiles', async () => {
+      const call = vi.fn().mockResolvedValue({ data: { id: 'u1' } });
+      vi.mocked(httpsCallable).mockReturnValue(call as never);
 
-      const user = await service.getUserByEmail('A@B.com');
+      expect(await service.findUserIdByEmail('A@B.com')).toBe('u1');
 
-      expect(where).toHaveBeenCalledWith('email', '==', 'a@b.com');
-      expect(user).toEqual({ id: 'u1', email: 'a@b.com', displayName: 'A' });
+      expect(httpsCallable).toHaveBeenCalledWith({ __fake: 'functions' }, 'findUserByEmail');
+      expect(call).toHaveBeenCalledWith({ email: 'A@B.com' });
     });
 
-    it('returns null when no user matches', async () => {
-      vi.mocked(getDocs).mockResolvedValue({ docs: [] } as never);
+    it('returns null when no one has signed in with the address', async () => {
+      vi.mocked(httpsCallable).mockReturnValue(vi.fn().mockResolvedValue({ data: null }) as never);
 
-      expect(await service.getUserByEmail('nobody@example.com')).toBeNull();
+      expect(await service.findUserIdByEmail('nobody@example.com')).toBeNull();
+    });
+
+    it("passes on the callable's refusal, such as too many lookups", async () => {
+      const refused = new Error('Too many lookups. Wait a few minutes and try again.');
+      vi.mocked(httpsCallable).mockReturnValue(vi.fn().mockRejectedValue(refused) as never);
+
+      await expect(service.findUserIdByEmail('a@b.com')).rejects.toBe(refused);
     });
   });
 

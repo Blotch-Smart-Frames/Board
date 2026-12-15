@@ -15,7 +15,7 @@ Firebase Cloud Functions for the board app.
 ```
 src/
   index.ts                 Re-exports every deployable function
-  callable/                onCall functions (migrateTask, MCP consent screen)
+  callable/                onCall functions (migrateTask, findUserByEmail, MCP consent screen)
   http/mcp.ts              The `mcp` HTTP function (MCP server + OAuth)
   mcp/                     MCP server: tools, Firestore access, formatting
   oauth/                   OAuth 2.1 authorization server for MCP clients

@@ -14,10 +14,13 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -77,6 +80,19 @@ describe('users: read', () => {
   it('lets anyone signed in look a person up, and nobody signed out', async () => {
     await assertSucceeds(getDoc(profileRef('bob', { email: 'bob@example.com' })));
     await assertFails(getDoc(profileRef(null)));
+  });
+
+  it("refuses listing or searching profiles, which would hand out everyone's address", async () => {
+    const bob = db('bob', { email: 'bob@example.com', email_verified: true });
+    const users = collection(bob, 'users');
+    await assertFails(getDocs(users));
+    await assertFails(getDocs(query(users, where('email', '==', 'alice@example.com'))));
+    await assertFails(getDocs(query(users, limit(1))));
+    // Not even the person's own profile, by a query.
+    await assertFails(
+      getDocs(query(collection(db('alice'), 'users'), where('email', '==', 'alice@example.com'))),
+    );
+    await assertSucceeds(getDoc(doc(bob, 'users', 'alice')));
   });
 });
 

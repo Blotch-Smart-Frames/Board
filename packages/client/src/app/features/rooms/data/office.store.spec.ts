@@ -68,7 +68,7 @@ describe('OfficeStore', () => {
   let officeService: ReturnType<typeof makeOfficeService>;
   let userService: {
     getUsersByIds: ReturnType<typeof vi.fn>;
-    getUserByEmail: ReturnType<typeof vi.fn>;
+    findUserIdByEmail: ReturnType<typeof vi.fn>;
   };
   let bookingService: { send: ReturnType<typeof vi.fn> };
 
@@ -85,7 +85,7 @@ describe('OfficeStore', () => {
         { id: 'member', displayName: 'Bea', email: 'bea@example.com' },
         { id: 'zed', displayName: '', email: 'zed@example.com' },
       ]),
-      getUserByEmail: vi.fn(),
+      findUserIdByEmail: vi.fn(),
     };
     bookingService = { send: vi.fn().mockResolvedValue('b1') };
     vi.mocked(onSnapshot).mockImplementation((ref: unknown, next: unknown) => {
@@ -269,7 +269,7 @@ describe('OfficeStore', () => {
   it('invites a Board user by email', async () => {
     const store = setUp();
     emitOffice();
-    userService.getUserByEmail.mockResolvedValue({ id: 'new' });
+    userService.findUserIdByEmail.mockResolvedValue('new');
 
     await expect(store.inviteByEmail('new@example.com')).resolves.toBe(
       'Added new@example.com to the office',
@@ -280,7 +280,7 @@ describe('OfficeStore', () => {
   it('says so when the invited person is already a member', async () => {
     const store = setUp();
     emitOffice();
-    userService.getUserByEmail.mockResolvedValue({ id: 'member' });
+    userService.findUserIdByEmail.mockResolvedValue('member');
 
     await expect(store.inviteByEmail('bea@example.com')).resolves.toBe(
       'bea@example.com is already in this office',
@@ -291,8 +291,10 @@ describe('OfficeStore', () => {
   it('checks the office the invite started in, even if you switch offices meanwhile', async () => {
     const store = setUp();
     emitOffice();
-    let resolveLookup!: (user: { id: string }) => void;
-    userService.getUserByEmail.mockReturnValue(new Promise((resolve) => (resolveLookup = resolve)));
+    let resolveLookup!: (userId: string) => void;
+    userService.findUserIdByEmail.mockReturnValue(
+      new Promise((resolve) => (resolveLookup = resolve)),
+    );
 
     const invite = store.inviteByEmail('new@example.com');
     paramMap$.next(convertToParamMap({ officeId: 'other' }));
@@ -300,7 +302,7 @@ describe('OfficeStore', () => {
     callbacks.get('offices/other')!(
       docSnapshot('other', { ...office, memberIds: ['owner', 'new'] }),
     );
-    resolveLookup({ id: 'new' });
+    resolveLookup('new');
 
     await expect(invite).resolves.toBe('Added new@example.com to the office');
     expect(officeService.addMember).toHaveBeenCalledWith('hq', 'new');
@@ -308,7 +310,7 @@ describe('OfficeStore', () => {
 
   it('adds the person even if the office has not loaded yet', async () => {
     const store = setUp();
-    userService.getUserByEmail.mockResolvedValue({ id: 'new' });
+    userService.findUserIdByEmail.mockResolvedValue('new');
 
     await store.inviteByEmail('new@example.com');
 
@@ -317,7 +319,7 @@ describe('OfficeStore', () => {
 
   it('rejects an email with no Board account', async () => {
     const store = setUp();
-    userService.getUserByEmail.mockResolvedValue(null);
+    userService.findUserIdByEmail.mockResolvedValue(null);
 
     await expect(store.inviteByEmail('nobody@example.com')).rejects.toThrow(
       'No Board user found with email: nobody@example.com',

@@ -220,7 +220,11 @@ service cloud.firestore {
 
     // Users collection
     match /users/{userId} {
-      allow read: if isAuthenticated();
+      // Anyone signed in can read a profile whose id they know, for the names
+      // and photos of the people on a board or in an office. No one lists or
+      // searches profiles, which would hand out everyone's address: sharing
+      // and invitations find a person through the findUserByEmail function.
+      allow get: if isAuthenticated();
       // Escalation contacts belong in the private settings below, never on the
       // profile everyone signed in can read: a profile can drop contacts it
       // holds, but never take them on.

@@ -1,7 +1,8 @@
 /**
  * Security boundaries the Cloud Functions hold: the callables that book rooms, run door displays
  * and move tasks between boards act only for people the office or both boards let do so, and for
- * nobody signed out.
+ * nobody signed out, and the one that finds a person by their address tells only someone signed in,
+ * and only who it is.
  *
  * These are the writes the rules leave to the functions, so the functions' own checks are all that
  * stands between someone and another person's office. Each refusal is paired with someone allowed
@@ -242,5 +243,30 @@ test.describe("Security - Moving tasks between boards", () => {
     expect(
       await readDocument(request, `boards/${source.boardId}/tasks/${moves?.id}`),
     ).toBeUndefined();
+  });
+});
+
+test.describe("Security - Finding people by address", () => {
+  test("finds a person only for someone signed in, and hands back only who they are", async ({
+    request,
+    testUser,
+    intruder,
+  }) => {
+    await expectRefused(
+      await callFunction(request, "findUserByEmail", { email: testUser.email }),
+      "UNAUTHENTICATED",
+      "signed out",
+    );
+
+    // Sharing a board or inviting someone to an office needs the person's id, and nothing more:
+    // not their name, photo or anything else their profile holds.
+    const found = await callFunction(
+      request,
+      "findUserByEmail",
+      { email: testUser.email.toUpperCase() },
+      intruder.idToken,
+    );
+    expect(found.status(), await found.text()).toBe(200);
+    expect(await found.json()).toEqual({ result: { id: testUser.uid } });
   });
 });

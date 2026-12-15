@@ -45,9 +45,7 @@ async function openWith(
     ...opts.boardService,
   };
   const userService = {
-    getUserByEmail: vi
-      .fn()
-      .mockResolvedValue({ id: 'u2', email: 'invited@example.com', name: 'New Person' }),
+    findUserIdByEmail: vi.fn().mockResolvedValue('u2'),
     ...opts.userService,
   };
 
@@ -95,7 +93,7 @@ describe('BoardSettingsDialog', () => {
     await user.click(screen.getByRole('button', { name: /invite/i }));
 
     await waitFor(() =>
-      expect(userService.getUserByEmail).toHaveBeenCalledWith('invited@example.com'),
+      expect(userService.findUserIdByEmail).toHaveBeenCalledWith('invited@example.com'),
     );
     expect(boardService.shareBoard).toHaveBeenCalledWith('board-1', 'u2');
     expect(await screen.findByText(/invitation sent to invited@example.com/i)).toBeInTheDocument();
@@ -104,7 +102,7 @@ describe('BoardSettingsDialog', () => {
   it('shows an error when no user matches the invited email and skips shareBoard', async () => {
     const user = userEvent.setup();
     const { boardService } = await openWith({
-      userService: { getUserByEmail: vi.fn().mockResolvedValue(null) },
+      userService: { findUserIdByEmail: vi.fn().mockResolvedValue(null) },
     });
 
     await user.type(await screen.findByLabelText('Invite by email'), 'ghost@example.com');
