@@ -58,13 +58,7 @@ test.describe("Offices", () => {
     await expect(page).toHaveURL(new RegExp(`/rooms/${created[0]?.id}$`));
   });
 
-  // Suspected bug: someone creating their first office can be shown "Office not found" for it, for
-  // good. With no office on show, the rooms page opens the first office in the sidebar's list,
-  // which has the new one as soon as it is written locally, before the server has it. The office's
-  // listener can then reach the server first, where the office's read rule, finding no document,
-  // refuses it, and the listener isn't started again. It depends on which reaches the server first,
-  // so it fails only some of the time, and is left out of the run until the race is gone.
-  test.fixme("creates someone's first office from the empty rooms page", async ({
+  test("creates someone's first office from the empty rooms page", async ({
     authenticatedPage: page,
     request,
     testUser,
