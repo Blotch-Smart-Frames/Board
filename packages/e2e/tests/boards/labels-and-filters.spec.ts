@@ -7,7 +7,7 @@
 import { queryDocuments, readDocument } from "../emulator/firestore";
 import { seedBoard } from "../emulator/seed-board";
 import { expect, test } from "../fixtures/test-fixtures";
-import { expectSuspectedBug, getDialog } from "../fixtures/util";
+import { getDialog } from "../fixtures/util";
 import { listColumn, taskCard, updateTask } from "./board-page";
 
 type StoredLabel = { readonly name: string; readonly color: string; readonly emoji: string | null };
@@ -147,10 +147,6 @@ test.describe("Labels", () => {
     await expect(editDialog.getByRole("textbox", { name: "Name" })).toHaveValue("Plain");
     await editDialog.getByRole("textbox", { name: "Name" }).fill("Plainer");
 
-    expectSuspectedBug(
-      "Saving a label with no emoji writes `emoji: undefined`, which Firestore refuses, so the " +
-        "edit dialog shows 'Something went wrong' and the label keeps its old name",
-    );
     await editDialog.getByRole("button", { name: "Save" }).click();
     // Wait for whichever way the save goes, then check which it was, so a failed save fails here
     // at once rather than by outlasting a wait.
@@ -163,6 +159,7 @@ test.describe("Labels", () => {
     await expect
       .poll(async () => (await readDocument<StoredLabel>(request, created!.path))?.name)
       .toBe("Plainer");
+    expect(await readDocument<StoredLabel>(request, created!.path)).toMatchObject({ emoji: null });
   });
 });
 
