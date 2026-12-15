@@ -1,7 +1,8 @@
 /**
  * Security boundaries around people's profiles and preferences. Anyone signed in can look a person
  * up, since sharing a board or adding someone to an office finds them by their address, but only
- * the person changes their profile, and only they see their preferences.
+ * the person changes their profile, and only they see their preferences and the contacts their
+ * overdue tasks escalate to.
  *
  * The address on a profile is what an invitation is sent to, so a profile carrying an address that
  * isn't its owner's would let that owner receive boards and offices meant for someone else.
@@ -11,11 +12,12 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { escalationSettingsPath } from "@blotch/model";
+
 import { FIRESTORE_BASE } from "../emulator/constants";
 import { firestoreAs, readDocument, seedDocuments } from "../emulator/firestore";
 import { type TestUser } from "../emulator/accounts";
 import { test as base, expect } from "../fixtures/test-fixtures";
-import { expectSuspectedBug } from "../fixtures/util";
 
 /**
  * A person's profile as the app writes it when they sign in.
@@ -119,20 +121,20 @@ test.describe("Security - Profiles", () => {
     request,
     testUser,
     intruder,
+    leftovers,
   }) => {
-    const profile = `users/${testUser.uid}`;
+    // Kept apart from the profile, which everyone signed in can read.
+    const settings = escalationSettingsPath(testUser.uid);
     const contact = { name: "Their manager", number: "+15550100123", escalation: "level-1" };
-    await seedDocuments(request, {
-      [profile]: { ...profileOf(testUser), escalationContacts: [contact] },
-    });
-    const own = await firestoreAs(request, testUser.idToken).get(profile);
+    leftovers.push(settings);
+    await seedDocuments(request, { [settings]: { contacts: [contact] } });
+
+    const own = await firestoreAs(request, testUser.idToken).get(settings);
+    expect(own.status()).toBe(200);
     expect(await own.text()).toContain(contact.number);
 
-    expectSuspectedBug(
-      "The phone numbers past-due tasks escalate to are kept on the person's profile, which " +
-        "everyone signed in to Board can read.",
-    );
-    const lookedUp = await firestoreAs(request, intruder.idToken).get(profile);
+    const lookedUp = await firestoreAs(request, intruder.idToken).get(settings);
+    expect(lookedUp.status()).toBe(403);
     expect(await lookedUp.text()).not.toContain(contact.number);
   });
 });

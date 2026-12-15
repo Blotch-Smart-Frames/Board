@@ -105,7 +105,7 @@ export type EscalationLevel = 'none' | 'level-1' | 'level-2' | 'level-3';
 
 /**
  * A WhatsApp contact to notify when a ticket reaches a given escalation level.
- * Configured per user on their profile (see {@link User.escalationContacts}).
+ * Configured per user in their {@link EscalationSettings}.
  */
 export type EscalationContact = {
   name: string;
@@ -114,6 +114,22 @@ export type EscalationContact = {
   /** The escalation level whose notification goes to this contact. */
   escalation: EscalationLevel;
 };
+
+/**
+ * Who to tell as a person's assigned tickets escalate, kept at
+ * {@link escalationSettingsPath} rather than on their profile: everyone signed
+ * in can read a profile, while only the person can read this, and only the
+ * functions write it.
+ */
+export type EscalationSettings = {
+  /** WhatsApp contacts to notify as this user's assigned tickets escalate. */
+  contacts: EscalationContact[];
+};
+
+/** The document holding a person's {@link EscalationSettings}. */
+export function escalationSettingsPath(uid: string): string {
+  return `users/${uid}/private/escalation`;
+}
 
 export type Task = {
   id: string;
@@ -154,8 +170,6 @@ export type User = {
   displayName: string;
   photoURL?: string;
   calendarSyncToken?: string;
-  /** WhatsApp contacts to notify as this user's assigned tickets escalate. */
-  escalationContacts?: EscalationContact[];
 };
 
 /**
