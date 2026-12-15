@@ -268,11 +268,7 @@ test.describe("Security - Board access", () => {
     await page.goto(`/board/${scene.boardId}`);
 
     // Once the page says it can't show the board, it has had its chance to load it.
-    await expect(
-      page
-        .getByRole("heading", { name: "Board not found" })
-        .or(page.getByRole("alert").filter({ hasText: "Couldn't load this board" })),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Board not found" })).toBeVisible();
     await expect(page.getByText(BOARD_TITLE)).toHaveCount(0);
     await expect(page.getByText(TASK_TITLE)).toHaveCount(0);
   });

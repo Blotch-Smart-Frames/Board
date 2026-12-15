@@ -11,7 +11,7 @@ import { type Board } from "@blotch/model";
 import { readDocument } from "../emulator/firestore";
 import { seedBoard } from "../emulator/seed-board";
 import { expect, test } from "../fixtures/test-fixtures";
-import { expectSuspectedBug, uniqueName } from "../fixtures/util";
+import { uniqueName } from "../fixtures/util";
 import {
   boardLink,
   boardsNav,
@@ -143,9 +143,7 @@ test.describe("Sharing a board", () => {
 
     // The link they kept leads nowhere now.
     await teammatePage.reload();
-    await expect(
-      teammatePage.getByText(/Couldn't load this board|Board not found/).first(),
-    ).toBeVisible();
+    await expect(teammatePage.getByText("Board not found")).toBeVisible();
     await expect(taskCard(teammatePage, "Pick the next big bet")).toHaveCount(0);
 
     const stored = await readDocument<Board>(request, `boards/${board.boardId}`);
@@ -231,9 +229,7 @@ test.describe("Sharing a board", () => {
     const intruderPage = await pageAs(intruder);
     await intruderPage.goto(`/board/${board.boardId}`);
 
-    await expect(
-      intruderPage.getByText(/Couldn't load this board|Board not found/).first(),
-    ).toBeVisible();
+    await expect(intruderPage.getByText("Board not found")).toBeVisible();
     await expect(intruderPage.getByText(board.title)).toHaveCount(0);
     await expect(taskCard(intruderPage, "Raise for Tess")).toHaveCount(0);
     await expect(intruderPage.getByRole("button", { name: "Board settings" })).toHaveCount(0);
@@ -249,18 +245,12 @@ test.describe("Sharing a board", () => {
 
     const intruderPage = await pageAs(intruder);
     await intruderPage.goto(`/board/${board.boardId}`);
-    await expect(
-      intruderPage.getByText(/Couldn't load this board|Board not found/).first(),
-    ).toBeVisible();
 
-    expectSuspectedBug(
-      "a board someone has no access to reads as a failed load, so they are told to check their " +
-        'connection and retry instead of seeing the page\'s own "Board not found" state',
-    );
-    await expect(intruderPage.getByText("Board not found")).toBeVisible({ timeout: 5_000 });
+    await expect(intruderPage.getByText("Board not found")).toBeVisible();
     await expect(
       intruderPage.getByText("You don't have access to this board, or it doesn't exist."),
     ).toBeVisible();
+    await expect(intruderPage.getByText("Couldn't load this board")).toHaveCount(0);
   });
 
   test("copies the board's link to send to someone", async ({
