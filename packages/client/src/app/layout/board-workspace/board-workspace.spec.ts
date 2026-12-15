@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { render, screen } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { BehaviorSubject, of } from 'rxjs';
 import { onSnapshot } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../core/firebase/firebase.config';
 import { AuthStore } from '../../core/auth/auth.store';
@@ -38,7 +38,7 @@ function stubMatchMedia(matches = false) {
   );
 }
 
-function commonProviders(boardId: string | null) {
+function commonProviders(boardId: string | null, boards: { id: string; title: string }[] = []) {
   return [
     provideRouter([]),
     { provide: FIRESTORE_DB, useValue: {} },
@@ -51,7 +51,7 @@ function commonProviders(boardId: string | null) {
     {
       provide: UserBoardsStore,
       useValue: {
-        boards: signal([]),
+        boards: signal(boards),
         sidebar: signal([]),
         folders: signal([]),
         isLoading: signal(false),
@@ -171,6 +171,43 @@ describe('BoardWorkspace', () => {
     await user.click(screen.getByRole('button', { name: /timeline view/i }));
 
     expect(await screen.findByText(/no lists in this board/i)).toBeInTheDocument();
+  });
+
+  it("keeps the sidebar's board controls while the next board loads", async () => {
+    stubMatchMedia();
+    const callbacks = new Map<string, (snapshot: unknown) => void>();
+    vi.mocked(onSnapshot).mockImplementation((ref: unknown, onNext: unknown) => {
+      const path = (ref as { path?: string }).path ?? (ref as { ref: { path: string } }).ref.path;
+      callbacks.set(path, onNext as (snapshot: unknown) => void);
+      return vi.fn();
+    });
+    const paramMap = new BehaviorSubject(convertToParamMap({ boardId: 'board-1' }));
+
+    const { fixture } = await render(BoardWorkspace, {
+      providers: [
+        ...commonProviders('board-1', [
+          { id: 'board-1', title: 'My Board' },
+          { id: 'board-2', title: 'Next Board' },
+        ]),
+        { provide: ActivatedRoute, useValue: { paramMap } },
+        { provide: UserService, useValue: { getUsersByIds: vi.fn().mockResolvedValue([]) } },
+      ],
+    });
+    callbacks.get('boards/board-1')!({
+      exists: () => true,
+      id: 'board-1',
+      data: () => ({ title: 'My Board', ownerId: 'u1', collaborators: [] }),
+    });
+    await fixture.whenStable();
+    expect(screen.getByRole('heading', { name: 'My Board' })).toBeInTheDocument();
+
+    // board-2's document hasn't arrived yet.
+    paramMap.next(convertToParamMap({ boardId: 'board-2' }));
+    await fixture.whenStable();
+
+    expect(screen.getByRole('heading', { name: 'Next Board' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /kanban view/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /board settings/i })).toBeInTheDocument();
   });
 
   it('collapses and expands the sidebar via the burger button', async () => {
