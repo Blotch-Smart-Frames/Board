@@ -11,7 +11,7 @@ Board's code is open source, on [GitHub](https://github.com/Blotch-Smart-Frames/
 | `packages/client`          | The Angular app, deployed to Firebase Hosting.                                                 |
 | `packages/functions`       | Cloud Functions: the MCP server and its OAuth server, the room display API, bookings and sync. |
 | `packages/model`           | Types and rules shared by the app and the functions.                                           |
-| `packages/firestore-rules` | Tests of the Firestore security rules, against the emulator.                                   |
+| `packages/firestore-rules` | Tests of the Firestore and Storage security rules, against the emulators.                      |
 | `packages/docs`            | This site.                                                                                     |
 | `skills/board-by-blotch`   | The [agent skill](../../mcp/agent-skill.md).                                                   |
 
@@ -41,7 +41,7 @@ The app runs at `http://localhost:5173`.
 
 ```bash
 npm test                 # Every package's unit tests
-npm run test:rules       # Firestore rules, against the emulator (needs Java)
+npm run test:rules       # Firestore and Storage rules, against the emulators (needs Java)
 npm run lint
 npm run format:check
 npm run cspell

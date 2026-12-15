@@ -3,9 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Tests for firestore.rules, run against the Firestore emulator",
+  "description": "Tests for firestore.rules and storage.rules, run against the Firestore and Storage emulators",
   "scripts": {
-    "test:rules": "npx --yes firebase-tools@15.32.1 emulators:exec --only firestore --project demo-board \"vitest run\"",
+    "test:rules": "npx --yes firebase-tools@15.32.1 emulators:exec --only firestore,storage --project demo-board \"vitest run\"",
     "cspell": "cspell .",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

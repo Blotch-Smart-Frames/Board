@@ -1,7 +1,9 @@
 /**
  * Security boundaries around a board's files, its background picture and its tasks' attachments:
  * the board's members can upload and read them, and nobody else can read, replace or delete them,
- * signed in or not.
+ * signed in or not. Even a member can store only what the app does: a JPEG, PNG or WebP background
+ * named for its type, and pictures and videos as attachments, each under a new name, none of them
+ * larger than twice what the app takes.
  *
  * The checks call the Storage emulator directly with each person's ID token, as the web app's
  * Storage SDK does. The rules decide by reading the board from Firestore, so a hole in either shows
@@ -24,7 +26,9 @@ import { test as base, expect } from "../fixtures/test-fixtures";
 
 const BUCKET_URL = `http://${STORAGE_EMULATOR_HOST}/v0/b/${FIREBASE_PROJECT_ID}.appspot.com/o`;
 
-const ATTACHMENT_CONTENTS = "Minutes of a private meeting.";
+const ATTACHMENT_CONTENTS = "A photo of the whiteboard after a private meeting.";
+
+const MB = 1024 * 1024;
 
 /**
  * Calls on the Storage emulator as one person, or as no one, the way the web app's SDK does.
@@ -33,14 +37,22 @@ function storageAs(request: APIRequestContext, idToken?: string) {
   const headers: Record<string, string> = idToken ? { Authorization: `Firebase ${idToken}` } : {};
   const objectUrl = (path: string) => `${BUCKET_URL}/${encodeURIComponent(path)}`;
   return {
-    upload: (path: string, contents: string, contentType = "text/plain"): Promise<APIResponse> =>
+    upload: (
+      path: string,
+      contents: string | Buffer,
+      contentType = "image/png",
+    ): Promise<APIResponse> =>
       request.post(`${BUCKET_URL}?name=${encodeURIComponent(path)}`, {
         headers: { ...headers, "Content-Type": contentType },
-        data: Buffer.from(contents),
+        data: typeof contents === "string" ? Buffer.from(contents) : contents,
       }),
     download: (path: string): Promise<APIResponse> =>
       request.get(`${objectUrl(path)}?alt=media`, { headers }),
     delete: (path: string): Promise<APIResponse> => request.delete(objectUrl(path), { headers }),
+    list: (folder: string): Promise<APIResponse> =>
+      request.get(`${BUCKET_URL}?prefix=${encodeURIComponent(`${folder}/`)}&delimiter=%2F`, {
+        headers,
+      }),
   };
 }
 
@@ -52,6 +64,15 @@ const test = base.extend<{
     readonly boardId: string;
     readonly attachment: string;
     readonly background: string;
+    /**
+     * Where the app would put the task's next attachment, with the given extension. The scene
+     * removes whatever ends up there.
+     */
+    readonly newAttachment: (extension?: string) => string;
+    /**
+     * Somewhere on the board the app never puts a file. The scene removes whatever ends up there.
+     */
+    readonly stray: (path: string) => string;
   };
 }>({
   scene: async ({ request, testUser, teammate, intruder }, use) => {
@@ -60,8 +81,15 @@ const test = base.extend<{
       collaborators: [teammate.uid],
     });
     const taskId = lists[0]?.tasks[0]?.id;
-    const attachment = `boards/${boardId}/tasks/${taskId}/attachments/${randomUUID()}.txt`;
-    const background = `boards/${boardId}/background.png`;
+    const created: string[] = [];
+    const remember = (path: string) => {
+      created.push(path);
+      return path;
+    };
+    const newAttachment = (extension = "png") =>
+      remember(`boards/${boardId}/tasks/${taskId}/attachments/${randomUUID()}.${extension}`);
+    const attachment = newAttachment();
+    const background = remember(`boards/${boardId}/background.png`);
     const uploaded = await storageAs(request, testUser.idToken).upload(
       attachment,
       ATTACHMENT_CONTENTS,
@@ -75,15 +103,17 @@ const test = base.extend<{
       boardId,
       attachment,
       background,
+      newAttachment,
+      stray: (path) => remember(`boards/${boardId}/${path}`),
     });
 
     const admin = storageAs(request, EMULATOR_ADMIN_TOKEN);
-    await Promise.all([admin.delete(attachment), admin.delete(background)]);
+    await Promise.all(created.map((path) => admin.delete(path)));
   },
 });
 
 test.describe("Security - Board files", () => {
-  test("lets the board's members read its attachments and change its background", async ({
+  test("lets the board's members read and add its attachments and change its background", async ({
     request,
     scene,
   }) => {
@@ -94,6 +124,11 @@ test.describe("Security - Board files", () => {
     }
 
     const collaborator = storageAs(request, scene.collaborator.idToken);
+    expect(
+      (
+        await collaborator.upload(scene.newAttachment("mp4"), "A walkthrough", "video/mp4")
+      ).status(),
+    ).toBe(200);
     expect(
       (await collaborator.upload(scene.background, "not really a picture", "image/png")).status(),
     ).toBe(200);
@@ -111,10 +146,8 @@ test.describe("Security - Board files", () => {
       ["signed out", storageAs(request)],
     ] as const) {
       expect((await storage.download(scene.attachment)).status(), who).toBe(403);
-      expect((await storage.upload(scene.attachment, "Replaced")).status(), who).toBe(403);
-      expect((await storage.upload(scene.background, "Defaced", "image/png")).status(), who).toBe(
-        403,
-      );
+      expect((await storage.upload(scene.newAttachment(), "Planted")).status(), who).toBe(403);
+      expect((await storage.upload(scene.background, "Defaced")).status(), who).toBe(403);
       expect((await storage.delete(scene.attachment)).status(), who).toBe(403);
     }
 
@@ -142,5 +175,64 @@ test.describe("Security - Board files", () => {
 
     expect((await collaborator.download(scene.attachment)).status()).toBe(403);
     expect((await collaborator.delete(scene.attachment)).status()).toBe(403);
+  });
+
+  test("refuses a member a picture or video over twice the size the app takes", async ({
+    request,
+    scene,
+  }) => {
+    const owner = storageAs(request, scene.owner.idToken);
+
+    expect((await owner.upload(scene.background, Buffer.alloc(10 * MB + 1))).status()).toBe(403);
+    expect((await owner.upload(scene.background, Buffer.alloc(5 * MB))).status()).toBe(200);
+
+    expect((await owner.upload(scene.newAttachment(), Buffer.alloc(50 * MB + 1))).status()).toBe(
+      403,
+    );
+    expect((await owner.upload(scene.newAttachment(), Buffer.alloc(25 * MB))).status()).toBe(200);
+  });
+
+  test("refuses a member a file of a type the app never stores", async ({ request, scene }) => {
+    const owner = storageAs(request, scene.owner.idToken);
+
+    for (const [extension, contentType] of [
+      ["txt", "text/plain"],
+      ["html", "text/html"],
+      ["svg", "image/svg+xml"],
+    ] as const) {
+      expect(
+        (await owner.upload(scene.newAttachment(extension), "<p>Hi</p>", contentType)).status(),
+        contentType,
+      ).toBe(403);
+    }
+    expect((await owner.upload(scene.newAttachment(), "A floor plan")).status()).toBe(200);
+
+    // A background is a JPEG, PNG or WebP picture named for its type, so background.png takes
+    // neither a GIF nor a JPEG.
+    expect((await owner.upload(scene.background, "A party", "image/gif")).status()).toBe(403);
+    expect((await owner.upload(scene.background, "A beach", "image/jpeg")).status()).toBe(403);
+    expect((await owner.upload(scene.background, "A beach", "image/png")).status()).toBe(200);
+  });
+
+  test("refuses a member a stray file, a file over an attachment, or a list of the board's files", async ({
+    request,
+    scene,
+  }) => {
+    const owner = storageAs(request, scene.owner.idToken);
+
+    for (const path of [
+      "notes.png",
+      "backgrounds/background.png",
+      `tasks/${randomUUID()}/comments/${randomUUID()}.png`,
+    ]) {
+      expect((await owner.upload(scene.stray(path), "Stray")).status(), path).toBe(403);
+    }
+    expect((await owner.upload(scene.newAttachment(), "Kept")).status()).toBe(200);
+
+    expect((await owner.upload(scene.attachment, "Replaced")).status()).toBe(403);
+    expect(await (await owner.download(scene.attachment)).text()).toBe(ATTACHMENT_CONTENTS);
+
+    expect((await owner.list(`boards/${scene.boardId}`)).status()).toBe(403);
+    expect((await owner.download(scene.attachment)).status()).toBe(200);
   });
 });
