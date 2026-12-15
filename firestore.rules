@@ -277,8 +277,13 @@ service cloud.firestore {
           allow read: if isAuthenticated() && isBoardMember(boardId);
           allow create: if isAuthenticated() && isBoardMember(boardId)
                         && request.resource.data.authorId == request.auth.uid;
+          // Editing a comment changes its text, and nothing that says who
+          // wrote it or when.
           allow update: if isAuthenticated() && isBoardMember(boardId)
-                        && resource.data.authorId == request.auth.uid;
+                        && resource.data.authorId == request.auth.uid
+                        && request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['text', 'updatedAt'])
+                        && request.resource.data.text is string;
           allow delete: if isAuthenticated() && isBoardMember(boardId)
                         && (resource.data.authorId == request.auth.uid
                             || isBoardOwner(boardId));
