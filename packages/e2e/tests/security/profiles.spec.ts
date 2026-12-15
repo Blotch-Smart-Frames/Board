@@ -103,14 +103,16 @@ test.describe("Security - Profiles", () => {
     // The person may change their own profile, which is what reaches the rule in question.
     expect((await session.update(profile, { displayName: "Ivan Renamed" })).status()).toBe(200);
 
-    expectSuspectedBug(
-      "A person can write any address onto their own profile. Sharing a board and adding someone " +
-        "to an office look people up by the address on their profile, so whoever claims an " +
-        "address first receives what is shared with it.",
-    );
     const someoneElses = `colleague-${randomUUID()}@example.com`;
     expect((await session.update(profile, { email: someoneElses })).status()).toBe(403);
     expect(await readDocument(request, profile)).toMatchObject({ email: intruder.email });
+
+    // The address they signed in with is theirs to write, as each sign-in does, here over one the
+    // profile kept from before their Google address changed.
+    await seedDocuments(request, {
+      [profile]: { ...profileOf(intruder), email: `old-${intruder.email}` },
+    });
+    expect((await session.update(profile, { email: intruder.email })).status()).toBe(200);
   });
 
   test("keeps the contacts a person is escalated to from everyone else", async ({
