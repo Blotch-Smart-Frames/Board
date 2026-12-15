@@ -68,7 +68,7 @@ describe('TimelineItem', () => {
     expect(bar.style.width).toBe('200px');
   });
 
-  it('emits view (not moved) on a small click-like movement', async () => {
+  it('opens the task on the click that follows a press that barely moves, not on its pointerup', async () => {
     const onView = vi.fn();
     const onMoved = vi.fn();
     const item = fakeItem();
@@ -85,8 +85,106 @@ describe('TimelineItem', () => {
     bar.dispatchEvent(pointer('pointerup', 502, 101));
     view.fixture.detectChanges();
 
+    // Opened on pointerup, the dialog would be up in time for this press's
+    // click to count as one outside it, and close it.
+    expect(onView).not.toHaveBeenCalled();
+
+    bar.click();
+
+    expect(onView).toHaveBeenCalledOnce();
     expect(onView).toHaveBeenCalledWith(item.task);
     expect(onMoved).not.toHaveBeenCalled();
+  });
+
+  it('opens the task on a click with no press before it, as assistive technology sends', async () => {
+    const onView = vi.fn();
+    const item = fakeItem();
+
+    await render(TimelineItem, {
+      inputs: { item },
+      providers: [{ provide: TimelineScaleService, useValue: fakeScale() }],
+      on: { view: onView },
+    });
+    screen.getByRole('button', { name: `View task ${item.task.title}` }).click();
+
+    expect(onView).toHaveBeenCalledWith(item.task);
+  });
+
+  it('swallows the click that ends a drag, and opens on the next press that barely moves', async () => {
+    const onView = vi.fn();
+    const onMoved = vi.fn();
+    const item = fakeItem();
+
+    await render(TimelineItem, {
+      inputs: { item },
+      providers: [{ provide: TimelineScaleService, useValue: fakeScale() }],
+      on: { view: onView, moved: onMoved },
+    });
+    const bar = screen.getByRole('button', { name: `View task ${item.task.title}` });
+
+    bar.dispatchEvent(pointer('pointerdown', 0, 0));
+    bar.dispatchEvent(pointer('pointermove', 300, 0));
+    bar.dispatchEvent(pointer('pointerup', 300, 0));
+    bar.click();
+
+    expect(onMoved).toHaveBeenCalledOnce();
+    expect(onView).not.toHaveBeenCalled();
+
+    bar.dispatchEvent(pointer('pointerdown', 300, 0));
+    bar.dispatchEvent(pointer('pointerup', 300, 0));
+    bar.click();
+
+    expect(onView).toHaveBeenCalledOnce();
+  });
+
+  it('swallows the click that ends a stretch on either handle', async () => {
+    const onView = vi.fn();
+    const onResized = vi.fn();
+    const item = fakeItem();
+
+    const view = await render(TimelineItem, {
+      inputs: { item },
+      providers: [{ provide: TimelineScaleService, useValue: fakeScale() }],
+      on: { view: onView, resized: onResized },
+    });
+    const handles = Array.from(
+      view.container.querySelectorAll<HTMLElement>('[aria-hidden="true"]'),
+    );
+
+    for (const handle of handles) {
+      handle.dispatchEvent(pointer('pointerdown', 0, 0));
+      handle.dispatchEvent(pointer('pointermove', 100, 0));
+      handle.dispatchEvent(pointer('pointerup', 100, 0));
+      // The click bubbles from the handle to the bar.
+      handle.click();
+    }
+
+    expect(onResized).toHaveBeenCalledTimes(2);
+    expect(onView).not.toHaveBeenCalled();
+  });
+
+  it('opens on the click of a press that barely moves, after a drag whose click landed elsewhere', async () => {
+    const onView = vi.fn();
+    const item = fakeItem();
+
+    await render(TimelineItem, {
+      inputs: { item },
+      providers: [{ provide: TimelineScaleService, useValue: fakeScale() }],
+      on: { view: onView },
+    });
+    const bar = screen.getByRole('button', { name: `View task ${item.task.title}` });
+
+    // A drag released away from the bar: its click goes to an element around
+    // the bar rather than the bar itself.
+    bar.dispatchEvent(pointer('pointerdown', 0, 0));
+    bar.dispatchEvent(pointer('pointermove', 300, 80));
+    bar.dispatchEvent(pointer('pointerup', 300, 80));
+
+    bar.dispatchEvent(pointer('pointerdown', 300, 0));
+    bar.dispatchEvent(pointer('pointerup', 300, 0));
+    bar.click();
+
+    expect(onView).toHaveBeenCalledOnce();
   });
 
   it('dragging the body reschedules the span, with no lane change in the same row', async () => {

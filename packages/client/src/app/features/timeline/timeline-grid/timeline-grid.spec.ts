@@ -118,6 +118,7 @@ describe('TimelineGrid', () => {
     bar.dispatchEvent(pointer('pointerdown', 500, 100));
     bar.dispatchEvent(pointer('pointermove', 501, 100));
     bar.dispatchEvent(pointer('pointerup', 501, 100));
+    bar.click();
 
     expect(onViewTask).toHaveBeenCalledWith(item.task);
   });

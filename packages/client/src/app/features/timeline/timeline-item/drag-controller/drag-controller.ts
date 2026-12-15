@@ -32,6 +32,12 @@ type ControllerHooks = {
  * running CDK's own drag lifecycle alongside an independent pointer tracker
  * on the same element risked event conflicts. Lane changes are detected via
  * `elementFromPoint` against each row's `data-row-id`.
+ *
+ * A press that barely moves opens the task, but on the click that follows it
+ * rather than on `pointerup`. A dialog opened on `pointerup` is already
+ * attached when that click arrives, and the click, aimed at the bar, counts
+ * as one outside the dialog, which closes it. A press that drags or stretches
+ * the bar ends in a click as well, which is swallowed.
  */
 export class TimelineItemDragController {
   private readonly dragState = signal<DragState | null>(null);
@@ -40,6 +46,8 @@ export class TimelineItemDragController {
   private downClientX = 0;
   private downClientY = 0;
   private hoveredRowId: string | null = null;
+  /** Set when a press drags or stretches the bar, so the click it ends in doesn't open the task. */
+  private swallowClick = false;
 
   constructor(
     private readonly scale: TimelineScaleService,
@@ -73,6 +81,7 @@ export class TimelineItemDragController {
 
   onBodyPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
+    this.swallowClick = false;
     this.downClientX = event.clientX;
     this.downClientY = event.clientY;
     this.pointerX.set(event.clientX);
@@ -102,11 +111,10 @@ export class TimelineItemDragController {
     this.dragState.set(null);
     this.hoveredRowId = null;
 
-    if (dx < DRAG_THRESHOLD_PX && dy < DRAG_THRESHOLD_PX) {
-      this.hooks.onView(this.hooks.getTask());
-      return;
-    }
+    // Barely moved: the click that follows opens the task.
+    if (dx < DRAG_THRESHOLD_PX && dy < DRAG_THRESHOLD_PX) return;
 
+    this.swallowClick = true;
     const rowId = targetRowId && targetRowId !== this.hooks.getRowId() ? targetRowId : null;
     this.hooks.onMoved({ span: finalSpan, rowId });
   }
@@ -114,6 +122,7 @@ export class TimelineItemDragController {
   onResizePointerDown(event: PointerEvent, edge: 'start' | 'end'): void {
     if (event.button !== 0) return;
     event.stopPropagation();
+    this.swallowClick = true;
     this.pointerX.set(event.clientX);
     this.resizeState.set({
       pointerId: event.pointerId,
@@ -138,6 +147,15 @@ export class TimelineItemDragController {
     const finalSpan = this.liveSpan();
     this.resizeState.set(null);
     this.hooks.onResized(finalSpan);
+  }
+
+  /** Opens the task, unless the click ends a press that dragged or stretched the bar. */
+  onClick(): void {
+    if (this.swallowClick) {
+      this.swallowClick = false;
+      return;
+    }
+    this.hooks.onView(this.hooks.getTask());
   }
 
   onCancel(): void {
