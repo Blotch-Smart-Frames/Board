@@ -74,7 +74,6 @@ test.describe("Tasks on the board", () => {
 
   test("drags a task to another list, and it stays there", async ({
     authenticatedPage: page,
-    browserName,
     request,
     testUser,
   }) => {
@@ -100,7 +99,7 @@ test.describe("Tasks on the board", () => {
             ?.listId,
       )
       .toBe(inProgress!.id);
-    await expectDropLeftCardClosed(page, browserName);
+    await expectDropLeftCardClosed(page);
     await expect
       .poll(() => cardTitles(listColumn(page, "In Progress")))
       .toEqual(["Refactor auth", "Write tests"]);
@@ -115,7 +114,6 @@ test.describe("Tasks on the board", () => {
 
   test("drags a task into an empty list", async ({
     authenticatedPage: page,
-    browserName,
     request,
     testUser,
   }) => {
@@ -131,14 +129,13 @@ test.describe("Tasks on the board", () => {
     await expect
       .poll(() => storedTaskTitles(request, board.boardId, board.lists[1]!.id))
       .toEqual(["Ship it"]);
-    await expectDropLeftCardClosed(page, browserName);
+    await expectDropLeftCardClosed(page);
     await expect.poll(() => cardTitles(done)).toEqual(["Ship it"]);
     await expect(listColumn(page, "To Do").getByText("No tasks yet")).toBeVisible();
   });
 
   test("drags a task within its list to change its place, and the order is kept", async ({
     authenticatedPage: page,
-    browserName,
     request,
     testUser,
   }) => {
@@ -159,7 +156,7 @@ test.describe("Tasks on the board", () => {
     await expect
       .poll(() => storedTaskTitles(request, board.boardId, todo.id))
       .toEqual(["Second", "Third", "First"]);
-    await expectDropLeftCardClosed(page, browserName);
+    await expectDropLeftCardClosed(page);
     await expect.poll(() => cardTitles(column)).toEqual(["Second", "Third", "First"]);
 
     await dragAndDrop(page, taskCard(column, "Third"), taskCard(column, "Second"), {
@@ -168,7 +165,7 @@ test.describe("Tasks on the board", () => {
     await expect
       .poll(() => storedTaskTitles(request, board.boardId, todo.id))
       .toEqual(["Third", "Second", "First"]);
-    await expectDropLeftCardClosed(page, browserName);
+    await expectDropLeftCardClosed(page);
     await expect.poll(() => cardTitles(column)).toEqual(["Third", "Second", "First"]);
 
     await page.reload();
@@ -177,7 +174,6 @@ test.describe("Tasks on the board", () => {
 
   test("archives a task dragged into an archive list, and restores it when dragged out", async ({
     authenticatedPage: page,
-    browserName,
     request,
     testUser,
   }) => {
@@ -204,7 +200,7 @@ test.describe("Tasks on the board", () => {
       .poll(() => readDocument<StoredTask>(request, taskPath))
       .toMatchObject({ listId: archiveList!.id, archive: true });
     expect((await readDocument<StoredTask>(request, taskPath))?.archivedAt).toBeTruthy();
-    await expectDropLeftCardClosed(page, browserName);
+    await expectDropLeftCardClosed(page);
     // The archive shows a peek at what it holds, and the task has left the active list.
     await expect(taskCard(archive, "Close the sprint")).toBeVisible();
     await expect(listColumn(page, "To Do").getByLabel("1 of 20 tasks")).toBeVisible();
@@ -219,7 +215,7 @@ test.describe("Tasks on the board", () => {
     await expect
       .poll(() => readDocument<StoredTask>(request, taskPath))
       .toMatchObject({ listId: todo!.id, archive: false, archivedAt: null });
-    await expectDropLeftCardClosed(page, browserName);
+    await expectDropLeftCardClosed(page);
     await expect
       .poll(() => cardTitles(listColumn(page, "To Do")))
       .toEqual(["Plan the next one", "Close the sprint"]);

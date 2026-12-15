@@ -1,6 +1,8 @@
 import { signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
+import { CdkDrag } from '@angular/cdk/drag-drop';
 import type { Timestamp } from 'firebase/firestore';
-import { render, screen } from '@testing-library/angular';
+import { fireEvent, render, screen } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { TaskCard } from './task-card';
 import { BoardStore } from '../data/board.store';
@@ -116,6 +118,34 @@ describe('TaskCard', () => {
     await user.keyboard('{Enter}');
 
     expect(onView).toHaveBeenCalled();
+  });
+
+  it('ignores the click that ends a drag of the card, and opens on the next one', async () => {
+    const onView = vi.fn();
+    const { providers } = setup(fakeTask());
+    const { fixture } = await render(
+      `<div cdkDrag><app-task-card [task]="task" (view)="onView($event)" /></div>`,
+      {
+        imports: [CdkDrag, TaskCard],
+        providers,
+        componentProperties: { task: fakeTask(), onView },
+      },
+    );
+    const drag = fixture.debugElement.query(By.directive(CdkDrag)).injector.get(CdkDrag);
+    const card = screen.getByRole('button', { name: /open task write tests/i });
+    const event = new MouseEvent('mousemove');
+
+    drag.started.emit({ source: drag, event });
+    // Firefox clicks the card as it is dropped, which can come before the drag ends...
+    fireEvent.click(card);
+    drag.ended.emit({ source: drag, event, distance: { x: 0, y: 40 }, dropPoint: { x: 0, y: 40 } });
+    // ...or, when the drop doesn't animate, straight after it.
+    fireEvent.click(card);
+    expect(onView).not.toHaveBeenCalled();
+
+    await new Promise((resolve) => setTimeout(resolve));
+    fireEvent.click(card);
+    expect(onView).toHaveBeenCalledTimes(1);
   });
 
   it('renders assigned collaborators from the store', async () => {
