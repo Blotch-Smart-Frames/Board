@@ -1,3 +1,5 @@
+// storage.rules allows these types and up to twice these sizes, and refuses
+// anything else, so a change here needs one there too.
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
