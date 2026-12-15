@@ -162,13 +162,7 @@ test.describe("Timeline", () => {
     );
   });
 
-  // Suspected bug: clicking a bar can open its task and close it again at once. The bar opens its
-  // task as the press ends, and the click that follows the same press can land on the dialog's
-  // backdrop, which closes it. Whether it does depends on whether the dialog is drawn before the
-  // click arrives, so it fails only some of the time (every time in a quiet browser, but not
-  // always under load), and is left out of the run until the race is gone. Opening a task from
-  // its bar with the keyboard is covered above.
-  test.fixme("opens a task from its bar with a click, and keeps it open", async ({
+  test("opens a task from its bar with a click, and keeps it open", async ({
     authenticatedPage: page,
     request,
     testUser,
