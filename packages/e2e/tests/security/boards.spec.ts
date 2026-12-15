@@ -19,7 +19,6 @@ import {
 } from "../emulator/firestore";
 import { seedBoard } from "../emulator/seed-board";
 import { test as base, expect } from "../fixtures/test-fixtures";
-import { expectSuspectedBug } from "../fixtures/util";
 
 /**
  * Names only the owner's board carries, so finding either on screen means it leaked.
@@ -233,6 +232,34 @@ test.describe("Security - Board access", () => {
     expect((await outsider.set(own, { ...board, ownerId: scene.outsider.uid })).status()).toBe(200);
   });
 
+  test("refuses a board that starts out shared with someone", async ({
+    request,
+    scene,
+    leftovers,
+  }) => {
+    const outsider = firestoreAs(request, scene.outsider.idToken);
+    const now = new Date();
+    const board = {
+      title: "Shared from the start",
+      ownerId: scene.outsider.uid,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // A board is shared from its settings once it exists, so it never turns up in someone's list
+    // unasked.
+    const shared = `boards/e2e-shared-${randomUUID()}`;
+    leftovers.push(shared);
+    expect(
+      (await outsider.set(shared, { ...board, collaborators: [scene.owner.uid] })).status(),
+    ).toBe(403);
+    expect(await readDocument(request, shared)).toBeUndefined();
+
+    const unshared = `boards/e2e-unshared-${randomUUID()}`;
+    leftovers.push(unshared);
+    expect((await outsider.set(unshared, { ...board, collaborators: [] })).status()).toBe(200);
+  });
+
   test("shows someone the board isn't shared with nothing of it in the app", async ({
     pageAs,
     scene,
@@ -346,10 +373,6 @@ test.describe("Security - Collaborators", () => {
       200,
     );
 
-    expectSuspectedBug(
-      "A collaborator can set a board's ownerId to themselves, taking the board, and with it the " +
-        "right to delete it, from its owner, who loses access to it entirely.",
-    );
     expect(
       (await collaborator.update(scene.board, { ownerId: scene.collaborator.uid })).status(),
     ).toBe(403);

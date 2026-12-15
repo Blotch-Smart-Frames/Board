@@ -23,6 +23,20 @@ service cloud.firestore {
       return board != null && board.data.ownerId == request.auth.uid;
     }
 
+    // A member changing what the app lets every member change: the board's
+    // title, background, archived lists and sprint length, and who it's shared
+    // with, since the board's settings let any member invite or remove
+    // collaborators. No one changes who owns the board, or when it was made.
+    function isEditingBoard() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return (before.ownerId == request.auth.uid || request.auth.uid in before.collaborators)
+        && after.diff(before).affectedKeys().hasOnly([
+            'title', 'backgroundImageUrl', 'archivalListIds', 'sprintConfig', 'collaborators',
+            'updatedAt'])
+        && after.collaborators is list;
+    }
+
     // --- Offices (meeting rooms) ---
 
     function officeData(officeId) {
@@ -211,9 +225,12 @@ service cloud.firestore {
       allow read: if isAuthenticated()
         && (resource.data.ownerId == request.auth.uid
             || request.auth.uid in resource.data.collaborators);
+      // A new board is its creator's alone. It's shared afterwards, from its
+      // settings, so it never turns up in someone's list unasked.
       allow create: if isAuthenticated()
-        && request.resource.data.ownerId == request.auth.uid;
-      allow update: if isAuthenticated() && isBoardMember(boardId);
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.collaborators == [];
+      allow update: if isAuthenticated() && isEditingBoard();
       allow delete: if isAuthenticated() && isBoardOwner(boardId);
 
       // Lists subcollection
