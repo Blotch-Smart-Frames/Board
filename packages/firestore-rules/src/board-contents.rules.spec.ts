@@ -7,11 +7,14 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
+  collection,
+  deleteDoc,
   deleteField,
   doc,
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -34,6 +37,7 @@ afterAll(async () => {
 const BOARD = 'boards/roadmap';
 const TASK = `${BOARD}/tasks/launch`;
 const COMMENT = `${TASK}/comments/from-the-collaborator`;
+const HISTORY = `${TASK}/history/renamed`;
 
 function db(uid: string | null): Firestore {
   return (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).firestore();
@@ -63,6 +67,13 @@ beforeEach(async () => {
       authorId: 'collaborator',
       createdAt: new Date(0),
       updatedAt: new Date(0),
+    });
+    await setDoc(doc(admin, HISTORY), {
+      action: 'field_changed',
+      field: 'title',
+      userId: 'owner',
+      metadata: { oldValue: 'Draft', newValue: 'Launch' },
+      createdAt: new Date(0),
     });
   });
 });
@@ -106,5 +117,74 @@ describe('comments: edit', () => {
   it('keeps the text a string', async () => {
     await assertFails(updateDoc(ref('collaborator', COMMENT), { text: deleteField() }));
     await assertFails(updateDoc(ref('collaborator', COMMENT), { text: 42 }));
+  });
+});
+
+describe('task history', () => {
+  /** Adds entries in one batch, as BoardService.addTaskHistory does. */
+  const record = (uid: string, ...entries: Record<string, unknown>[]) => {
+    const firestore = db(uid);
+    const batch = writeBatch(firestore);
+    for (const entry of entries) {
+      batch.set(doc(collection(firestore, TASK, 'history')), entry);
+    }
+    return batch.commit();
+  };
+  const labelAdded = (userId: string) => ({
+    action: 'label_added',
+    userId,
+    metadata: { labelName: 'Bug', labelColor: '#EF4444' },
+    createdAt: serverTimestamp(),
+  });
+  const renamed = (userId: string) => ({
+    action: 'field_changed',
+    field: 'title',
+    userId,
+    metadata: { oldValue: 'Launch', newValue: 'Launch day' },
+    createdAt: serverTimestamp(),
+  });
+
+  it('lets each member record what they did, as the app does', async () => {
+    await assertSucceeds(
+      record('collaborator', labelAdded('collaborator'), renamed('collaborator')),
+    );
+    await assertSucceeds(
+      record('owner', { action: 'moved', userId: 'owner', createdAt: serverTimestamp() }),
+    );
+  });
+
+  it("refuses an entry in someone else's name, or in no one's", async () => {
+    await assertFails(record('collaborator', labelAdded('owner')));
+    await assertFails(record('collaborator', renamed('collaborator'), renamed('owner')));
+    const { userId: _userId, ...nameless } = labelAdded('collaborator');
+    await assertFails(record('collaborator', nameless));
+  });
+
+  it('refuses an entry dated by the client rather than the server', async () => {
+    await assertFails(
+      record('collaborator', { ...labelAdded('collaborator'), createdAt: new Date() }),
+    );
+    await assertFails(
+      record('collaborator', { ...labelAdded('collaborator'), createdAt: new Date(0) }),
+    );
+  });
+
+  it('refuses a field the app never writes', async () => {
+    await assertFails(
+      record('collaborator', { ...labelAdded('collaborator'), boardId: 'roadmap' }),
+    );
+  });
+
+  it('refuses anyone the board is not shared with', async () => {
+    await assertFails(record('stranger', labelAdded('stranger')));
+  });
+
+  it('never lets a client change or remove an entry, the board owner included', async () => {
+    for (const uid of ['owner', 'collaborator']) {
+      await assertFails(updateDoc(ref(uid, HISTORY), { userId: uid }));
+      await assertFails(updateDoc(ref(uid, HISTORY), { metadata: { newValue: 'Something else' } }));
+      await assertFails(setDoc(ref(uid, HISTORY), renamed(uid)));
+      await assertFails(deleteDoc(ref(uid, HISTORY)));
+    }
   });
 });

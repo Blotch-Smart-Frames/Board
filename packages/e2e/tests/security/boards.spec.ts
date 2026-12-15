@@ -36,6 +36,7 @@ const test = base.extend<{
     readonly task: string;
     readonly ownerComment: string;
     readonly collaboratorComment: string;
+    readonly history: string;
     /**
      * Every document on the board, each of which only its members may read.
      */
@@ -93,6 +94,7 @@ const test = base.extend<{
       task,
       ownerComment,
       collaboratorComment,
+      history,
       documentPaths: [
         board,
         `${board}/lists/${lists[0]?.id}`,
@@ -358,6 +360,31 @@ test.describe("Security - Collaborators", () => {
 
     // The board's owner keeps the board tidy, whoever wrote the comment.
     expect((await owner.delete(scene.collaboratorComment)).status()).toBe(200);
+  });
+
+  test("keeps each history entry in the name of whoever did it, as it was first written", async ({
+    request,
+    scene,
+  }) => {
+    const collaborator = firestoreAs(request, scene.collaborator.idToken);
+    const owner = firestoreAs(request, scene.owner.idToken);
+    // As the app records a change: stamped with the server's time, in the same write.
+    const record = (userId: string) =>
+      collaborator.setWithServerTime(
+        `${scene.task}/history/e2e-${randomUUID()}`,
+        { action: "field_changed", field: "title", userId },
+        ["createdAt"],
+      );
+
+    expect((await record(scene.owner.uid)).status()).toBe(403);
+    expect((await record(scene.collaborator.uid)).status()).toBe(200);
+
+    // History is only ever added to: not even the board's owner rewrites or removes it.
+    expect((await owner.update(scene.history, { userId: scene.collaborator.uid })).status()).toBe(
+      403,
+    );
+    expect((await owner.delete(scene.history)).status()).toBe(403);
+    expect(await readDocument(request, scene.history)).toMatchObject({ userId: scene.owner.uid });
   });
 
   test("shuts a collaborator out once they are taken off the board", async ({ request, scene }) => {
