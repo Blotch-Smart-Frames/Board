@@ -33,6 +33,7 @@ This repo is an [npm workspaces](https://docs.npmjs.com/cli/using-npm/workspaces
 - [packages/functions](packages/functions) — Cloud Functions, including the MCP server for AI assistants
 - [packages/model](packages/model) — Domain types shared by the client and functions
 - [packages/docs](packages/docs) — The documentation site (Docusaurus), published to [GitHub Pages](https://blotch-smart-frames.github.io/Board/)
+- [packages/e2e](packages/e2e) — End-to-end tests (Playwright) against the Firebase emulators, including Board as a Blotch frame's door display
 
 Shared root files: [firebase.json](firebase.json), [firestore.rules](firestore.rules), [storage.rules](storage.rules), [turbo.json](turbo.json), and the CI workflows under [.github/workflows](.github/workflows).
 
@@ -50,6 +51,14 @@ Run the Angular client (primary):
 npm run dev      # ng serve on http://localhost:5173
 npm run build    # ng build → packages/client/dist/board/browser
 npm test         # ng test
+```
+
+Run the end-to-end tests, in Docker (see [packages/e2e](packages/e2e/README.md)):
+
+```bash
+cd packages/e2e
+npm run stack:build   # build the functions, the app's e2e build and the stack's images
+npm run test:unix     # start the stack if needed, then run the suite in Chromium and Firefox
 ```
 
 All of the scripts above delegate to `turbo run <task>` under the hood, so repeat runs with unchanged inputs are served from the local turbo cache in `.turbo/`.

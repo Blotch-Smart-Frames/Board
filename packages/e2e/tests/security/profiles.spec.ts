@@ -1,0 +1,136 @@
+/**
+ * Security boundaries around people's profiles and preferences. Anyone signed in can look a person
+ * up, since sharing a board or adding someone to an office finds them by their address, but only
+ * the person changes their profile, and only they see their preferences.
+ *
+ * The address on a profile is what an invitation is sent to, so a profile carrying an address that
+ * isn't its owner's would let that owner receive boards and offices meant for someone else.
+ *
+ * The checks call Firestore directly with each person's ID token, and each refusal is paired with
+ * the person themselves making the same call successfully.
+ */
+import { randomUUID } from "node:crypto";
+
+import { FIRESTORE_BASE } from "../emulator/constants";
+import { firestoreAs, readDocument, seedDocuments } from "../emulator/firestore";
+import { type TestUser } from "../emulator/accounts";
+import { test as base, expect } from "../fixtures/test-fixtures";
+import { expectSuspectedBug } from "../fixtures/util";
+
+/**
+ * A person's profile as the app writes it when they sign in.
+ */
+const profileOf = (person: TestUser) => ({
+  email: person.email,
+  displayName: person.name,
+  photoURL: null,
+  updatedAt: new Date(),
+});
+
+const test = base.extend<{ restoreProfiles: void }>({
+  // The accounts outlive each test, and later tests find them by the name and address on their
+  // profiles, so whatever a test wrote there is put back.
+  restoreProfiles: [
+    async ({ request, testUser, intruder }, use) => {
+      await use();
+      await seedDocuments(request, {
+        [`users/${testUser.uid}`]: profileOf(testUser),
+        [`users/${intruder.uid}`]: profileOf(intruder),
+      });
+    },
+    { auto: true },
+  ],
+});
+
+test.describe("Security - Profiles", () => {
+  test("lets anyone signed in look a person up, and nobody signed out", async ({
+    request,
+    testUser,
+    intruder,
+  }) => {
+    const profile = `users/${testUser.uid}`;
+
+    const lookedUp = await firestoreAs(request, intruder.idToken).get(profile);
+    expect(lookedUp.status()).toBe(200);
+
+    const signedOut = await request.get(`${FIRESTORE_BASE}/${profile}`);
+    expect(signedOut.status()).toBe(403);
+  });
+
+  test("lets only the person change their profile", async ({ request, testUser, intruder }) => {
+    const profile = `users/${testUser.uid}`;
+
+    const changed = await firestoreAs(request, intruder.idToken).update(profile, {
+      displayName: "Impostor",
+    });
+    expect(changed.status()).toBe(403);
+    const replaced = await firestoreAs(request, intruder.idToken).set(profile, {
+      email: intruder.email,
+      displayName: "Impostor",
+    });
+    expect(replaced.status()).toBe(403);
+    expect(await readDocument(request, profile)).toMatchObject({
+      email: testUser.email,
+      displayName: testUser.name,
+    });
+
+    const own = await firestoreAs(request, testUser.idToken).update(profile, {
+      displayName: "Renamed by themselves",
+    });
+    expect(own.status()).toBe(200);
+  });
+
+  test("keeps a person's preferences to themselves", async ({ request, testUser, intruder }) => {
+    const preferences = `users/${testUser.uid}/preferences/boardOrder`;
+    await seedDocuments(request, { [preferences]: { boardIds: ["first", "second"] } });
+    const outsider = firestoreAs(request, intruder.idToken);
+
+    expect((await outsider.get(preferences)).status()).toBe(403);
+    expect((await outsider.list(`users/${testUser.uid}/preferences`)).status()).toBe(403);
+    expect((await outsider.set(preferences, { boardIds: [] })).status()).toBe(403);
+
+    const owner = firestoreAs(request, testUser.idToken);
+    expect((await owner.get(preferences)).status()).toBe(200);
+    expect((await owner.set(preferences, { boardIds: ["second", "first"] })).status()).toBe(200);
+  });
+
+  test("lets a person give their profile only the address they signed in with", async ({
+    request,
+    intruder,
+  }) => {
+    const profile = `users/${intruder.uid}`;
+    const session = firestoreAs(request, intruder.idToken);
+    // The person may change their own profile, which is what reaches the rule in question.
+    expect((await session.update(profile, { displayName: "Ivan Renamed" })).status()).toBe(200);
+
+    expectSuspectedBug(
+      "A person can write any address onto their own profile. Sharing a board and adding someone " +
+        "to an office look people up by the address on their profile, so whoever claims an " +
+        "address first receives what is shared with it.",
+    );
+    const someoneElses = `colleague-${randomUUID()}@example.com`;
+    expect((await session.update(profile, { email: someoneElses })).status()).toBe(403);
+    expect(await readDocument(request, profile)).toMatchObject({ email: intruder.email });
+  });
+
+  test("keeps the contacts a person is escalated to from everyone else", async ({
+    request,
+    testUser,
+    intruder,
+  }) => {
+    const profile = `users/${testUser.uid}`;
+    const contact = { name: "Their manager", number: "+15550100123", escalation: "level-1" };
+    await seedDocuments(request, {
+      [profile]: { ...profileOf(testUser), escalationContacts: [contact] },
+    });
+    const own = await firestoreAs(request, testUser.idToken).get(profile);
+    expect(await own.text()).toContain(contact.number);
+
+    expectSuspectedBug(
+      "The phone numbers past-due tasks escalate to are kept on the person's profile, which " +
+        "everyone signed in to Board can read.",
+    );
+    const lookedUp = await firestoreAs(request, intruder.idToken).get(profile);
+    expect(await lookedUp.text()).not.toContain(contact.number);
+  });
+});

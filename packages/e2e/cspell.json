@@ -1,0 +1,25 @@
+{
+  "version": "0.2",
+  "import": ["../../cspell.json"],
+  "patterns": [
+    {
+      "name": "cli-flags",
+      "pattern": "-{1,2}[a-zA-Z][\\w-]*"
+    },
+    {
+      "name": "hostnames-and-urls",
+      "pattern": "[\\w.-]+\\.[a-z]{2,}(:[0-9]+)?(/\\S*)?"
+    }
+  ],
+  "ignoreRegExpList": ["cli-flags", "hostnames-and-urls"],
+  "ignorePaths": ["test-results", "playwright-report", "blob-report"],
+  "words": [
+    "contenteditable",
+    "filechooser",
+    "firebaserc",
+    "healthcheck",
+    "PKCE",
+    "Streamable",
+    "temurin"
+  ]
+}
