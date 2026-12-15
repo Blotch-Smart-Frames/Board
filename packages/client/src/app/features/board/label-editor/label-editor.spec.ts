@@ -62,8 +62,39 @@ describe('LabelEditor', () => {
       expect(saveHandler).toHaveBeenCalledWith({
         name: 'Bug',
         color: labelColors[0],
-        emoji: undefined,
+        emoji: null,
       }),
+    );
+  });
+
+  it('saves a null emoji when a label with none is renamed', async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await openWith(fakeLabel({ name: 'Plain', emoji: null }));
+
+    const name = await screen.findByLabelText('Name');
+    await user.clear(name);
+    await user.type(name, 'Plainer');
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() =>
+      expect(saveHandler).toHaveBeenCalledWith({
+        name: 'Plainer',
+        color: labelColors[0],
+        emoji: null,
+      }),
+    );
+  });
+
+  it('saves a null emoji when the emoji is removed from a label', async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await openWith(fakeLabel({ name: 'Bug', emoji: '🐛' }));
+
+    await user.click(await screen.findByRole('button', { name: /change emoji/i }));
+    await user.click(await screen.findByRole('button', { name: /remove emoji/i }));
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() =>
+      expect(saveHandler).toHaveBeenCalledWith({ name: 'Bug', color: labelColors[0], emoji: null }),
     );
   });
 
@@ -100,7 +131,7 @@ describe('LabelEditor', () => {
       expect(saveHandler).toHaveBeenCalledWith({
         name: 'Bug',
         color: labelColors[3],
-        emoji: undefined,
+        emoji: null,
       }),
     );
   });
@@ -139,7 +170,7 @@ describe('LabelEditor', () => {
       expect(saveHandler).toHaveBeenCalledWith({
         name: 'Bug',
         color: labelColors[0],
-        emoji: undefined,
+        emoji: null,
       }),
     );
   });

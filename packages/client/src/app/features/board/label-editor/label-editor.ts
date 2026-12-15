@@ -88,7 +88,9 @@ export class LabelEditor {
       const data: CreateLabelInput = {
         name: v.name.trim(),
         color: v.color,
-        emoji: v.emoji.trim() || undefined,
+        // `null`, not `undefined`: an edit has to clear a stored emoji, and Firestore refuses
+        // `undefined` field values.
+        emoji: v.emoji.trim() || null,
       };
 
       this.error.set(null);

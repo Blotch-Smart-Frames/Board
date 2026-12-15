@@ -45,7 +45,8 @@ export type Label = {
   id: string;
   name: string;
   color: string;
-  emoji?: string;
+  /** Shown before the name. `null` or absent when the label has none. */
+  emoji?: string | null;
   order: string;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
@@ -54,13 +55,18 @@ export type Label = {
 export type CreateLabelInput = {
   name: string;
   color: string;
-  emoji?: string;
+  /** Empty or `null` for a label with no emoji. */
+  emoji?: string | null;
 };
 
 export type UpdateLabelInput = {
   name?: string;
   color?: string;
-  emoji?: string;
+  /**
+   * `null` takes the emoji off the label; leave it out to keep the current one. Never send
+   * `undefined`, which Firestore refuses.
+   */
+  emoji?: string | null;
 };
 
 export type Attachment = {
