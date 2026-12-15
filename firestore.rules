@@ -209,10 +209,22 @@ service cloud.firestore {
       }
     }
 
+    // The verified address the person signed in with, in lower case as the
+    // app writes it. Sharing a board and inviting someone to an office find
+    // people by the address on their profile, so a profile can only carry
+    // its owner's own.
+    function isOwnEmail(email) {
+      return request.auth.token.email_verified == true
+        && email == request.auth.token.email.lower();
+    }
+
     // Users collection
     match /users/{userId} {
       allow read: if isAuthenticated();
-      allow create, update: if isOwner(userId);
+      allow create: if isOwner(userId) && isOwnEmail(request.resource.data.email);
+      allow update: if isOwner(userId)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])
+            || isOwnEmail(request.resource.data.email));
 
       // User preferences subcollection (board order, etc.)
       match /preferences/{prefId} {
