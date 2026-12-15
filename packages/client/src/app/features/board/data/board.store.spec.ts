@@ -168,6 +168,40 @@ describe('BoardStore', () => {
     logged.mockRestore();
   });
 
+  it('leaves a refused board as not found, not a load error, whichever read is refused first', () => {
+    const failures = new Map<string, (error: unknown) => void>();
+    vi.mocked(onSnapshot).mockImplementation((ref: unknown, onNext: unknown, onError?: unknown) => {
+      const path =
+        (ref as { path?: string; ref?: { path: string } }).path ??
+        (ref as { ref: { path: string } }).ref.path;
+      onSnapshotCallbacks.set(path, onNext as SnapshotCallback);
+      failures.set(path, onError as (error: unknown) => void);
+      return vi.fn();
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refused = () =>
+      Object.assign(new Error('Missing or insufficient permissions.'), {
+        code: 'permission-denied',
+      });
+    const store = TestBed.inject(BoardStore);
+    TestBed.flushEffects();
+
+    failures.get('boards/board-1/tasks')!(
+      Object.assign(new Error('unavailable'), { code: 'unavailable' }),
+    );
+    failures.get('boards/board-1/lists')!(refused());
+    TestBed.flushEffects();
+    expect(store.loadError()).toBeNull();
+    expect(store.isLoading()).toBe(true);
+
+    failures.get('boards/board-1')!(refused());
+    TestBed.flushEffects();
+    expect(store.loadError()).toBeNull();
+    expect(store.isLoading()).toBe(false);
+    expect(store.board()).toBeNull();
+    logged.mockRestore();
+  });
+
   it('reports isLoadingLists until the lists snapshot arrives, then false even when empty', () => {
     const store = TestBed.inject(BoardStore);
     TestBed.flushEffects();

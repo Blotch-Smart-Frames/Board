@@ -40,6 +40,11 @@ const ARCHIVED_PREVIEW_LIMIT = 5;
 
 export const LIST_FULL_MESSAGE = `This list is full (max ${MAX_TASKS_PER_LIST} tasks). Finish or move some tasks first.`;
 
+/** Whether Firestore's rules refused a read, as opposed to it failing on the way. */
+function isRefusal(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === 'permission-denied';
+}
+
 /**
  * Live data for whichever board is active on the current route. Provided at
  * the board workspace route (not root @Service()) so its onSnapshot
@@ -181,10 +186,16 @@ export class BoardStore {
   /**
    * Why the board, its lists or its tasks couldn't be read, or null. Without
    * it, a failed read looks like a board that doesn't exist or has no lists.
+   *
+   * A refused read isn't a load error. The rules refuse a board you aren't on
+   * and one that doesn't exist alike, so when any of the three is refused,
+   * the board reads as not found rather than as a load to retry.
    */
-  readonly loadError = computed(
-    () => this.board.error() ?? this.lists.error() ?? this.tasks.error() ?? null,
-  );
+  readonly loadError = computed(() => {
+    const errors = [this.board.error(), this.lists.error(), this.tasks.error()];
+    if (errors.some(isRefusal)) return null;
+    return errors.find((error) => error != null) ?? null;
+  });
 
   /** Listens again to whichever of the board, its lists and its tasks couldn't be read. */
   retryLoad(): void {
