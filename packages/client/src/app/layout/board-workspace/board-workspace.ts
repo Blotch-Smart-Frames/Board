@@ -1,4 +1,4 @@
-import { Component, inject, signal, viewChild } from '@angular/core';
+import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideLayoutDashboard } from '@ng-icons/lucide';
@@ -7,6 +7,7 @@ import { HlmEmptyImports } from '@spartan-ng/helm/empty';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { BoardStore } from '../../features/board/data/board.store';
 import { BoardsSidebar, type ViewMode } from '../../features/boards/boards-sidebar/boards-sidebar';
+import { UserBoardsStore } from '../../features/boards/data/user-boards.store';
 import { KanbanBoard } from '../../features/board/kanban-board/kanban-board';
 import { TimelineView } from '../../features/timeline/timeline-view/timeline-view';
 import { BackgroundImageUpload } from '../../features/board/background-image-upload/background-image-upload';
@@ -32,9 +33,9 @@ import { LoadError } from '../../shared/components/load-error/load-error';
   template: `
     <div class="flex h-full overflow-hidden">
       <app-boards-sidebar
-        [boardTitle]="store.board()?.title"
-        [showSettings]="!!store.board()"
-        [viewMode]="store.board() ? viewMode() : undefined"
+        [boardTitle]="boardTitle()"
+        [showSettings]="boardOpen()"
+        [viewMode]="boardOpen() ? viewMode() : undefined"
         (viewModeChange)="viewMode.set($event)"
         (settings)="openSettings()"
       />
@@ -101,6 +102,22 @@ import { LoadError } from '../../shared/components/load-error/load-error';
 })
 export class BoardWorkspace {
   protected readonly store = inject(BoardStore);
+  private readonly userBoards = inject(UserBoardsStore);
+
+  /**
+   * A board is open or loading. The sidebar keeps its view switch and settings
+   * button while you move from one board to the next: hiding them while the
+   * next board loads moved the board list up and back down.
+   */
+  protected readonly boardOpen = computed(() => !!this.store.board() || this.store.isLoading());
+
+  /** The open board's title, from the sidebar's list until the board itself has loaded. */
+  protected readonly boardTitle = computed(() => {
+    const boardId = this.store.boardId();
+    return (
+      this.store.board()?.title ?? this.userBoards.boards().find(({ id }) => id === boardId)?.title
+    );
+  });
 
   protected readonly viewMode = signal<ViewMode>('kanban');
 
