@@ -128,9 +128,9 @@ export class BoardSettingsDialog {
   }
 
   protected readonly inviteHandler = async (email: string): Promise<string> => {
-    const user = await this.userService.getUserByEmail(email);
-    if (!user) throw new Error(`No user found with email: ${email}`);
-    await this.boardService.shareBoard(this.boardId(), user.id);
+    const userId = await this.userService.findUserIdByEmail(email);
+    if (!userId) throw new Error(`No user found with email: ${email}`);
+    await this.boardService.shareBoard(this.boardId(), userId);
     return `Invitation sent to ${email}`;
   };
 

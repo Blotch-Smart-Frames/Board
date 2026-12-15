@@ -1,8 +1,10 @@
 /**
- * Security boundaries around people's profiles and preferences. Anyone signed in can look a person
- * up, since sharing a board or adding someone to an office finds them by their address, but only
- * the person changes their profile, and only they see their preferences and the contacts their
- * overdue tasks escalate to.
+ * Security boundaries around people's profiles and preferences. Anyone signed in can read a
+ * person's profile by its id, for the names and photos of the people on a board or in an office,
+ * but no one can list profiles and collect everyone's address: sharing a board or adding someone to
+ * an office finds them through the `findUserByEmail` function instead. Only the person changes
+ * their profile, and only they see their preferences and the contacts their overdue tasks escalate
+ * to.
  *
  * The address on a profile is what an invitation is sent to, so a profile carrying an address that
  * isn't its owner's would let that owner receive boards and offices meant for someone else.
@@ -57,6 +59,22 @@ test.describe("Security - Profiles", () => {
 
     const signedOut = await request.get(`${FIRESTORE_BASE}/${profile}`);
     expect(signedOut.status()).toBe(403);
+  });
+
+  test("lets no one list everyone's profile, though each can be read by its id", async ({
+    request,
+    testUser,
+    intruder,
+  }) => {
+    const listed = await firestoreAs(request, intruder.idToken).list("users");
+    expect(listed.status()).toBe(403);
+    expect(await listed.text()).not.toContain(testUser.email);
+    // Not even someone listed among them.
+    expect((await firestoreAs(request, testUser.idToken).list("users")).status()).toBe(403);
+
+    const lookedUp = await firestoreAs(request, intruder.idToken).get(`users/${testUser.uid}`);
+    expect(lookedUp.status()).toBe(200);
+    expect(await lookedUp.text()).toContain(testUser.email);
   });
 
   test("lets only the person change their profile", async ({ request, testUser, intruder }) => {
