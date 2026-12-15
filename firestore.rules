@@ -289,11 +289,18 @@ service cloud.firestore {
                             || isBoardOwner(boardId));
         }
 
-        // History subcollection (immutable, board owner can delete for cleanup)
+        // History subcollection: what was done to the task, by whom and when.
+        // Members only add to it, each entry in their own name and stamped
+        // with the server's time, and no client changes or removes an entry.
+        // Moving a task to another board takes its history along in the
+        // migrateTask function, which writes past these rules.
         match /history/{historyId} {
           allow read: if isAuthenticated() && isBoardMember(boardId);
-          allow create: if isAuthenticated() && isBoardMember(boardId);
-          allow delete: if isAuthenticated() && isBoardOwner(boardId);
+          allow create: if isAuthenticated() && isBoardMember(boardId)
+                        && request.resource.data.keys()
+                            .hasOnly(['action', 'field', 'userId', 'metadata', 'createdAt'])
+                        && request.resource.data.userId == request.auth.uid
+                        && request.resource.data.createdAt == request.time;
         }
       }
 
