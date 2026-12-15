@@ -23,6 +23,30 @@ service cloud.firestore {
       return board != null && board.data.ownerId == request.auth.uid;
     }
 
+    // Free text someone types: a title, a name or a description. The limits
+    // are well beyond anything the app or its MCP tools take, and only keep a
+    // document from growing without bound.
+    function isText(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    // A board, list or task title, or a label or sprint name. The app keeps a
+    // task's title to 70 characters, and the MCP tools take up to 500.
+    function isTitle(value) {
+      return isText(value, 1000);
+    }
+
+    // A task's description, as the HTML its editor writes. The MCP tools take
+    // up to 20,000 characters.
+    function isDescription(value) {
+      return isText(value, 100000);
+    }
+
+    // A label's emoji: none, or one picked from the app's emoji picker.
+    function isEmoji(value) {
+      return value == null || isText(value, 64);
+    }
+
     // A member changing what the app lets every member change: the board's
     // title, background, archived lists and sprint length, and who it's shared
     // with, since the board's settings let any member invite or remove
@@ -30,11 +54,89 @@ service cloud.firestore {
     function isEditingBoard() {
       let before = resource.data;
       let after = request.resource.data;
+      let changed = after.diff(before).affectedKeys();
       return (before.ownerId == request.auth.uid || request.auth.uid in before.collaborators)
-        && after.diff(before).affectedKeys().hasOnly([
+        && changed.hasOnly([
             'title', 'backgroundImageUrl', 'archivalListIds', 'sprintConfig', 'collaborators',
             'updatedAt'])
-        && after.collaborators is list;
+        && after.collaborators is list
+        && (!changed.hasAny(['title']) || isTitle(after.title));
+    }
+
+    // A task as a member adds it: in their own name, with the fields the app
+    // writes. How far a past-due task has escalated isn't among them: only the
+    // escalatePastDue function raises it, and it decides who gets messaged.
+    function isNewTask() {
+      let task = request.resource.data;
+      return task.keys().hasOnly([
+            'listId', 'title', 'description', 'order', 'startDate', 'dueDate', 'calendarEventId',
+            'calendarSyncEnabled', 'archive', 'archivedAt', 'createdBy', 'assignedTo', 'labelIds',
+            'color', 'attachments', 'commentCount', 'createdAt', 'updatedAt'])
+        && task.createdBy == request.auth.uid
+        && isTitle(task.title)
+        && isDescription(task.get('description', ''));
+    }
+
+    // A member changing what the app lets them change on a task: moving it,
+    // reordering, archiving, editing it, and counting its comments. Who made
+    // it and when stay as they were, and its escalation is left to the
+    // escalatePastDue function. Only the fields a write changes are checked,
+    // so a task holding a field the app doesn't write, or a title over the
+    // limit, can still be edited.
+    function isEditingTask() {
+      let after = request.resource.data;
+      let changed = after.diff(resource.data).affectedKeys();
+      return changed.hasOnly([
+            'listId', 'title', 'description', 'order', 'startDate', 'dueDate', 'calendarEventId',
+            'calendarSyncEnabled', 'archive', 'archivedAt', 'assignedTo', 'labelIds', 'color',
+            'attachments', 'commentCount', 'updatedAt'])
+        && (!changed.hasAny(['title']) || isTitle(after.title))
+        && (!changed.hasAny(['description']) || isDescription(after.description));
+    }
+
+    // A list as the app adds it, and renames or moves it.
+    function isNewList() {
+      let list = request.resource.data;
+      return list.keys().hasOnly(['title', 'order', 'createdAt'])
+        && isTitle(list.title);
+    }
+
+    function isEditingList() {
+      let after = request.resource.data;
+      let changed = after.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['title', 'order'])
+        && (!changed.hasAny(['title']) || isTitle(after.title));
+    }
+
+    // A label as the app adds it, and edits it.
+    function isNewLabel() {
+      let label = request.resource.data;
+      return label.keys().hasOnly(['name', 'color', 'emoji', 'order', 'createdAt', 'updatedAt'])
+        && isTitle(label.name)
+        && isEmoji(label.get('emoji', null));
+    }
+
+    function isEditingLabel() {
+      let after = request.resource.data;
+      let changed = after.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['name', 'color', 'emoji', 'updatedAt'])
+        && (!changed.hasAny(['name']) || isTitle(after.name))
+        && (!changed.hasAny(['emoji']) || isEmoji(after.get('emoji', null)));
+    }
+
+    // A sprint as the app adds it, and edits it.
+    function isNewSprint() {
+      let sprint = request.resource.data;
+      return sprint.keys()
+            .hasOnly(['name', 'startDate', 'endDate', 'order', 'createdAt', 'updatedAt'])
+        && isTitle(sprint.name);
+    }
+
+    function isEditingSprint() {
+      let after = request.resource.data;
+      let changed = after.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['name', 'startDate', 'endDate', 'updatedAt'])
+        && (!changed.hasAny(['name']) || isTitle(after.name));
     }
 
     // --- Offices (meeting rooms) ---
@@ -259,18 +361,27 @@ service cloud.firestore {
       // settings, so it never turns up in someone's list unasked.
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.collaborators == [];
+        && request.resource.data.collaborators == []
+        && isTitle(request.resource.data.title);
       allow update: if isAuthenticated() && isEditingBoard();
       allow delete: if isAuthenticated() && isBoardOwner(boardId);
 
-      // Lists subcollection
+      // Lists subcollection. Deleting a list deletes its tasks in the same
+      // batch.
       match /lists/{listId} {
-        allow read, write: if isAuthenticated() && isBoardMember(boardId);
+        allow read: if isAuthenticated() && isBoardMember(boardId);
+        allow create: if isAuthenticated() && isBoardMember(boardId) && isNewList();
+        allow update: if isAuthenticated() && isBoardMember(boardId) && isEditingList();
+        allow delete: if isAuthenticated() && isBoardMember(boardId);
       }
 
-      // Tasks subcollection
+      // Tasks subcollection. Moving a task to another board is done by the
+      // migrateTask function.
       match /tasks/{taskId} {
-        allow read, write: if isAuthenticated() && isBoardMember(boardId);
+        allow read: if isAuthenticated() && isBoardMember(boardId);
+        allow create: if isAuthenticated() && isBoardMember(boardId) && isNewTask();
+        allow update: if isAuthenticated() && isBoardMember(boardId) && isEditingTask();
+        allow delete: if isAuthenticated() && isBoardMember(boardId);
 
         // Comments subcollection
         match /comments/{commentId} {
@@ -304,14 +415,21 @@ service cloud.firestore {
         }
       }
 
-      // Labels subcollection
+      // Labels subcollection. Deleting a label takes it off its tasks in the
+      // same batch.
       match /labels/{labelId} {
-        allow read, write: if isAuthenticated() && isBoardMember(boardId);
+        allow read: if isAuthenticated() && isBoardMember(boardId);
+        allow create: if isAuthenticated() && isBoardMember(boardId) && isNewLabel();
+        allow update: if isAuthenticated() && isBoardMember(boardId) && isEditingLabel();
+        allow delete: if isAuthenticated() && isBoardMember(boardId);
       }
 
       // Sprints subcollection
       match /sprints/{sprintId} {
-        allow read, write: if isAuthenticated() && isBoardMember(boardId);
+        allow read: if isAuthenticated() && isBoardMember(boardId);
+        allow create: if isAuthenticated() && isBoardMember(boardId) && isNewSprint();
+        allow update: if isAuthenticated() && isBoardMember(boardId) && isEditingSprint();
+        allow delete: if isAuthenticated() && isBoardMember(boardId);
       }
     }
   }

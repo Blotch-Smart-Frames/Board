@@ -295,6 +295,51 @@ test.describe("Security - Collaborators", () => {
     );
   });
 
+  test("keeps each task in the name of whoever added it, and its escalation to the functions", async ({
+    request,
+    scene,
+  }) => {
+    const collaborator = firestoreAs(request, scene.collaborator.idToken);
+    const now = new Date();
+    // As the app adds a task.
+    const task = (createdBy: string) => ({
+      listId: "planted",
+      title: "Added by the collaborator",
+      description: "",
+      order: "z0",
+      startDate: null,
+      dueDate: null,
+      calendarEventId: null,
+      calendarSyncEnabled: false,
+      archive: false,
+      archivedAt: null,
+      createdBy,
+      assignedTo: [],
+      labelIds: [],
+      color: null,
+      attachments: [],
+      commentCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const asTheOwner = `${scene.board}/tasks/e2e-${randomUUID()}`;
+    expect((await collaborator.set(asTheOwner, task(scene.owner.uid))).status()).toBe(403);
+    expect(await readDocument(request, asTheOwner)).toBeUndefined();
+    const asThemselves = `${scene.board}/tasks/e2e-${randomUUID()}`;
+    expect((await collaborator.set(asThemselves, task(scene.collaborator.uid))).status()).toBe(200);
+
+    // Who added a task stays as it was, and only the escalatePastDue function escalates it.
+    expect(
+      (await collaborator.update(scene.task, { createdBy: scene.collaborator.uid })).status(),
+    ).toBe(403);
+    expect((await collaborator.update(scene.task, { escalation: "none" })).status()).toBe(403);
+    expect(await readDocument(request, scene.task)).toMatchObject({ createdBy: scene.owner.uid });
+    expect(
+      (await collaborator.update(scene.task, { title: "Renamed", updatedAt: now })).status(),
+    ).toBe(200);
+  });
+
   test("keeps deleting the board to its owner", async ({ request, scene }) => {
     const collaborator = firestoreAs(request, scene.collaborator.idToken);
 
