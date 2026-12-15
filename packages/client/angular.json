@@ -51,6 +51,20 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "e2e": {
+              "outputPath": "dist/board-e2e",
+              "sourceMap": true,
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.e2e.ts"
+                },
+                {
+                  "replace": "src/environments/emulators.ts",
+                  "with": "src/environments/emulators.e2e.ts"
+                }
+              ]
             }
           },
           "defaultConfiguration": "production"
@@ -69,6 +83,9 @@
             },
             "development": {
               "buildTarget": "board:build:development"
+            },
+            "e2e": {
+              "buildTarget": "board:build:e2e"
             }
           },
           "defaultConfiguration": "development"

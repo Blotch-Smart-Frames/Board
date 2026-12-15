@@ -6,6 +6,8 @@
     "start": "node scripts/with-version.mjs serve",
     "dev": "node scripts/with-version.mjs serve",
     "build": "node scripts/with-version.mjs build",
+    "build:e2e": "node scripts/ensure-environment.mjs && node scripts/with-version.mjs build --configuration e2e",
+    "start:e2e": "node scripts/ensure-environment.mjs && node scripts/with-version.mjs serve --configuration e2e",
     "watch": "node scripts/with-version.mjs build --watch --configuration development",
     "test": "ng test",
     "test:coverage": "ng test --coverage --no-watch",
