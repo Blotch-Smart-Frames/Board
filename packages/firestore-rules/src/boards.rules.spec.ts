@@ -82,6 +82,15 @@ describe('boards: create', () => {
     await assertFails(addDoc(collection(db('alice'), 'boards'), newBoard('bob')));
   });
 
+  it('refuses a title that is not text, or far too long', async () => {
+    const boards = collection(db('alice'), 'boards');
+    await assertSucceeds(addDoc(boards, { ...newBoard('alice'), title: 'x'.repeat(1000) }));
+    await assertFails(addDoc(boards, { ...newBoard('alice'), title: 'x'.repeat(1001) }));
+    await assertFails(addDoc(boards, { ...newBoard('alice'), title: 42 }));
+    const { title: _title, ...untitled } = newBoard('alice');
+    await assertFails(addDoc(boards, untitled));
+  });
+
   it('refuses a board that starts out shared with anyone', async () => {
     await assertFails(
       addDoc(collection(db('alice'), 'boards'), { ...newBoard('alice'), collaborators: ['bob'] }),
@@ -156,6 +165,21 @@ describe('boards: update', () => {
   it('refuses changing when the board was made, or a field the app never writes', async () => {
     await assertFails(updateDoc(boardRef('owner'), { createdAt: new Date() }));
     await assertFails(updateDoc(boardRef('collaborator'), { admins: ['collaborator'] }));
+  });
+
+  it('refuses a title that is not text, or far too long', async () => {
+    await assertSucceeds(updateDoc(boardRef('collaborator'), { title: 'x'.repeat(1000) }));
+    await assertFails(updateDoc(boardRef('collaborator'), { title: 'x'.repeat(1001) }));
+    await assertFails(updateDoc(boardRef('owner'), { title: 42 }));
+    await assertFails(updateDoc(boardRef('owner'), { title: deleteField() }));
+  });
+
+  it('checks the title only when a write changes it', async () => {
+    // A title over the limit, which writes that leave it alone keep.
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'boards', BOARD_ID), { title: 'x'.repeat(1001) });
+    });
+    await assertSucceeds(updateDoc(boardRef('owner'), { collaborators: arrayUnion('new') }));
   });
 
   it("keeps the collaborators a list, so a member can't lock everyone else out", async () => {

@@ -166,7 +166,10 @@ export type Task = {
   commentCount?: number;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
-  /** Current escalation level for a past-due ticket. Absent means `none`. */
+  /**
+   * Current escalation level for a past-due ticket. Absent means `none`. Only
+   * the `escalatePastDue` function writes it; the rules refuse it from clients.
+   */
   escalation?: EscalationLevel;
 };
 
@@ -215,7 +218,6 @@ export type UpdateTaskInput = {
   labelIds?: string[];
   color?: string | null;
   attachments?: Attachment[];
-  escalation?: EscalationLevel;
 };
 
 export type CreateListInput = {
