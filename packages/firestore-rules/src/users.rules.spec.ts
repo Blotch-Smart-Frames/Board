@@ -21,6 +21,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
@@ -126,6 +127,17 @@ describe('users: first sign-in', () => {
     await assertFails(setDoc(profileRef('alice', {}), synced('')));
   });
 
+  it('refuses a field the sign-in sync never writes', async () => {
+    await assertFails(setDoc(profileRef('alice'), { ...synced('alice@example.com'), bio: 'Hi' }));
+    await assertFails(
+      setDoc(profileRef('alice'), {
+        ...synced('alice@example.com'),
+        calendarSyncToken: 'token',
+      }),
+    );
+    await assertSucceeds(setDoc(profileRef('alice'), synced('alice@example.com')));
+  });
+
   it("refuses creating someone else's profile", async () => {
     const bob = { email: 'bob@example.com', email_verified: true };
     await assertFails(setDoc(profileRef('bob', bob), synced('alice@example.com')));
@@ -148,9 +160,16 @@ describe('users: update', () => {
     await assertSucceeds(updateDoc(profileRef('alice'), { displayName: 'Ally' }));
     await assertSucceeds(
       updateDoc(profileRef('alice'), {
-        calendarSyncToken: 'next-token',
-        lastSyncAt: Timestamp.now(),
+        photoURL: 'https://example.com/ally.png',
+        updatedAt: serverTimestamp(),
       }),
+    );
+  });
+
+  it('refuses a field the sign-in sync never writes, since everyone signed in can read it', async () => {
+    await assertFails(updateDoc(profileRef('alice'), { phone: '+15550100123' }));
+    await assertFails(
+      setDoc(profileRef('alice'), { ...synced('alice@example.com'), bio: 'Hi' }, { merge: true }),
     );
   });
 
@@ -249,5 +268,58 @@ describe('users: escalation settings', () => {
     await assertSucceeds(setDoc(profileRef('alice'), synced('alice@example.com'), { merge: true }));
     await assertFails(updateDoc(profileRef('alice'), { escalationContacts: [] }));
     await assertSucceeds(updateDoc(profileRef('alice'), { escalationContacts: deleteField() }));
+  });
+});
+
+describe('users: calendar sync', () => {
+  const BOB = { email: 'bob@example.com', email_verified: true };
+  const checkpointRef = (uid: string | null, token?: TokenOptions, docId = 'calendarSync') =>
+    doc(db(uid, token), 'users', 'alice', 'private', docId);
+  // As SyncService writes it once a sync finishes.
+  const checkpoint = (token: string) => ({ calendarSyncToken: token, lastSyncAt: Timestamp.now() });
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'users', 'alice'), aliceProfile);
+    });
+  });
+
+  it('lets only the person keep where their calendar sync left off', async () => {
+    await assertSucceeds(setDoc(checkpointRef('alice'), checkpoint('first-token')));
+    await assertSucceeds(setDoc(checkpointRef('alice'), checkpoint('next-token')));
+    await assertSucceeds(getDoc(checkpointRef('alice')));
+
+    await assertFails(getDoc(checkpointRef('bob', BOB)));
+    await assertFails(setDoc(checkpointRef('bob', BOB), checkpoint('planted')));
+    await assertFails(getDoc(checkpointRef(null)));
+    await assertFails(setDoc(checkpointRef(null), checkpoint('planted')));
+  });
+
+  it('refuses any other field there, or any other private document', async () => {
+    await assertFails(setDoc(checkpointRef('alice'), { ...checkpoint('token'), contacts: [] }));
+    await assertFails(setDoc(checkpointRef('alice', ALICE_TOKEN, 'notes'), checkpoint('token')));
+  });
+
+  it('never puts the sync token on the profile, which everyone signed in can read', async () => {
+    await assertFails(updateDoc(profileRef('alice'), checkpoint('next-token')));
+    await assertFails(updateDoc(profileRef('alice'), { lastSyncAt: Timestamp.now() }));
+  });
+
+  it('lets a profile that still holds the token be synced, and moved across in one batch', async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'users', 'alice'), checkpoint('old-token'));
+    });
+    await assertSucceeds(setDoc(profileRef('alice'), synced('alice@example.com'), { merge: true }));
+    await assertFails(updateDoc(profileRef('alice'), { calendarSyncToken: 'other-token' }));
+
+    // As SyncService moves it.
+    const firestore = db('alice');
+    const batch = writeBatch(firestore);
+    batch.set(doc(firestore, 'users', 'alice', 'private', 'calendarSync'), checkpoint('old-token'));
+    batch.update(doc(firestore, 'users', 'alice'), {
+      calendarSyncToken: deleteField(),
+      lastSyncAt: deleteField(),
+    });
+    await assertSucceeds(batch.commit());
   });
 });

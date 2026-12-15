@@ -320,6 +320,23 @@ service cloud.firestore {
         && email == request.auth.token.email.lower();
     }
 
+    // A person syncing their profile, as every sign-in does. A profile holds
+    // only what that sync writes, since everyone signed in can read it. The
+    // escalation contacts and the calendar sync token belong in the person's
+    // private documents instead: a profile that holds them can drop them, but
+    // none can take them on.
+    function isUpdatingProfile() {
+      let after = request.resource.data;
+      let changed = after.diff(resource.data).affectedKeys();
+      return changed.hasOnly([
+            'email', 'displayName', 'photoURL', 'updatedAt',
+            'escalationContacts', 'calendarSyncToken', 'lastSyncAt'])
+        // Of the fields a write changes, the ones it leaves on the profile.
+        && changed.intersection(after.keys().toSet())
+            .hasOnly(['email', 'displayName', 'photoURL', 'updatedAt'])
+        && (!changed.hasAny(['email']) || isOwnEmail(after.email));
+    }
+
     // Users collection
     match /users/{userId} {
       // Anyone signed in can read a profile whose id they know, for the names
@@ -327,23 +344,20 @@ service cloud.firestore {
       // searches profiles, which would hand out everyone's address: sharing
       // and invitations find a person through the findUserByEmail function.
       allow get: if isAuthenticated();
-      // Escalation contacts belong in the private settings below, never on the
-      // profile everyone signed in can read: a profile can drop contacts it
-      // holds, but never take them on.
-      allow create: if isOwner(userId) && isOwnEmail(request.resource.data.email)
-        && !('escalationContacts' in request.resource.data);
-      allow update: if isOwner(userId)
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])
-            || isOwnEmail(request.resource.data.email))
-        && (!request.resource.data.diff(resource.data).affectedKeys()
-              .hasAny(['escalationContacts'])
-            || !('escalationContacts' in request.resource.data));
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt'])
+        && isOwnEmail(request.resource.data.email);
+      allow update: if isOwner(userId) && isUpdatingProfile();
 
-      // What only the person sees, such as the WhatsApp numbers their
-      // past-due tasks escalate to. Only the functions write it: the
-      // escalatePastDue function messages whatever numbers it lists.
+      // What only the person sees. The WhatsApp numbers their past-due tasks
+      // escalate to (escalation) are written only by the functions: the
+      // escalatePastDue function messages whatever numbers it lists. Where
+      // their sync from Google Calendar left off (calendarSync) is theirs to
+      // write as well.
       match /private/{docId} {
         allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && docId == 'calendarSync'
+          && request.resource.data.keys().hasOnly(['calendarSyncToken', 'lastSyncAt']);
       }
 
       // User preferences subcollection (board order, etc.)

@@ -137,6 +137,23 @@ export function escalationSettingsPath(uid: string): string {
   return `users/${uid}/private/escalation`;
 }
 
+/**
+ * Where a person's sync from their Google Calendar left off, kept at
+ * {@link calendarSyncPath} rather than on their profile, which everyone signed
+ * in can read. Only the person reads and writes it.
+ */
+export type CalendarSyncCheckpoint = {
+  /** Google Calendar's sync token, which asks for only the events changed since. */
+  calendarSyncToken?: string;
+  /** When the sync last finished. */
+  lastSyncAt?: FirestoreTimestamp;
+};
+
+/** The document holding a person's {@link CalendarSyncCheckpoint}. */
+export function calendarSyncPath(uid: string): string {
+  return `users/${uid}/private/calendarSync`;
+}
+
 export type Task = {
   id: string;
   listId: string;
@@ -178,7 +195,6 @@ export type User = {
   email: string;
   displayName: string;
   photoURL?: string;
-  calendarSyncToken?: string;
 };
 
 /**
