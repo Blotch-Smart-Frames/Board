@@ -5,7 +5,7 @@ import { type APIRequestContext, type Locator, type Page } from "@playwright/tes
 
 import { assertOk, firestoreAdmin, queryDocuments } from "../emulator/firestore";
 import { expect } from "../fixtures/test-fixtures";
-import { expectSuspectedBug, getDialog } from "../fixtures/util";
+import { getDialog } from "../fixtures/util";
 
 /**
  * The sidebar's list of boards, folders included.
@@ -184,12 +184,6 @@ export async function updateTask(
  * over the board. Call it once the drop has been saved: by then, a dialog the drop opened is on
  * screen.
  */
-export async function expectDropLeftCardClosed(page: Page, browserName: string): Promise<void> {
-  if (browserName === "firefox") {
-    expectSuspectedBug(
-      "In Firefox, letting go of a dragged card also clicks it, which opens the task's dialog " +
-        "over the board",
-    );
-  }
+export async function expectDropLeftCardClosed(page: Page): Promise<void> {
   expect(await getDialog(page).count(), "a task dialog opened as the card was dropped").toBe(0);
 }

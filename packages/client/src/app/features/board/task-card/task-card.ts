@@ -1,4 +1,6 @@
 import { Component, computed, inject, input, output } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { CdkDrag } from '@angular/cdk/drag-drop';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideCalendar, lucidePaperclip, lucideMessageSquare } from '@ng-icons/lucide';
 import { HlmCard } from '@spartan-ng/helm/card';
@@ -19,7 +21,7 @@ import type { Task, Label } from '../../../shared/types/board';
       hlmCard
       class="hover:ring-primary/40 cursor-pointer gap-0 p-3 transition-[box-shadow,transform] duration-150 ease-out hover:shadow-md active:scale-[0.98]"
       [style.background-color]="task().color ? task().color + '15' : null"
-      (click)="view.emit(task())"
+      (click)="onClick()"
       (keydown.enter)="view.emit(task())"
       tabindex="0"
       role="button"
@@ -79,6 +81,24 @@ export class TaskCard {
   readonly labels = input<Label[]>([]);
   readonly view = output<Task>();
 
+  // Set from when a drag of this card starts until just after it ends. Firefox
+  // sends the mouseup that drops a dragged card to the card itself, so a click
+  // follows the drop, before the card has settled into place; Chromium sends
+  // no click. That click mustn't open the task.
+  private dragging = false;
+
+  constructor() {
+    const drag = inject(CdkDrag, { optional: true });
+    drag?.started.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.dragging = true;
+    });
+    // Cleared in a timeout, not at once: if the drop doesn't animate, the drag
+    // ends before the browser has dispatched that click.
+    drag?.ended.pipe(takeUntilDestroyed()).subscribe(() => {
+      setTimeout(() => (this.dragging = false));
+    });
+  }
+
   protected readonly taskLabels = computed(() => {
     const ids = this.task().labelIds ?? [];
     return this.labels().filter((label) => ids.includes(label.id));
@@ -93,6 +113,11 @@ export class TaskCard {
     const ids = this.task().assignedTo ?? [];
     return this.store.collaborators().filter((c) => ids.includes(c.id));
   });
+
+  protected onClick(): void {
+    if (this.dragging) return;
+    this.view.emit(this.task());
+  }
 
   protected readonly dueDateLabel = computed(() => {
     const dueDate = this.task().dueDate;

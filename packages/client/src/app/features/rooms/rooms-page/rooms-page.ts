@@ -1,4 +1,4 @@
-import { Component, DestroyRef, effect, inject } from '@angular/core';
+import { Component, DestroyRef, effect, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideBuilding2, lucidePlus } from '@ng-icons/lucide';
@@ -84,18 +84,31 @@ export class RoomsPage {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
+  /**
+   * How many offices are being created. A new office joins the list as soon
+   * as it's written here, before the server has it, and the rules refuse a
+   * read of an office the server doesn't have yet. So no office opens on its
+   * own while one is being created, and the new one opens once it's saved.
+   */
+  private readonly creating = signal(0);
+
   constructor() {
     effect(() => {
       const first = this.offices.offices()[0];
-      if (!this.officeStore.officeId() && first) {
+      if (!this.officeStore.officeId() && first && !this.creating()) {
         void this.router.navigate(['/rooms', first.id], { replaceUrl: true });
       }
     });
   }
 
   protected readonly createOffice = async (office: CreateOfficeInput): Promise<void> => {
-    const officeId = await this.offices.createOffice(office);
-    // Someone who has moved on while the office was saving stays where they went.
-    if (!this.destroyRef.destroyed) await this.router.navigate(['/rooms', officeId]);
+    this.creating.update((count) => count + 1);
+    try {
+      const officeId = await this.offices.createOffice(office);
+      // Someone who has moved on while the office was saving stays where they went.
+      if (!this.destroyRef.destroyed) await this.router.navigate(['/rooms', officeId]);
+    } finally {
+      this.creating.update((count) => count - 1);
+    }
   };
 }

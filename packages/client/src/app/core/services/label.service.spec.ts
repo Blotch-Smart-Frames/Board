@@ -70,6 +70,16 @@ describe('LabelService', () => {
         updatedAt: 'SERVER_TIMESTAMP',
       });
     });
+
+    it('writes a null emoji, which takes the emoji off the label', async () => {
+      await service.updateLabel('board-1', 'label-1', { name: 'Plain', emoji: null });
+
+      expect(updateDoc).toHaveBeenCalledWith(expect.anything(), {
+        name: 'Plain',
+        emoji: null,
+        updatedAt: 'SERVER_TIMESTAMP',
+      });
+    });
   });
 
   describe('deleteLabel', () => {

@@ -1,10 +1,21 @@
 import { Service, inject } from '@angular/core';
-import { doc, getDoc, updateDoc, Timestamp } from 'firebase/firestore';
+import {
+  deleteField,
+  doc,
+  getDoc,
+  setDoc,
+  writeBatch,
+  Timestamp,
+  type DocumentReference,
+} from 'firebase/firestore';
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import { CalendarService } from './calendar.service';
 import { BoardService } from './board.service';
-import type { Task } from '../../shared/types/board';
+import { calendarSyncPath, type Task } from '../../shared/types/board';
 import type { SyncResult } from '../../shared/types/calendar';
+
+/** What a calendar sync keeps between runs. */
+const CHECKPOINT_FIELDS = ['calendarSyncToken', 'lastSyncAt'] as const;
 
 @Service()
 export class SyncService {
@@ -61,9 +72,8 @@ export class SyncService {
 
     this.syncInProgress = true;
     try {
-      const userRef = doc(this.db, 'users', userId);
-      const userSnapshot = await getDoc(userRef);
-      const syncToken = userSnapshot.data()?.['calendarSyncToken'] as string | undefined;
+      const checkpointRef = doc(this.db, calendarSyncPath(userId));
+      const syncToken = await this.loadSyncToken(userId, checkpointRef);
 
       const { items, nextSyncToken } = await this.calendarService.syncEvents(syncToken);
 
@@ -96,7 +106,10 @@ export class SyncService {
       }
 
       if (nextSyncToken) {
-        await updateDoc(userRef, { calendarSyncToken: nextSyncToken, lastSyncAt: Timestamp.now() });
+        await setDoc(checkpointRef, {
+          calendarSyncToken: nextSyncToken,
+          lastSyncAt: Timestamp.now(),
+        });
       }
     } catch (error) {
       console.error('Failed to sync calendar to tasks:', error);
@@ -105,6 +118,30 @@ export class SyncService {
     }
 
     return result;
+  }
+
+  /**
+   * Where the person's last sync left off, kept in a document only they can read. When that
+   * doesn't exist, their profile may hold it instead, where everyone signed in can read it, so
+   * it's moved across and taken off the profile in one batch.
+   */
+  private async loadSyncToken(
+    userId: string,
+    checkpointRef: DocumentReference,
+  ): Promise<string | undefined> {
+    const checkpoint = await getDoc(checkpointRef);
+    if (checkpoint.exists()) return checkpoint.data()['calendarSyncToken'] as string | undefined;
+
+    const profileRef = doc(this.db, 'users', userId);
+    const profile = (await getDoc(profileRef)).data() ?? {};
+    const held = CHECKPOINT_FIELDS.filter((field) => field in profile);
+    if (held.length === 0) return undefined;
+
+    const batch = writeBatch(this.db);
+    batch.set(checkpointRef, Object.fromEntries(held.map((field) => [field, profile[field]])));
+    batch.update(profileRef, Object.fromEntries(held.map((field) => [field, deleteField()])));
+    await batch.commit();
+    return profile['calendarSyncToken'] as string | undefined;
   }
 
   async enableCalendarSync(boardId: string, task: Task): Promise<string | null> {

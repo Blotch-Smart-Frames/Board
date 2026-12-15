@@ -106,11 +106,8 @@ test.describe("Task title and description", () => {
     // The description is saved when the editor loses focus, which closing the dialog does.
     await closeDialog(page);
 
-    // The editor writes spaces as non-breaking ones, which read the same wherever it is shown.
     await expect
-      .poll(async () =>
-        (await readTask(request, board, task.id))?.description?.replaceAll("&nbsp;", " "),
-      )
+      .poll(async () => (await readTask(request, board, task.id))?.description)
       .toBe("<h2>Agenda</h2><p><strong>Confirm the venue</strong> by Friday</p>");
     await expect(taskCard(page, task.title)).toContainText("Agenda Confirm the venue by Friday");
 

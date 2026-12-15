@@ -10,7 +10,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { readDocument } from "../emulator/firestore";
 import { seedBoard } from "../emulator/seed-board";
 import { expect, test } from "../fixtures/test-fixtures";
-import { expectSuspectedBug, getDialog } from "../fixtures/util";
+import { getDialog } from "../fixtures/util";
 import { listColumn, taskCard, waitForBoard } from "../collaboration/board-page";
 import { DAY_MS, shortDate, startOfDayFromToday } from "./dates";
 import { seedSprints } from "./seed-sprint";
@@ -162,13 +162,7 @@ test.describe("Timeline", () => {
     );
   });
 
-  // Suspected bug: clicking a bar can open its task and close it again at once. The bar opens its
-  // task as the press ends, and the click that follows the same press can land on the dialog's
-  // backdrop, which closes it. Whether it does depends on whether the dialog is drawn before the
-  // click arrives, so it fails only some of the time (every time in a quiet browser, but not
-  // always under load), and is left out of the run until the race is gone. Opening a task from
-  // its bar with the keyboard is covered above.
-  test.fixme("opens a task from its bar with a click, and keeps it open", async ({
+  test("opens a task from its bar with a click, and keeps it open", async ({
     authenticatedPage: page,
     request,
     testUser,
@@ -350,10 +344,6 @@ test.describe("Timeline", () => {
     await expect(page.getByText(dayLabel(startOfDayFromToday(-3)), { exact: true })).toBeVisible();
     await expect(page.getByText(earlier, { exact: true })).toHaveCount(0);
 
-    expectSuspectedBug(
-      "the timeline opens scrolled to its first day, and it only adds earlier days on a scroll " +
-        "that ends short of that edge, so scrolling back from where it opens never reaches them",
-    );
     await pointAtTimeline(page);
     for (let turn = 0; turn < 5; turn++) {
       await page.mouse.wheel(-DAY_WIDTH_PX * 2, 0);

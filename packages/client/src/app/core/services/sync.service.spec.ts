@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { getDoc, updateDoc, Timestamp } from 'firebase/firestore';
+import { getDoc, setDoc, writeBatch, Timestamp } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import { CalendarService } from './calendar.service';
 import { BoardService } from './board.service';
@@ -25,9 +25,28 @@ const { MockTimestamp } = vi.hoisted(() => {
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
   getDoc: vi.fn(),
-  updateDoc: vi.fn(),
+  setDoc: vi.fn(),
+  writeBatch: vi.fn(),
+  deleteField: vi.fn(() => 'DELETE_FIELD'),
   Timestamp: MockTimestamp,
 }));
+
+/**
+ * Answers reads of `users/u1/private/calendarSync` and of the profile, `users/u1`, each missing
+ * unless given.
+ */
+function storedDocs({
+  checkpoint,
+  profile,
+}: {
+  checkpoint?: Record<string, unknown>;
+  profile?: Record<string, unknown>;
+}) {
+  vi.mocked(getDoc).mockImplementation(((ref: { path: string }) => {
+    const data = ref.path === 'users/u1/private/calendarSync' ? checkpoint : profile;
+    return Promise.resolve({ exists: () => data !== undefined, data: () => data });
+  }) as never);
+}
 
 function fakeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -149,7 +168,7 @@ describe('SyncService', () => {
 
   describe('syncCalendarToTasks', () => {
     it('returns an empty result immediately if a sync is already in progress', async () => {
-      vi.mocked(getDoc).mockResolvedValue({ data: () => ({}) } as never);
+      storedDocs({});
       calendarService.syncEvents.mockImplementation(
         () => new Promise((resolve) => setTimeout(() => resolve({ items: [] }), 20)),
       );
@@ -162,7 +181,7 @@ describe('SyncService', () => {
     });
 
     it('clears the link for cancelled events and updates tasks for active ones', async () => {
-      vi.mocked(getDoc).mockResolvedValue({ data: () => ({ calendarSyncToken: 'prev' }) } as never);
+      storedDocs({ checkpoint: { calendarSyncToken: 'prev' } });
       calendarService.syncEvents.mockResolvedValue({
         items: [
           { id: 'event-cancelled', status: 'cancelled' },
@@ -188,14 +207,76 @@ describe('SyncService', () => {
         calendarEventId: null,
         calendarSyncEnabled: false,
       });
-      expect(updateDoc).toHaveBeenCalledWith(expect.anything(), {
-        calendarSyncToken: 'next-token',
-        lastSyncAt: expect.any(MockTimestamp),
+      expect(calendarService.syncEvents).toHaveBeenCalledWith('prev');
+      // Where the sync left off is kept where only the person can read it, not on their profile.
+      expect(setDoc).toHaveBeenCalledWith(
+        { path: 'users/u1/private/calendarSync' },
+        { calendarSyncToken: 'next-token', lastSyncAt: expect.any(MockTimestamp) },
+      );
+      expect(writeBatch).not.toHaveBeenCalled();
+    });
+
+    it('starts from scratch when no sync has run before', async () => {
+      storedDocs({ profile: { email: 'u1@example.com' } });
+      calendarService.syncEvents.mockResolvedValue({ items: [], nextSyncToken: 'first-token' });
+
+      await service.syncCalendarToTasks('board-1', [], 'u1');
+
+      expect(calendarService.syncEvents).toHaveBeenCalledWith(undefined);
+      expect(writeBatch).not.toHaveBeenCalled();
+      expect(setDoc).toHaveBeenCalledWith(
+        { path: 'users/u1/private/calendarSync' },
+        { calendarSyncToken: 'first-token', lastSyncAt: expect.any(MockTimestamp) },
+      );
+    });
+
+    it('moves a sync token left on the profile to where only the person can read it', async () => {
+      const lastSyncAt = new MockTimestamp(new Date('2026-05-01'));
+      storedDocs({
+        profile: { email: 'u1@example.com', calendarSyncToken: 'old-token', lastSyncAt },
       });
+      const batch = { set: vi.fn(), update: vi.fn(), commit: vi.fn().mockResolvedValue(undefined) };
+      vi.mocked(writeBatch).mockReturnValue(batch as never);
+      calendarService.syncEvents.mockResolvedValue({ items: [] });
+
+      await service.syncCalendarToTasks('board-1', [], 'u1');
+
+      expect(batch.set).toHaveBeenCalledWith(
+        { path: 'users/u1/private/calendarSync' },
+        { calendarSyncToken: 'old-token', lastSyncAt },
+      );
+      expect(batch.update).toHaveBeenCalledWith(
+        { path: 'users/u1' },
+        { calendarSyncToken: 'DELETE_FIELD', lastSyncAt: 'DELETE_FIELD' },
+      );
+      expect(batch.commit).toHaveBeenCalled();
+      expect(calendarService.syncEvents).toHaveBeenCalledWith('old-token');
+      // No new token, so nothing more is written.
+      expect(setDoc).not.toHaveBeenCalled();
+    });
+
+    it('moves whichever of the fields a profile holds', async () => {
+      const lastSyncAt = new MockTimestamp(new Date('2026-05-01'));
+      storedDocs({ profile: { email: 'u1@example.com', lastSyncAt } });
+      const batch = { set: vi.fn(), update: vi.fn(), commit: vi.fn().mockResolvedValue(undefined) };
+      vi.mocked(writeBatch).mockReturnValue(batch as never);
+      calendarService.syncEvents.mockResolvedValue({ items: [] });
+
+      await service.syncCalendarToTasks('board-1', [], 'u1');
+
+      expect(batch.set).toHaveBeenCalledWith(
+        { path: 'users/u1/private/calendarSync' },
+        { lastSyncAt },
+      );
+      expect(batch.update).toHaveBeenCalledWith(
+        { path: 'users/u1' },
+        { lastSyncAt: 'DELETE_FIELD' },
+      );
+      expect(calendarService.syncEvents).toHaveBeenCalledWith(undefined);
     });
 
     it('collects a per-task error without aborting the rest of the loop', async () => {
-      vi.mocked(getDoc).mockResolvedValue({ data: () => ({}) } as never);
+      storedDocs({});
       calendarService.syncEvents.mockResolvedValue({
         items: [
           { id: 'event-a', summary: 'A', start: { date: '2026-06-01' } },
@@ -220,7 +301,7 @@ describe('SyncService', () => {
     });
 
     it('skips events with no matching task', async () => {
-      vi.mocked(getDoc).mockResolvedValue({ data: () => ({}) } as never);
+      storedDocs({});
       calendarService.syncEvents.mockResolvedValue({
         items: [{ id: 'orphan', summary: 'x', start: { dateTime: '2026-06-01T00:00:00Z' } }],
       });
@@ -233,7 +314,7 @@ describe('SyncService', () => {
     });
 
     it('captures a non-Error thrown value as its string representation', async () => {
-      vi.mocked(getDoc).mockResolvedValue({ data: () => ({}) } as never);
+      storedDocs({});
       calendarService.syncEvents.mockResolvedValue({
         items: [{ id: 'event-a', summary: 'A', start: { date: '2026-06-01' } }],
       });
@@ -250,7 +331,7 @@ describe('SyncService', () => {
 
     it('logs but recovers when the calendar fetch itself throws', async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.mocked(getDoc).mockResolvedValue({ data: () => ({}) } as never);
+      storedDocs({});
       calendarService.syncEvents.mockRejectedValue(new Error('network down'));
 
       const result = await service.syncCalendarToTasks('board-1', [], 'u1');
@@ -264,7 +345,7 @@ describe('SyncService', () => {
     });
 
     it('clears the due date when the calendar event has neither dateTime nor date', async () => {
-      vi.mocked(getDoc).mockResolvedValue({ data: () => ({}) } as never);
+      storedDocs({});
       calendarService.syncEvents.mockResolvedValue({
         items: [{ id: 'event-a', summary: 'A', description: 'x', start: {} }],
       });

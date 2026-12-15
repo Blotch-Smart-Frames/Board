@@ -36,6 +36,7 @@ const test = base.extend<{
     readonly task: string;
     readonly ownerComment: string;
     readonly collaboratorComment: string;
+    readonly history: string;
     /**
      * Every document on the board, each of which only its members may read.
      */
@@ -93,6 +94,7 @@ const test = base.extend<{
       task,
       ownerComment,
       collaboratorComment,
+      history,
       documentPaths: [
         board,
         `${board}/lists/${lists[0]?.id}`,
@@ -268,11 +270,7 @@ test.describe("Security - Board access", () => {
     await page.goto(`/board/${scene.boardId}`);
 
     // Once the page says it can't show the board, it has had its chance to load it.
-    await expect(
-      page
-        .getByRole("heading", { name: "Board not found" })
-        .or(page.getByRole("alert").filter({ hasText: "Couldn't load this board" })),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Board not found" })).toBeVisible();
     await expect(page.getByText(BOARD_TITLE)).toHaveCount(0);
     await expect(page.getByText(TASK_TITLE)).toHaveCount(0);
   });
@@ -295,6 +293,51 @@ test.describe("Security - Collaborators", () => {
     expect((await firestoreAs(request, scene.outsider.idToken).get(scene.board)).status()).toBe(
       200,
     );
+  });
+
+  test("keeps each task in the name of whoever added it, and its escalation to the functions", async ({
+    request,
+    scene,
+  }) => {
+    const collaborator = firestoreAs(request, scene.collaborator.idToken);
+    const now = new Date();
+    // As the app adds a task.
+    const task = (createdBy: string) => ({
+      listId: "planted",
+      title: "Added by the collaborator",
+      description: "",
+      order: "z0",
+      startDate: null,
+      dueDate: null,
+      calendarEventId: null,
+      calendarSyncEnabled: false,
+      archive: false,
+      archivedAt: null,
+      createdBy,
+      assignedTo: [],
+      labelIds: [],
+      color: null,
+      attachments: [],
+      commentCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const asTheOwner = `${scene.board}/tasks/e2e-${randomUUID()}`;
+    expect((await collaborator.set(asTheOwner, task(scene.owner.uid))).status()).toBe(403);
+    expect(await readDocument(request, asTheOwner)).toBeUndefined();
+    const asThemselves = `${scene.board}/tasks/e2e-${randomUUID()}`;
+    expect((await collaborator.set(asThemselves, task(scene.collaborator.uid))).status()).toBe(200);
+
+    // Who added a task stays as it was, and only the escalatePastDue function escalates it.
+    expect(
+      (await collaborator.update(scene.task, { createdBy: scene.collaborator.uid })).status(),
+    ).toBe(403);
+    expect((await collaborator.update(scene.task, { escalation: "none" })).status()).toBe(403);
+    expect(await readDocument(request, scene.task)).toMatchObject({ createdBy: scene.owner.uid });
+    expect(
+      (await collaborator.update(scene.task, { title: "Renamed", updatedAt: now })).status(),
+    ).toBe(200);
   });
 
   test("keeps deleting the board to its owner", async ({ request, scene }) => {
@@ -327,6 +370,19 @@ test.describe("Security - Collaborators", () => {
     expect(
       (await collaborator.update(scene.collaboratorComment, { text: "Rewritten" })).status(),
     ).toBe(200);
+    // Editing changes what a comment says, never who said it.
+    expect(
+      (
+        await collaborator.update(scene.collaboratorComment, {
+          text: "Said by the owner",
+          authorId: scene.owner.uid,
+        })
+      ).status(),
+    ).toBe(403);
+    expect(await readDocument(request, scene.collaboratorComment)).toMatchObject({
+      text: "Rewritten",
+      authorId: scene.collaborator.uid,
+    });
 
     // A comment can't be posted under someone else's name.
     const comment = { text: "Posted", createdAt: now, updatedAt: now };
@@ -349,6 +405,31 @@ test.describe("Security - Collaborators", () => {
 
     // The board's owner keeps the board tidy, whoever wrote the comment.
     expect((await owner.delete(scene.collaboratorComment)).status()).toBe(200);
+  });
+
+  test("keeps each history entry in the name of whoever did it, as it was first written", async ({
+    request,
+    scene,
+  }) => {
+    const collaborator = firestoreAs(request, scene.collaborator.idToken);
+    const owner = firestoreAs(request, scene.owner.idToken);
+    // As the app records a change: stamped with the server's time, in the same write.
+    const record = (userId: string) =>
+      collaborator.setWithServerTime(
+        `${scene.task}/history/e2e-${randomUUID()}`,
+        { action: "field_changed", field: "title", userId },
+        ["createdAt"],
+      );
+
+    expect((await record(scene.owner.uid)).status()).toBe(403);
+    expect((await record(scene.collaborator.uid)).status()).toBe(200);
+
+    // History is only ever added to: not even the board's owner rewrites or removes it.
+    expect((await owner.update(scene.history, { userId: scene.collaborator.uid })).status()).toBe(
+      403,
+    );
+    expect((await owner.delete(scene.history)).status()).toBe(403);
+    expect(await readDocument(request, scene.history)).toMatchObject({ userId: scene.owner.uid });
   });
 
   test("shuts a collaborator out once they are taken off the board", async ({ request, scene }) => {

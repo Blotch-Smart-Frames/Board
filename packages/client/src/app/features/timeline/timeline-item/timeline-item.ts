@@ -19,6 +19,7 @@ import type { Label, Task } from '../../../shared/types/board';
       (pointermove)="controller.onBodyPointerMove($event)"
       (pointerup)="controller.onBodyPointerUp($event)"
       (pointercancel)="controller.onCancel()"
+      (click)="controller.onClick()"
       (keydown.enter)="view.emit(item().task)"
     >
       <div

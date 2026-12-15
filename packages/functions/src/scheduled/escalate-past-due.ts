@@ -3,12 +3,17 @@ import {
   onSchedule,
   type ScheduledEvent,
 } from "firebase-functions/v2/scheduler";
-import { Timestamp, type Firestore } from "firebase-admin/firestore";
-import type {
-  EscalationContact,
-  EscalationLevel,
-  Task,
-  User,
+import {
+  FieldValue,
+  Timestamp,
+  type Firestore,
+} from "firebase-admin/firestore";
+import {
+  escalationSettingsPath,
+  type EscalationContact,
+  type EscalationLevel,
+  type EscalationSettings,
+  type Task,
 } from "@blotch/model";
 import { getDb } from "../firebase";
 import {
@@ -58,8 +63,8 @@ function buildMessage(
 
 /**
  * Scan every board's tasks for past-due tickets, bump each one's escalation
- * level by one step, and WhatsApp the contacts configured for the new level on
- * each assignee's profile.
+ * level by one step, and WhatsApp the contacts each assignee's escalation
+ * settings give for the new level.
  */
 export async function runEscalatePastDue(
   event: ScheduledEvent,
@@ -80,7 +85,7 @@ export async function runEscalatePastDue(
     .get();
 
   // Cache lookups so repeated assignees/boards aren't fetched twice in a run.
-  const userCache = new Map<string, User | null>();
+  const contactCache = new Map<string, EscalationContact[]>();
   const boardTitleCache = new Map<string, string | undefined>();
 
   let scanned = 0;
@@ -119,7 +124,7 @@ export async function runEscalatePastDue(
       db,
       task.assignedTo ?? [],
       next,
-      userCache,
+      contactCache,
     );
 
     if (contacts.length === 0) {
@@ -158,19 +163,18 @@ async function collectContacts(
   db: Firestore,
   assigneeIds: string[],
   level: EscalationLevel,
-  userCache: Map<string, User | null>,
+  contactCache: Map<string, EscalationContact[]>,
 ): Promise<EscalationContact[]> {
   const contacts: EscalationContact[] = [];
   const seenNumbers = new Set<string>();
 
   for (const uid of assigneeIds) {
-    let user = userCache.get(uid);
-    if (user === undefined) {
-      const snap = await db.collection("users").doc(uid).get();
-      user = snap.exists ? ({ id: snap.id, ...snap.data() } as User) : null;
-      userCache.set(uid, user);
+    let configured = contactCache.get(uid);
+    if (!configured) {
+      configured = await contactsOf(db, uid);
+      contactCache.set(uid, configured);
     }
-    for (const contact of user?.escalationContacts ?? []) {
+    for (const contact of configured) {
       if (contact.escalation === level && !seenNumbers.has(contact.number)) {
         seenNumbers.add(contact.number);
         contacts.push(contact);
@@ -179,6 +183,52 @@ async function collectContacts(
   }
 
   return contacts;
+}
+
+/**
+ * A profile that still holds escalation contacts, which belong in the person's
+ * escalation settings instead.
+ */
+type LegacyProfile = { escalationContacts?: EscalationContact[] };
+
+/**
+ * The contacts a person's tickets escalate to, from their escalation settings.
+ *
+ * Without settings, the contacts can still be on the person's profile, where
+ * everyone signed in can read them. The first time they're needed there,
+ * they're moved into the settings and taken off the profile in one batch, so
+ * they never leave the profile without reaching the settings. A move that
+ * fails is logged, and the contacts are still used for this run.
+ */
+async function contactsOf(
+  db: Firestore,
+  uid: string,
+): Promise<EscalationContact[]> {
+  const settingsRef = db.doc(escalationSettingsPath(uid));
+  const settings = await settingsRef.get();
+  if (settings.exists) {
+    return (settings.data() as Partial<EscalationSettings>).contacts ?? [];
+  }
+
+  const profileRef = db.collection("users").doc(uid);
+  const profile = (await profileRef.get()).data() as LegacyProfile | undefined;
+  const legacy = profile?.escalationContacts;
+  if (!legacy) return [];
+
+  try {
+    const moved: EscalationSettings = { contacts: legacy };
+    await db
+      .batch()
+      .set(settingsRef, moved)
+      .update(profileRef, { escalationContacts: FieldValue.delete() })
+      .commit();
+  } catch (error) {
+    logger.error("Failed to move escalation contacts off a profile", {
+      uid,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return legacy;
 }
 
 export const escalatePastDue = onSchedule(

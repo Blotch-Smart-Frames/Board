@@ -1,7 +1,10 @@
 /**
- * Security boundaries around people's profiles and preferences. Anyone signed in can look a person
- * up, since sharing a board or adding someone to an office finds them by their address, but only
- * the person changes their profile, and only they see their preferences.
+ * Security boundaries around people's profiles and preferences. Anyone signed in can read a
+ * person's profile by its id, for the names and photos of the people on a board or in an office,
+ * but no one can list profiles and collect everyone's address: sharing a board or adding someone to
+ * an office finds them through the `findUserByEmail` function instead. Only the person changes
+ * their profile, and only they see their preferences, the contacts their overdue tasks escalate
+ * to, and where their sync from Google Calendar left off.
  *
  * The address on a profile is what an invitation is sent to, so a profile carrying an address that
  * isn't its owner's would let that owner receive boards and offices meant for someone else.
@@ -11,11 +14,12 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { calendarSyncPath, escalationSettingsPath } from "@blotch/model";
+
 import { FIRESTORE_BASE } from "../emulator/constants";
 import { firestoreAs, readDocument, seedDocuments } from "../emulator/firestore";
 import { type TestUser } from "../emulator/accounts";
 import { test as base, expect } from "../fixtures/test-fixtures";
-import { expectSuspectedBug } from "../fixtures/util";
 
 /**
  * A person's profile as the app writes it when they sign in.
@@ -55,6 +59,22 @@ test.describe("Security - Profiles", () => {
 
     const signedOut = await request.get(`${FIRESTORE_BASE}/${profile}`);
     expect(signedOut.status()).toBe(403);
+  });
+
+  test("lets no one list everyone's profile, though each can be read by its id", async ({
+    request,
+    testUser,
+    intruder,
+  }) => {
+    const listed = await firestoreAs(request, intruder.idToken).list("users");
+    expect(listed.status()).toBe(403);
+    expect(await listed.text()).not.toContain(testUser.email);
+    // Not even someone listed among them.
+    expect((await firestoreAs(request, testUser.idToken).list("users")).status()).toBe(403);
+
+    const lookedUp = await firestoreAs(request, intruder.idToken).get(`users/${testUser.uid}`);
+    expect(lookedUp.status()).toBe(200);
+    expect(await lookedUp.text()).toContain(testUser.email);
   });
 
   test("lets only the person change their profile", async ({ request, testUser, intruder }) => {
@@ -103,34 +123,63 @@ test.describe("Security - Profiles", () => {
     // The person may change their own profile, which is what reaches the rule in question.
     expect((await session.update(profile, { displayName: "Ivan Renamed" })).status()).toBe(200);
 
-    expectSuspectedBug(
-      "A person can write any address onto their own profile. Sharing a board and adding someone " +
-        "to an office look people up by the address on their profile, so whoever claims an " +
-        "address first receives what is shared with it.",
-    );
     const someoneElses = `colleague-${randomUUID()}@example.com`;
     expect((await session.update(profile, { email: someoneElses })).status()).toBe(403);
     expect(await readDocument(request, profile)).toMatchObject({ email: intruder.email });
+
+    // The address they signed in with is theirs to write, as each sign-in does, here over one the
+    // profile kept from before their Google address changed.
+    await seedDocuments(request, {
+      [profile]: { ...profileOf(intruder), email: `old-${intruder.email}` },
+    });
+    expect((await session.update(profile, { email: intruder.email })).status()).toBe(200);
   });
 
   test("keeps the contacts a person is escalated to from everyone else", async ({
     request,
     testUser,
     intruder,
+    leftovers,
   }) => {
-    const profile = `users/${testUser.uid}`;
+    // Kept apart from the profile, which everyone signed in can read.
+    const settings = escalationSettingsPath(testUser.uid);
     const contact = { name: "Their manager", number: "+15550100123", escalation: "level-1" };
-    await seedDocuments(request, {
-      [profile]: { ...profileOf(testUser), escalationContacts: [contact] },
-    });
-    const own = await firestoreAs(request, testUser.idToken).get(profile);
+    leftovers.push(settings);
+    await seedDocuments(request, { [settings]: { contacts: [contact] } });
+
+    const own = await firestoreAs(request, testUser.idToken).get(settings);
+    expect(own.status()).toBe(200);
     expect(await own.text()).toContain(contact.number);
 
-    expectSuspectedBug(
-      "The phone numbers past-due tasks escalate to are kept on the person's profile, which " +
-        "everyone signed in to Board can read.",
-    );
-    const lookedUp = await firestoreAs(request, intruder.idToken).get(profile);
+    const lookedUp = await firestoreAs(request, intruder.idToken).get(settings);
+    expect(lookedUp.status()).toBe(403);
     expect(await lookedUp.text()).not.toContain(contact.number);
+  });
+
+  test("keeps where a person's calendar sync left off to themselves, off their profile", async ({
+    request,
+    testUser,
+    intruder,
+    leftovers,
+  }) => {
+    const checkpoint = calendarSyncPath(testUser.uid);
+    leftovers.push(checkpoint);
+    const own = firestoreAs(request, testUser.idToken);
+    const token = `sync-${randomUUID()}`;
+
+    // Not on the profile, which everyone signed in can read.
+    const onProfile = await own.update(`users/${testUser.uid}`, { calendarSyncToken: token });
+    expect(onProfile.status()).toBe(403);
+    expect(
+      (await own.set(checkpoint, { calendarSyncToken: token, lastSyncAt: new Date() })).status(),
+    ).toBe(200);
+    expect((await own.get(checkpoint)).status()).toBe(200);
+
+    const outsider = firestoreAs(request, intruder.idToken);
+    const lookedUp = await outsider.get(checkpoint);
+    expect(lookedUp.status()).toBe(403);
+    expect(await lookedUp.text()).not.toContain(token);
+    expect((await outsider.set(checkpoint, { calendarSyncToken: "planted" })).status()).toBe(403);
+    expect(await readDocument(request, checkpoint)).toMatchObject({ calendarSyncToken: token });
   });
 });

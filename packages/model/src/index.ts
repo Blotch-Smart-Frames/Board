@@ -45,7 +45,8 @@ export type Label = {
   id: string;
   name: string;
   color: string;
-  emoji?: string;
+  /** Shown before the name. `null` or absent when the label has none. */
+  emoji?: string | null;
   order: string;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
@@ -54,13 +55,18 @@ export type Label = {
 export type CreateLabelInput = {
   name: string;
   color: string;
-  emoji?: string;
+  /** Empty or `null` for a label with no emoji. */
+  emoji?: string | null;
 };
 
 export type UpdateLabelInput = {
   name?: string;
   color?: string;
-  emoji?: string;
+  /**
+   * `null` takes the emoji off the label; leave it out to keep the current one. Never send
+   * `undefined`, which Firestore refuses.
+   */
+  emoji?: string | null;
 };
 
 export type Attachment = {
@@ -105,7 +111,7 @@ export type EscalationLevel = 'none' | 'level-1' | 'level-2' | 'level-3';
 
 /**
  * A WhatsApp contact to notify when a ticket reaches a given escalation level.
- * Configured per user on their profile (see {@link User.escalationContacts}).
+ * Configured per user in their {@link EscalationSettings}.
  */
 export type EscalationContact = {
   name: string;
@@ -114,6 +120,39 @@ export type EscalationContact = {
   /** The escalation level whose notification goes to this contact. */
   escalation: EscalationLevel;
 };
+
+/**
+ * Who to tell as a person's assigned tickets escalate, kept at
+ * {@link escalationSettingsPath} rather than on their profile: everyone signed
+ * in can read a profile, while only the person can read this, and only the
+ * functions write it.
+ */
+export type EscalationSettings = {
+  /** WhatsApp contacts to notify as this user's assigned tickets escalate. */
+  contacts: EscalationContact[];
+};
+
+/** The document holding a person's {@link EscalationSettings}. */
+export function escalationSettingsPath(uid: string): string {
+  return `users/${uid}/private/escalation`;
+}
+
+/**
+ * Where a person's sync from their Google Calendar left off, kept at
+ * {@link calendarSyncPath} rather than on their profile, which everyone signed
+ * in can read. Only the person reads and writes it.
+ */
+export type CalendarSyncCheckpoint = {
+  /** Google Calendar's sync token, which asks for only the events changed since. */
+  calendarSyncToken?: string;
+  /** When the sync last finished. */
+  lastSyncAt?: FirestoreTimestamp;
+};
+
+/** The document holding a person's {@link CalendarSyncCheckpoint}. */
+export function calendarSyncPath(uid: string): string {
+  return `users/${uid}/private/calendarSync`;
+}
 
 export type Task = {
   id: string;
@@ -144,7 +183,10 @@ export type Task = {
   commentCount?: number;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
-  /** Current escalation level for a past-due ticket. Absent means `none`. */
+  /**
+   * Current escalation level for a past-due ticket. Absent means `none`. Only
+   * the `escalatePastDue` function writes it; the rules refuse it from clients.
+   */
   escalation?: EscalationLevel;
 };
 
@@ -153,9 +195,6 @@ export type User = {
   email: string;
   displayName: string;
   photoURL?: string;
-  calendarSyncToken?: string;
-  /** WhatsApp contacts to notify as this user's assigned tickets escalate. */
-  escalationContacts?: EscalationContact[];
 };
 
 /**
@@ -195,7 +234,6 @@ export type UpdateTaskInput = {
   labelIds?: string[];
   color?: string | null;
   attachments?: Attachment[];
-  escalation?: EscalationLevel;
 };
 
 export type CreateListInput = {
@@ -258,6 +296,18 @@ export type HistoryEntry = {
 export type CreateBoardInput = {
   title: string;
 };
+
+export type FindUserByEmailInput = {
+  email: string;
+};
+
+/**
+ * Who signed in to Board with an address, as the `findUserByEmail` callable
+ * answers when someone shares a board or invites a person to an office: their
+ * id alone, or `null` when no one has. Their name and photo are on their
+ * profile, which anyone signed in can read by id.
+ */
+export type FindUserByEmailResult = { id: string } | null;
 
 /**
  * A pending "connect an AI assistant" request, as shown on the consent screen.

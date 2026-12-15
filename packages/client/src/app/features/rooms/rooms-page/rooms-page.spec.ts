@@ -77,7 +77,7 @@ async function setUp(
   });
   const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
   view.fixture.detectChanges();
-  return { ...view, navigate, officesStore };
+  return { ...view, navigate, officesStore, paramMap };
 }
 
 describe('RoomsPage', () => {
@@ -124,6 +124,58 @@ describe('RoomsPage', () => {
 
     expect(officesStore.createOffice).toHaveBeenCalledWith(expect.objectContaining({ name: 'HQ' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith(['/rooms', 'new-office']));
+  });
+
+  it('opens a new office once it has saved, not as soon as it joins the list', async () => {
+    const user = userEvent.setup();
+    const officesStore = makeOfficesStore([]);
+    let finish!: (officeId: string) => void;
+    officesStore.createOffice.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { navigate, fixture, paramMap } = await setUp(null, officesStore);
+    navigate.mockImplementation(async (commands) => {
+      paramMap.next(convertToParamMap({ officeId: (commands as string[])[1] }));
+      return true;
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Create an office' }));
+    await user.type(await screen.findByLabelText('Name'), 'HQ{Enter}');
+    // The office is in the list as soon as it's written here, before the server has it.
+    officesStore.offices.set([{ ...hq, id: 'new-office' }]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(navigate).not.toHaveBeenCalled();
+
+    finish('new-office');
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(['/rooms', 'new-office']));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens your first office again if creating one fails', async () => {
+    const user = userEvent.setup();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const officesStore = makeOfficesStore([]);
+    let fail!: (error: Error) => void;
+    officesStore.createOffice.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const { navigate, fixture } = await setUp(null, officesStore);
+
+    await user.click(screen.getByRole('button', { name: 'Create an office' }));
+    await user.type(await screen.findByLabelText('Name'), 'HQ{Enter}');
+    // Someone adds you to their office meanwhile.
+    officesStore.offices.set([hq]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(navigate).not.toHaveBeenCalled();
+
+    fail(new Error('unavailable'));
+
+    expect(await screen.findByText('Something went wrong. Please try again.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(['/rooms', 'hq'], { replaceUrl: true }),
+    );
+    logged.mockRestore();
   });
 
   it("doesn't open the new office if you left the page while it saved", async () => {

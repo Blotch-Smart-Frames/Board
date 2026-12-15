@@ -98,6 +98,32 @@ describe('BoardWorkspace', () => {
     expect(screen.getByRole('link', { name: /go to boards/i })).toHaveAttribute('href', '/');
   });
 
+  it("says a board whose read is refused isn't found, rather than offering a Retry", async () => {
+    stubMatchMedia();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The rules refuse a board you aren't on and one that doesn't exist alike.
+    vi.mocked(onSnapshot).mockImplementation(
+      (_ref: unknown, _onNext: unknown, onError: unknown) => {
+        (onError as (error: unknown) => void)(
+          Object.assign(new Error('Missing or insufficient permissions.'), {
+            code: 'permission-denied',
+          }),
+        );
+        return vi.fn();
+      },
+    );
+
+    await render(BoardWorkspace, { providers: commonProviders('someone-elses-board') });
+
+    expect(await screen.findByText('Board not found')).toBeInTheDocument();
+    expect(
+      screen.getByText("You don't have access to this board, or it doesn't exist."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load this board")).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    logged.mockRestore();
+  });
+
   it("says the board couldn't load, not that it's empty, and loads it on Retry", async () => {
     const user = userEvent.setup();
     stubMatchMedia();

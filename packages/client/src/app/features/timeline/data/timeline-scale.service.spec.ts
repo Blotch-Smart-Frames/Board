@@ -1,3 +1,4 @@
+import { differenceInCalendarDays, endOfDay, startOfDay } from 'date-fns';
 import { MS_PER_DAY, TimelineScaleService } from './timeline-scale.service';
 
 describe('TimelineScaleService', () => {
@@ -8,14 +9,36 @@ describe('TimelineScaleService', () => {
   });
 
   describe('range', () => {
-    it('defaults to roughly 3 days ago through 14 days from now', () => {
+    it('defaults to 10 days ago through 14 days from now', () => {
       const { start, end } = service.range();
+      const today = startOfDay(new Date());
 
-      expect(end).toBeGreaterThan(start);
+      expect(differenceInCalendarDays(today, start)).toBe(10);
+      expect(differenceInCalendarDays(end, today)).toBe(14);
+      expect(end).toBe(endOfDay(end).getTime());
+    });
+  });
 
-      const spanDays = (end - start) / MS_PER_DAY;
-      expect(spanDays).toBeGreaterThanOrEqual(16);
-      expect(spanDays).toBeLessThanOrEqual(18);
+  describe('openingDay', () => {
+    it('is the start of the day 3 days ago, a week into the default range', () => {
+      const today = startOfDay(new Date());
+
+      expect(service.openingDay()).toBe(startOfDay(service.openingDay()).getTime());
+      expect(differenceInCalendarDays(today, service.openingDay())).toBe(3);
+      expect(differenceInCalendarDays(service.openingDay(), service.range().start)).toBe(7);
+    });
+  });
+
+  describe('openingOffsetPx', () => {
+    it('measures from the start of the range to the opening day, following the range', () => {
+      service.dayWidthPx.set(100);
+      service.range.update((r) => ({ ...r, start: service.openingDay() - 2 * MS_PER_DAY }));
+
+      expect(service.openingOffsetPx()).toBe(200);
+
+      service.range.update((r) => ({ ...r, start: r.start - 7 * MS_PER_DAY }));
+
+      expect(service.openingOffsetPx()).toBe(900);
     });
   });
 
