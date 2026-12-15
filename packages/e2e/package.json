@@ -1,0 +1,33 @@
+{
+  "name": "@blotch/board-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end tests for Board, run with Playwright against the Firebase emulators in Docker",
+  "scripts": {
+    "stack:build": "npx turbo run build --filter=@blotch/board-functions && npm run build:e2e --workspace=@blotch/board-client && docker compose build",
+    "stack:build:back-end-only": "npx turbo run build --filter=@blotch/board-functions && docker compose build",
+    "stack:start": "docker compose up",
+    "stack:stop": "docker compose down --volumes",
+    "test:ci": "cross-env CI=true playwright test",
+    "test:unix": "playwright test",
+    "test:ui": "playwright test --ui",
+    "test:debug": "playwright test --debug",
+    "test:report": "playwright show-report",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "cspell": "cspell .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@blotch/board-client": "*",
+    "@blotch/board-functions": "*",
+    "@blotch/model": "*",
+    "@playwright/test": "1.63.0",
+    "@types/node": "^22.0.0",
+    "cross-env": "^10.1.0",
+    "fractional-indexing": "^4.0.0",
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.2"
+  }
+}

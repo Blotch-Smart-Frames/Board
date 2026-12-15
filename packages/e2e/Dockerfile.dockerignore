@@ -1,0 +1,11 @@
+*
+!firebase.json
+!firestore.rules
+!firestore.indexes.json
+!storage.rules
+!packages/functions/dist
+packages/functions/dist/node_modules
+packages/functions/dist/.env.local
+packages/functions/dist/.secret.local
+!packages/e2e/emulator-healthcheck
+!packages/e2e/start-emulators.sh

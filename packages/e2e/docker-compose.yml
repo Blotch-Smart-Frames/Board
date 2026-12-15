@@ -1,0 +1,111 @@
+# The stack the suite runs against: Board's Firebase emulators, serving the e2e build of the web app
+# through the Hosting emulator exactly as production serves it, a stand-in for the Blotch push server
+# that door displays register with Board, and a stand-in for the metadata server the functions get
+# their credentials from.
+#
+# Every port is published on the IPv4 loopback only, and on a port of Board's own, so the stack can
+# run beside Blotch's e2e stack and a Board dev server. The project is named for the same reason:
+# left to the folder's name, it would share Blotch's, and stopping one stack would stop the other.
+
+name: board-e2e
+
+services:
+  # Answers as Blotch's live push server inside the network: the functions call a door display's
+  # widget hook URL there, unchanged from the one a real frame sends. The suite reads back what was
+  # called through the published port.
+  blotch-live:
+    build:
+      context: blotch-live
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      default:
+        aliases:
+          - live.blotch.app
+    ports:
+      - "127.0.0.1:9183:8080"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "require(''http'').get(''http://localhost:8080/__test/health'',(r)=>process.exit(r.statusCode===200?0:1)).on(''error'',()=>process.exit(1))"',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Answers as the metadata server a deployed function gets its service account's token from, which
+  # the Admin SDK asks before it enqueues a Cloud Task, even on the Tasks emulator. Not published:
+  # only the functions talk to it.
+  google-metadata:
+    build:
+      context: google-metadata
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      default:
+        aliases:
+          - metadata.google.internal
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'node -e "require(''http'').get({host:''localhost'',path:''/__test/health'',headers:{''Metadata-Flavor'':''Google''}},(r)=>process.exit(r.statusCode===200?0:1)).on(''error'',()=>process.exit(1))"',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  firebase-emulators:
+    build:
+      context: ../..
+      dockerfile: packages/e2e/Dockerfile
+    # The e2e build of the web app, served by the Hosting emulator. Mounted rather than copied, so a
+    # rebuild of the app shows on the next page load without rebuilding the image.
+    volumes:
+      - ../client/dist/board-e2e/browser:/app/packages/client/dist/board-e2e/browser:ro
+    ports:
+      - "127.0.0.1:4180:4180" # Emulator UI
+      - "127.0.0.1:5180:5180" # Hosting: the web app, /api and /mcp
+      - "127.0.0.1:5181:5181" # Functions
+      - "127.0.0.1:8180:8180" # Firestore
+      - "127.0.0.1:8186:8186" # Pub/Sub, which runs the scheduled functions
+      - "127.0.0.1:9180:9180" # Auth
+      - "127.0.0.1:9181:9181" # Storage
+      - "127.0.0.1:9182:9182" # Cloud Tasks
+    # The Functions emulator runs every function call that overlaps another in a Node process of its
+    # own, and keeps each process for as long as it runs, so its memory grows with how many tests
+    # have run at once. Past the limit the kernel kills the largest process, the Firestore
+    # emulator's JVM, which the healthcheck then reports.
+    deploy:
+      resources:
+        limits:
+          memory: 6G
+    environment:
+      # Written by the start script before the emulators start. See it for why.
+      - NODE_EXTRA_CA_CERTS=/app/blotch-live-ca.pem
+      # Each Node process grows a young-generation heap up to a cap sized for throughput, not for
+      # dozens of mostly idle workers. A small cap costs each worker a few more quick collections.
+      - NODE_OPTIONS=--max-semi-space-size=2
+      # The Firestore emulator's JVM otherwise sizes its heap from the memory limit above, and grows
+      # towards it, leaving the Functions emulator's workers too little. It holds only the suite's
+      # data, a fraction of this.
+      - JAVA_TOOL_OPTIONS=-Xmx1g
+    depends_on:
+      blotch-live:
+        condition: service_healthy
+      google-metadata:
+        condition: service_healthy
+    # Healthy only once the Functions emulator has loaded every function and the Hosting emulator
+    # serves the app, not merely once a port is open.
+    healthcheck:
+      test:
+        ["CMD", "node", "--experimental-strip-types", "/app/emulator-healthcheck/healthcheck.ts"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 20s

@@ -1,0 +1,108 @@
+name: E2E
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The types in the suite's own code, which nothing else in the workspace checks.
+  typecheck:
+    name: E2E Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck --workspace=@blotch/board-e2e
+
+  # The suite, in each browser it is written for, split into shards. Every shard of every browser
+  # runs at the same time, building the whole stack for itself and taking its share of the tests,
+  # so a run waits for the longest shard rather than for the whole suite. A shard that fails leaves
+  # the others running, so one run reports every failure rather than the first one only.
+  test:
+    name: E2E (${{ matrix.project }} ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    # The stack build and a share of the suite, with room above the slowest shard for a slow
+    # runner.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [chromium, firefox]
+        shard: ["1/3", "2/3", "3/3"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run E2E tests
+        uses: ./.github/actions/run-e2e-tests
+        with:
+          project: ${{ matrix.project }}
+          shard: ${{ matrix.shard }}
+
+      - name: Upload stack logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: stack-logs-${{ matrix.project }}-${{ strategy.job-index }}
+          path: packages/e2e/stack-logs.txt
+          retention-days: 7
+
+      # The shard's part of the report, for the report job below to merge. Kept only as long as
+      # that job needs to run; the merged report is what stays.
+      - name: Upload shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-blob-${{ matrix.project }}-${{ strategy.job-index }}
+          path: packages/e2e/blob-report/
+          retention-days: 1
+
+  # Merges the shards' reports into the one report a failure is read from. Runs whenever the shards
+  # did, passed or not, since the report is what a failed shard is read from. It is kept as an
+  # artifact of the run, not published: the repository's GitHub Pages site serves its docs.
+  report:
+    name: E2E Report
+    needs: [test]
+    if: ${{ !cancelled() && needs.test.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Merge E2E reports
+        id: merge
+        uses: ./.github/actions/merge-e2e-reports
+
+      - name: Upload report
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: ${{ steps.merge.outputs.report }}/
+          retention-days: 30
