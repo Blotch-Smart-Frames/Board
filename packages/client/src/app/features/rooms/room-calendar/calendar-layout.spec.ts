@@ -1,5 +1,5 @@
 import type { Booking, BookingStatus } from '../../../shared/types/board';
-import { layoutSpans, spanProblem, type CalendarSpan } from './calendar-layout';
+import { freeTimeAround, layoutSpans, spanProblem, type CalendarSpan } from './calendar-layout';
 
 const ZONE = 'Europe/London';
 /** Monday 12 to Sunday 18 October 2026, on summer time (UTC+1). */
@@ -95,6 +95,33 @@ describe('layoutSpans', () => {
       { id: 'long', column: 2, top: 780, bottom: 900, lane: 0, lanes: 2 },
       { id: 'short', column: 2, top: 780, bottom: 810, lane: 1, lanes: 2 },
     ]);
+  });
+});
+
+describe('freeTimeAround', () => {
+  const day = { start: at(13, 0), end: at(14, 0) };
+  const taken = [
+    { start: at(13, 9), end: at(13, 10) },
+    { start: at(13, 12), end: at(13, 13) },
+    { start: at(13, 15), end: at(13, 16) },
+  ];
+
+  it('runs from the end of the meeting before to the start of the one after', () => {
+    expect(freeTimeAround(at(13, 11), taken, day)).toEqual({ start: at(13, 10), end: at(13, 12) });
+    // Back to back: a meeting's end is free, its start isn't.
+    expect(freeTimeAround(at(13, 10), taken, day)).toEqual({ start: at(13, 10), end: at(13, 12) });
+    expect(freeTimeAround(at(13, 12), taken, day)).toBeNull();
+  });
+
+  it('runs to the ends of the time it has, with nothing booked there', () => {
+    expect(freeTimeAround(at(13, 8), taken, day)).toEqual({ start: at(13, 0), end: at(13, 9) });
+    expect(freeTimeAround(at(13, 20), taken, day)).toEqual({ start: at(13, 16), end: at(14, 0) });
+    expect(freeTimeAround(at(13, 20), [], day)).toEqual(day);
+  });
+
+  it('has nothing for a time outside it', () => {
+    expect(freeTimeAround(at(12, 23), taken, day)).toBeNull();
+    expect(freeTimeAround(at(14, 0), taken, day)).toBeNull();
   });
 });
 

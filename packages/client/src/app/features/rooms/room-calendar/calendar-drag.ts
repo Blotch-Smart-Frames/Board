@@ -1,13 +1,22 @@
 import { computed, signal } from '@angular/core';
-import { dayKeyAt, type Booking } from '../../../shared/types/board';
+import {
+  MAX_BOOKING_MINUTES,
+  addDays,
+  dayKeyAt,
+  dayKeyBounds,
+  type Booking,
+} from '../../../shared/types/board';
 import { DAY_MINUTES, daysBetween, instantAt, minutesIntoDay } from '../data/room-time';
-import { SNAP_MINUTES } from './calendar-layout';
+import { SNAP_MINUTES, freeTimeAround, type TimeSpan } from './calendar-layout';
 
 /** Where a pointer is on the calendar: which day's column, and how many minutes into that day. */
 export type GridPoint = { column: number; minutes: number };
 
 /** What a drag does: move a booking, pull one of its edges, or pick a slot for a new one. */
 export type DragKind = 'move' | 'resize-start' | 'resize-end' | 'create';
+
+/** The parts of a pointer event a drag follows, so a scroll can move it on without one. */
+export type PointerAt = Pick<PointerEvent, 'pointerId' | 'clientX' | 'clientY'>;
 
 type Pointer = { x: number; y: number; point: GridPoint };
 
@@ -19,7 +28,7 @@ type DragState = {
   at: Pointer;
   /** The booking dragged, with its times when the drag began; none for a new slot. */
   booking: Booking | null;
-  origin: { start: number; end: number };
+  origin: TimeSpan;
   /** The column the grabbed piece of the booking is in, for its edges. */
   column: number;
 };
@@ -45,6 +54,10 @@ type DragHooks = {
   /** The first day on show, as `YYYY-MM-DD`: column 0. */
   readonly firstDay: () => string;
   readonly timeZone: () => string;
+  /** Epoch milliseconds now: nothing before it can be booked. */
+  readonly now: () => number;
+  /** The bookings on show, at the times they're shown: a new one can't overlap them. */
+  readonly taken: () => readonly TimeSpan[];
 };
 
 /**
@@ -59,6 +72,9 @@ export class CalendarDrag {
 
   constructor(private readonly hooks: DragHooks) {}
 
+  /** Whether a press is down, dragging or not. */
+  readonly active = computed(() => this.state() !== null);
+
   /** Whether the pointer has gone far enough to be dragging rather than clicking. */
   readonly moved = computed(() => {
     const state = this.state();
@@ -69,16 +85,26 @@ export class CalendarDrag {
     );
   });
 
+  /** What's being dragged, once the press has become a drag. */
+  readonly dragging = computed<DragKind | null>(() => (this.moved() ? this.state()!.kind : null));
+
+  /** The slot a press on an empty part of the calendar will book, until it becomes a drag. */
+  readonly pressed = computed<TimeSpan | null>(() => {
+    const state = this.state();
+    return state?.kind === 'create' && !this.moved() ? this.slotAt(state.down.point) : null;
+  });
+
   /** The times a drag would give, while it's going. */
   readonly preview = computed<DragPreview | null>(() => {
     const state = this.state();
     if (!state || !this.moved()) return null;
-    return { booking: state.booking, ...this.spanFor(state, state.at.point) };
+    const span = this.spanFor(state, state.at.point);
+    return span && { booking: state.booking, ...span };
   });
 
   begin(
     kind: DragKind,
-    event: PointerEvent,
+    event: PointerAt,
     point: GridPoint,
     target: { booking: Booking; column: number } | { column: number },
   ): void {
@@ -97,21 +123,21 @@ export class CalendarDrag {
     });
   }
 
-  move(event: PointerEvent, point: GridPoint): void {
+  move(event: PointerAt, point: GridPoint): void {
     const state = this.state();
     if (state?.pointerId !== event.pointerId) return;
     this.state.set({ ...state, at: { x: event.clientX, y: event.clientY, point } });
   }
 
   /** Ends the drag and says what it did: a new time for a booking, or a slot picked. */
-  end(event: PointerEvent): DragResult | null {
+  end(event: PointerAt): DragResult | null {
     const state = this.state();
     if (!state || state.pointerId !== event.pointerId) return null;
     const preview = this.preview();
     this.cancel();
     if (!state.booking) {
-      const span = preview ?? this.clickedSlot(state.column, state.down.point.minutes);
-      return { kind: 'pick', start: span.start, end: span.end };
+      const span = preview ?? this.slotAt(state.down.point);
+      return span && { kind: 'pick', start: span.start, end: span.end };
     }
     return preview
       ? { kind: 'change', booking: state.booking, start: preview.start, end: preview.end }
@@ -122,17 +148,44 @@ export class CalendarDrag {
     this.state.set(null);
   }
 
-  private spanFor(state: DragState, point: GridPoint): { start: number; end: number } {
+  /**
+   * What a click at `point` books: the half hour from the quarter hour
+   * clicked, cut short by the next booking or midnight, and from now when it's
+   * under way. Null where nothing can be booked: in the past, or on a booking.
+   */
+  slotAt(point: GridPoint): TimeSpan | null {
+    const start = floorSnap(point.minutes);
+    const slot = this.slot(
+      point.column,
+      start,
+      Math.min(start + CLICKED_SLOT_MINUTES, DAY_MINUTES),
+    );
+    // A quarter hour that's over books nothing, though the half hour from it runs on past now.
+    if (slot.start + SNAP_MINUTES * MINUTE <= this.nextMinute()) return null;
+    return this.fit(slot, this.freeAt(point));
+  }
+
+  private spanFor(state: DragState, point: GridPoint): TimeSpan | null {
     const at = (column: number, minutes: number) =>
       instantAt(this.hooks.firstDay(), column * DAY_MINUTES + minutes, this.hooks.timeZone());
     const { origin } = state;
     switch (state.kind) {
       case 'create': {
-        // Up or down the column it began in, whichever way the pointer goes.
+        // Up or down the column it began in, whichever way the pointer goes,
+        // stopping at the bookings either side and at now.
         const from = Math.min(state.down.point.minutes, point.minutes);
         const to = Math.max(state.down.point.minutes, point.minutes);
         const start = floorSnap(from);
-        return this.slot(state.column, start, Math.max(ceilSnap(to), start + MIN_MINUTES));
+        const span = this.slot(state.column, start, Math.max(ceilSnap(to), start + MIN_MINUTES));
+        // Dragged wholly into the past, it keeps the slot pressed.
+        const fitted =
+          this.fit(span, this.freeAt(state.down.point)) ?? this.slotAt(state.down.point);
+        return (
+          fitted && {
+            start: fitted.start,
+            end: Math.min(fitted.end, fitted.start + MAX_BOOKING_MINUTES * MINUTE),
+          }
+        );
       }
       case 'move': {
         // The start lands on a quarter hour, even for a booking made at 10:07.
@@ -157,10 +210,39 @@ export class CalendarDrag {
     }
   }
 
-  /** The half hour from the quarter hour clicked, cut short at midnight. */
-  private clickedSlot(column: number, minutes: number): { start: number; end: number } {
-    const start = floorSnap(minutes);
-    return this.slot(column, start, Math.min(start + CLICKED_SLOT_MINUTES, DAY_MINUTES));
+  /**
+   * The free time around `point` on its day, from now at the earliest. A
+   * point in the past stands for now, so a click on the quarter hour under way
+   * books the rest of it.
+   */
+  private freeAt(point: GridPoint): TimeSpan | null {
+    const zone = this.hooks.timeZone();
+    const first = this.hooks.firstDay();
+    const now = this.nextMinute();
+    const pointed = instantAt(first, point.column * DAY_MINUTES + Math.floor(point.minutes), zone);
+    const day = dayKeyBounds(addDays(first, point.column), zone);
+    return freeTimeAround(Math.max(pointed, now), this.hooks.taken(), {
+      start: Math.max(day.start, now),
+      end: day.end,
+    });
+  }
+
+  /** Now, or the next whole minute once the clock has gone past one: the earliest a booking can start. */
+  private nextMinute(): number {
+    return Math.ceil(this.hooks.now() / MINUTE) * MINUTE;
+  }
+
+  /**
+   * The whole minutes of `span` inside `free`, or null when there are none.
+   * The booking form holds times to the minute, and a booking made at a
+   * room's door starts and ends on the second it was made: a slot starting
+   * when one of those ends would be booked from the minute before, and clash.
+   */
+  private fit(span: TimeSpan, free: TimeSpan | null): TimeSpan | null {
+    if (!free) return null;
+    const start = Math.ceil(Math.max(span.start, free.start) / MINUTE) * MINUTE;
+    const end = Math.floor(Math.min(span.end, free.end) / MINUTE) * MINUTE;
+    return end > start ? { start, end } : null;
   }
 
   /**
@@ -169,7 +251,7 @@ export class CalendarDrag {
    * hour after it, so a slot that would come out empty or backwards keeps the
    * length picked from its start instead.
    */
-  private slot(column: number, from: number, to: number): { start: number; end: number } {
+  private slot(column: number, from: number, to: number): TimeSpan {
     const first = this.hooks.firstDay();
     const zone = this.hooks.timeZone();
     const start = instantAt(first, column * DAY_MINUTES + from, zone);

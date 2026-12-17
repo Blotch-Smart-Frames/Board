@@ -50,6 +50,45 @@ export function inputTime(instant: number, timeZone: string): string {
 }
 
 /**
+ * Today in the office, as its column on a room's calendar is named: "Tuesday, October 13".
+ */
+export function todayLabel(timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  }).format(Date.now());
+}
+
+/**
+ * Minutes from the office's midnight to `instant`, today. An hour on a room's calendar is 48px
+ * tall, so a minute is 0.8px down its column.
+ */
+export function minutesIntoToday(instant: number, timeZone: string): number {
+  const [hours, minutes] = inputTime(instant, timeZone).split(":").map(Number) as [number, number];
+  return hours * 60 + minutes;
+}
+
+/**
+ * Opens a room's page, and waits for the status under its name. It comes in with the office's
+ * bookings, which can be after the calendar shows, and pushes the calendar down: a pointer put on
+ * the calendar before then would press a time other than the one it pointed at. Every room the
+ * calendar tests open is free when they do.
+ */
+export async function openRoom(page: Page, officeId: string, roomId: string): Promise<void> {
+  await page.goto(`/rooms/${officeId}/${roomId}`);
+  await expect(page.getByText(/Free (until |for the rest of today)/)).toBeVisible();
+}
+
+/**
+ * A booking's block on a room's calendar, found by its title.
+ */
+export function calendarBlock(page: Page, title: string): Locator {
+  return page.getByRole("button", { name: new RegExp(`^${title}, `) });
+}
+
+/**
  * The next quarter hour at least `minutes` from now, as booking times are usually picked.
  */
 export function quarterHourFromNow(minutes: number): number {

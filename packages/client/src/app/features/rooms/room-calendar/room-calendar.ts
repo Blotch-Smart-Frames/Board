@@ -1,5 +1,7 @@
 import {
   Component,
+  DOCUMENT,
+  DestroyRef,
   ElementRef,
   LOCALE_ID,
   afterNextRender,
@@ -10,14 +12,23 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import { lucidePlus } from '@ng-icons/lucide';
 import { toast } from '@spartan-ng/brain/sonner';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import { dayKeyBounds, type Booking } from '../../../shared/types/board';
 import { bookingAccess } from '../data/booking-access';
 import { OfficeStore } from '../data/office.store';
-import { DAY_MINUTES, dayHeading, formatDay, hourLabels, minutesIntoDay } from '../data/room-time';
-import { CalendarDrag, type DragKind, type GridPoint } from './calendar-drag';
+import {
+  DAY_MINUTES,
+  dayHeading,
+  formatDay,
+  formatDuration,
+  hourLabels,
+  minutesIntoDay,
+} from '../data/room-time';
+import { CalendarDrag, type DragKind, type GridPoint, type PointerAt } from './calendar-drag';
 import {
   HOUR_PX,
   PX_PER_MINUTE,
@@ -25,10 +36,11 @@ import {
   spanProblem,
   type CalendarSegment,
   type CalendarSpan,
+  type TimeSpan,
 } from './calendar-layout';
 
 /** A time picked on the calendar for a new booking, in epoch milliseconds. */
-export type PickedSlot = { start: number; end: number };
+export type PickedSlot = TimeSpan;
 
 /**
  * A change sent to the server, shown in place of the booking's stored times
@@ -48,6 +60,8 @@ type Ghost = {
   key: string;
   title: string;
   time: string;
+  /** How long it would last, when a drag is changing that. */
+  duration: string | null;
   tone: string;
   top: number;
   height: number;
@@ -68,6 +82,8 @@ type Block = {
   canMove: boolean;
   canResizeStart: boolean;
   canResizeEnd: boolean;
+  /** It's being dragged, so what's drawn here is where it was. */
+  dragged: boolean;
 };
 
 /** Meetings shorter than this show their title and time on one line. */
@@ -75,6 +91,10 @@ const COMPACT_MINUTES = 45;
 /** Where the calendar opens on a day that isn't today: the start of the working day. */
 const MORNING_MINUTES = 8 * 60;
 const MINUTE = 60_000;
+/** How near the top or bottom of the calendar a drag scrolls it, in pixels. */
+const EDGE_PX = 40;
+/** The most a drag at an edge scrolls the calendar each frame, in pixels. */
+const MAX_SCROLL_PX = 8;
 
 const TONES = {
   own: 'bg-primary text-primary-foreground hover:bg-primary/90',
@@ -89,13 +109,15 @@ const TONES = {
 
 /**
  * A room's bookings on a time grid, a week or a day at a time, like Google
- * Calendar. Click or drag on an empty slot to book it; drag a booking to move
- * it, or its top or bottom edge to change when it starts or ends; click one to
- * open it. Times are on the office's wall clock.
+ * Calendar. A mouse over an empty slot shows what a click there books; click
+ * or drag on one to book it. Drag a booking to move it, or its top or bottom
+ * edge to change when it starts or ends; click one to open it. A drag near the
+ * top or bottom scrolls the calendar. Times are on the office's wall clock.
  */
 @Component({
   selector: 'app-room-calendar',
-  imports: [HlmSpinner],
+  imports: [HlmSpinner, NgIcon],
+  providers: [provideIcons({ lucidePlus })],
   host: { class: 'block', '(document:keydown.escape)': 'cancelDrag()' },
   template: `
     <div
@@ -104,8 +126,10 @@ const TONES = {
       role="region"
       tabindex="0"
       [attr.aria-label]="label()"
+      (scroll)="onScroll()"
     >
       <div
+        #header
         class="bg-card sticky top-0 z-30 grid border-b"
         [style.grid-template-columns]="columnsTemplate()"
       >
@@ -131,11 +155,13 @@ const TONES = {
 
       <div
         class="relative grid select-none"
+        [class]="dragCursor()"
         [style.grid-template-columns]="columnsTemplate()"
         [style.height.px]="dayHeight"
         (pointermove)="onPointerMove($event)"
         (pointerup)="onPointerUp($event)"
         (pointercancel)="cancelDrag()"
+        (pointerleave)="onPointerLeave()"
         (click)="onGridClick()"
       >
         <div class="relative" aria-hidden="true">
@@ -174,6 +200,7 @@ const TONES = {
             class="relative border-l"
             role="group"
             style="grid-row: 1"
+            [class.cursor-pointer]="slotGhost()?.column === column"
             [style.grid-column]="column + 2"
             [attr.aria-label]="day.label"
             (pointerdown)="onSlotPointerDown($event, column)"
@@ -187,7 +214,7 @@ const TONES = {
             @for (block of blocksByColumn()[column]; track block.key) {
               <button
                 type="button"
-                class="focus-visible:ring-ring absolute flex overflow-hidden rounded-md px-1.5 text-left text-xs leading-tight outline-none focus-visible:ring-2"
+                class="group focus-visible:ring-ring absolute flex overflow-hidden rounded-md px-1.5 text-left text-xs leading-tight outline-none focus-visible:ring-2"
                 [class]="block.tone"
                 [class.flex-col]="!block.compact"
                 [class.gap-1]="block.compact"
@@ -205,19 +232,29 @@ const TONES = {
               >
                 @if (block.canResizeStart) {
                   <span
-                    class="absolute inset-x-0 top-0 h-2 cursor-ns-resize"
+                    class="absolute inset-x-0 top-0 flex h-2 cursor-ns-resize justify-center pt-0.5"
                     data-edge="start"
                     (pointerdown)="onBookingPointerDown($event, block, 'resize-start')"
-                  ></span>
+                  >
+                    <span
+                      class="h-0.5 w-5 rounded-full bg-current opacity-0 transition-opacity duration-150 ease-out"
+                      [class.group-hover:opacity-60]="!block.dragged"
+                    ></span>
+                  </span>
                 }
                 <span class="truncate font-medium">{{ block.title }}</span>
                 <span class="truncate opacity-85">{{ block.time }}</span>
                 @if (block.canResizeEnd) {
                   <span
-                    class="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
+                    class="absolute inset-x-0 bottom-0 flex h-2 cursor-ns-resize items-end justify-center pb-0.5"
                     data-edge="end"
                     (pointerdown)="onBookingPointerDown($event, block, 'resize-end')"
-                  ></span>
+                  >
+                    <span
+                      class="h-0.5 w-5 rounded-full bg-current opacity-0 transition-opacity duration-150 ease-out"
+                      [class.group-hover:opacity-60]="!block.dragged"
+                    ></span>
+                  </span>
                 }
               </button>
             }
@@ -231,16 +268,46 @@ const TONES = {
               >
                 <span class="truncate font-medium">{{ ghost.title }}</span>
                 <span class="truncate">{{ ghost.time }}</span>
+                @if (ghost.duration) {
+                  <span class="truncate opacity-85">{{ ghost.duration }}</span>
+                }
               </div>
+            }
+            <!-- What a click here books, under a mouse or a press that hasn't become a drag. -->
+            @if (slotGhost(); as ghost) {
+              @if (ghost.column === column) {
+                <div
+                  class="text-primary pointer-events-none absolute inset-x-1 z-20 flex items-center gap-1 overflow-hidden rounded-md border border-dashed px-1.5 text-[11px] leading-none font-medium transition-[opacity,scale,background-color,border-color] duration-100 ease-out starting:opacity-0"
+                  [class]="
+                    ghost.pressed
+                      ? 'border-primary bg-primary/15 motion-safe:scale-[0.98]'
+                      : 'border-primary/60 bg-primary/5'
+                  "
+                  [style.top.px]="ghost.top"
+                  [style.height.px]="ghost.height"
+                  aria-hidden="true"
+                  data-slot-ghost
+                >
+                  <ng-icon name="lucidePlus" class="shrink-0" />
+                  <span class="truncate">{{ ghost.from }}</span>
+                </div>
+              }
             }
             @if (newSlot(); as slot) {
               @if (slot.column === column) {
                 <div
-                  class="bg-primary/20 border-primary text-foreground pointer-events-none absolute inset-x-1 z-20 rounded-md border-2 border-dashed px-1.5 py-0.5 text-xs font-medium"
+                  class="bg-primary/20 border-primary text-foreground pointer-events-none absolute inset-x-0.5 z-20 flex overflow-hidden rounded-md border-2 border-dashed px-1 text-xs leading-tight"
+                  [class]="slot.compact ? 'items-center' : 'flex-col py-0.5'"
                   [style.top.px]="slot.top"
                   [style.height.px]="slot.height"
+                  data-new-slot
                 >
-                  {{ slot.time }}
+                  @if (slot.compact) {
+                    <span class="truncate">{{ slot.time }} · {{ slot.duration }}</span>
+                  } @else {
+                    <span class="truncate">{{ slot.time }}</span>
+                    <span class="truncate opacity-75">{{ slot.duration }}</span>
+                  }
                 </div>
               }
             }
@@ -268,6 +335,7 @@ const TONES = {
 export class RoomCalendar {
   private readonly store = inject(OfficeStore);
   private readonly locale = inject(LOCALE_ID);
+  private readonly document = inject(DOCUMENT);
 
   /** The days on show, as `YYYY-MM-DD`: a week, or one day on a phone. */
   readonly days = input.required<readonly string[]>();
@@ -283,6 +351,7 @@ export class RoomCalendar {
   readonly bookingOpened = output<Booking>();
 
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
+  private readonly header = viewChild.required<ElementRef<HTMLElement>>('header');
   private readonly grid = viewChild.required<ElementRef<HTMLElement>>('grid');
 
   protected readonly hourPx = HOUR_PX;
@@ -293,7 +362,20 @@ export class RoomCalendar {
   protected readonly drag = new CalendarDrag({
     firstDay: () => this.days()[0]!,
     timeZone: () => this.store.timeZone(),
+    now: () => this.store.now(),
+    taken: () => this.spans(),
   });
+  /**
+   * Where a mouse is over the grid, for the slot a click there would book, and
+   * whether it's over a slot at all, not a booking or the hours; null while a
+   * press is down, or for a touch.
+   */
+  private readonly hover = signal<{ point: GridPoint; overSlot: boolean } | null>(null);
+  /** The pointer last seen, to follow when the calendar scrolls under it. */
+  private pointer: PointerAt | null = null;
+  /** How far each frame a drag at the top or bottom edge scrolls the calendar. */
+  private scrollSpeed = 0;
+  private scrollFrame: number | null = null;
   private readonly pending = signal<ReadonlyMap<string, Pending>>(new Map());
   /** Set when a booking was dragged, so the click that ends the drag doesn't open it too. */
   private dragged = false;
@@ -303,6 +385,8 @@ export class RoomCalendar {
    * that click for one outside it, and close, if it opened any sooner.
    */
   private picked: PickedSlot | null = null;
+
+  private readonly stopScrollOnDestroy = inject(DestroyRef).onDestroy(() => this.stopAutoScroll());
 
   // Open on the current time when today is on show, otherwise on the morning.
   private readonly openOnNow = afterNextRender(() => {
@@ -409,6 +493,7 @@ export class RoomCalendar {
         canMove,
         canResizeStart: canMove && segment.startsHere,
         canResizeEnd: access.canEdit && !held && segment.endsHere,
+        dragged: booking.id === dragged,
       });
     }
     return columns;
@@ -428,6 +513,8 @@ export class RoomCalendar {
         key: `${booking.id}:${segment.column}`,
         title: booking.title || 'Untitled meeting',
         time: `${time(preview.start)} – ${time(preview.end)}`,
+        duration:
+          this.drag.dragging() === 'move' ? null : formatDuration(preview.start, preview.end),
         tone: invalid ? TONES.invalid : TONES.dragging,
         top: segment.top * PX_PER_MINUTE + 1,
         height: Math.max((segment.bottom - segment.top) * PX_PER_MINUTE - 2, 18),
@@ -439,26 +526,35 @@ export class RoomCalendar {
   /** The slot being dragged out for a new booking. */
   protected readonly newSlot = computed(() => {
     const preview = this.drag.preview();
-    if (!preview || preview.booking) return null;
-    const zone = this.store.timeZone();
-    const days = this.days();
-    const column = days.findIndex((day) => dayKeyBounds(day, zone).end > preview.start);
-    const top = minutesIntoDay(days[column]!, preview.start, zone);
-    const bottom = minutesIntoDay(days[column]!, preview.end, zone);
-    const time = this.store.formatTime();
-    return {
-      column,
-      top: top * PX_PER_MINUTE,
-      height: (bottom - top) * PX_PER_MINUTE,
-      time: `${time(preview.start)} – ${time(preview.end)}`,
-    };
+    return preview && !preview.booking ? this.place(preview) : null;
+  });
+
+  /** What a click books, shown under a mouse, and pressed in while a press on it is down. */
+  protected readonly slotGhost = computed(() => {
+    const pressed = this.drag.pressed();
+    const hover = this.hover();
+    const slot = pressed ?? (hover?.overSlot ? this.drag.slotAt(hover.point) : null);
+    return slot && { ...this.place(slot), pressed: pressed !== null };
+  });
+
+  /** The cursor all over the calendar while something is dragged, whatever it's over. */
+  protected readonly dragCursor = computed(() => {
+    const kind = this.drag.dragging();
+    if (!kind) return '';
+    return kind === 'move'
+      ? 'cursor-grabbing **:cursor-grabbing'
+      : 'cursor-ns-resize **:cursor-ns-resize';
   });
 
   protected onSlotPointerDown(event: PointerEvent, column: number): void {
     this.picked = null;
     if (event.button !== 0) return;
+    const point = this.locate(event);
+    // Nothing to book in the past.
+    if (!this.drag.slotAt(point)) return;
     this.dragged = false;
-    this.drag.begin('create', event, this.locate(event), { column });
+    this.press(event);
+    this.drag.begin('create', event, point, { column });
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
   }
 
@@ -470,6 +566,7 @@ export class RoomCalendar {
     this.dragged = false;
     const allowed = kind === 'resize-end' ? block.canResizeEnd : block.canMove;
     if (!allowed) return;
+    this.press(event);
     this.drag.begin(kind, event, this.locate(event), {
       booking: block.segment.booking,
       column: block.segment.column,
@@ -478,10 +575,37 @@ export class RoomCalendar {
   }
 
   protected onPointerMove(event: PointerEvent): void {
+    this.pointer = event;
     this.drag.move(event, this.locate(event));
+    if (this.drag.active()) {
+      this.followEdges(event.clientY);
+      return;
+    }
+    // A touch has no hover.
+    this.hover.set(
+      event.pointerType === 'touch'
+        ? null
+        : { point: this.locate(event), overSlot: this.overSlot(event.target) },
+    );
+  }
+
+  protected onPointerLeave(): void {
+    this.hover.set(null);
+  }
+
+  /** The calendar moved under a pointer that didn't: a drag or a hover follows the grid. */
+  protected onScroll(): void {
+    const pointer = this.pointer;
+    if (!pointer) return;
+    this.drag.move(pointer, this.locate(pointer));
+    if (!this.hover()) return;
+    // A booking may have scrolled in under it, or on by.
+    const under = this.document.elementFromPoint(pointer.clientX, pointer.clientY);
+    this.hover.set({ point: this.locate(pointer), overSlot: this.overSlot(under) });
   }
 
   protected onPointerUp(event: PointerEvent): void {
+    this.stopAutoScroll();
     const result = this.drag.end(event);
     if (!result) return;
     if (result.kind === 'pick') {
@@ -495,7 +619,7 @@ export class RoomCalendar {
   protected onGridClick(): void {
     const picked = this.picked;
     this.picked = null;
-    if (picked) this.pick(picked);
+    if (picked) this.slotPicked.emit(picked);
   }
 
   protected onBookingClick(booking: Booking): void {
@@ -509,17 +633,78 @@ export class RoomCalendar {
   protected cancelDrag(): void {
     // Escape mid-drag: the pointer still comes up on the booking, which mustn't open.
     if (this.drag.moved()) this.dragged = true;
+    this.stopAutoScroll();
     this.drag.cancel();
   }
 
-  /** A slot in the past can't be booked; one under way is booked from now. */
-  private pick(slot: PickedSlot): void {
-    const now = this.store.now();
-    if (slot.end <= now) return;
-    this.slotPicked.emit({
-      start: Math.max(slot.start, Math.ceil(now / MINUTE) * MINUTE),
-      end: slot.end,
-    });
+  /**
+   * Whether a pointer over `target` is where a click picks a slot: over a day,
+   * not the hours down the side, and not over a booking, which a click opens.
+   * A short booking is drawn taller than its time, so the time under the
+   * bottom of it can be free.
+   */
+  private overSlot(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element && !!target.closest('[role="group"]') && !target.closest('button')
+    );
+  }
+
+  /** A press begins a drag: the hover gives way to it. */
+  private press(event: PointerEvent): void {
+    this.pointer = event;
+    this.hover.set(null);
+  }
+
+  /** Where a slot sits on the calendar, and what it says. */
+  private place(slot: TimeSpan) {
+    const zone = this.store.timeZone();
+    const days = this.days();
+    const column = days.findIndex((day) => dayKeyBounds(day, zone).end > slot.start);
+    const top = minutesIntoDay(days[column]!, slot.start, zone);
+    const bottom = minutesIntoDay(days[column]!, slot.end, zone);
+    const time = this.store.formatTime();
+    return {
+      column,
+      top: top * PX_PER_MINUTE,
+      height: (bottom - top) * PX_PER_MINUTE,
+      from: time(slot.start),
+      time: `${time(slot.start)} – ${time(slot.end)}`,
+      duration: formatDuration(slot.start, slot.end),
+      compact: slot.end - slot.start < COMPACT_MINUTES * MINUTE,
+    };
+  }
+
+  /** Scrolls the calendar while a drag is near its top or bottom, faster the nearer the edge. */
+  private followEdges(clientY: number): void {
+    const top = Math.max(this.header().nativeElement.getBoundingClientRect().bottom, 0);
+    const bottom = Math.min(
+      this.scroller().nativeElement.getBoundingClientRect().bottom,
+      window.innerHeight,
+    );
+    const speed = (into: number) => Math.ceil(Math.min(into / EDGE_PX, 1) * MAX_SCROLL_PX);
+    this.scrollSpeed =
+      clientY < top + EDGE_PX
+        ? -speed(top + EDGE_PX - clientY)
+        : clientY > bottom - EDGE_PX
+          ? speed(clientY - bottom + EDGE_PX)
+          : 0;
+    if (this.scrollSpeed !== 0 && this.scrollFrame === null) {
+      this.scrollFrame = requestAnimationFrame(() => this.scrollStep());
+    }
+  }
+
+  private scrollStep(): void {
+    this.scrollFrame = null;
+    if (this.scrollSpeed === 0) return;
+    this.scroller().nativeElement.scrollTop += this.scrollSpeed;
+    this.onScroll();
+    this.scrollFrame = requestAnimationFrame(() => this.scrollStep());
+  }
+
+  private stopAutoScroll(): void {
+    this.scrollSpeed = 0;
+    if (this.scrollFrame !== null) cancelAnimationFrame(this.scrollFrame);
+    this.scrollFrame = null;
   }
 
   private async change(booking: Booking, target: { start: number; end: number }): Promise<void> {
@@ -561,7 +746,7 @@ export class RoomCalendar {
   }
 
   /** Which column, and how far into its day, a pointer is over. */
-  private locate(event: PointerEvent): GridPoint {
+  private locate(event: PointerAt): GridPoint {
     const rect = this.grid().nativeElement.getBoundingClientRect();
     const count = this.days().length;
     const width = rect.width / count;

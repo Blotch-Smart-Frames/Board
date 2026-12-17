@@ -14,15 +14,19 @@ import { bookRoom, type RoomRef, seedOffice } from "../emulator/seed-office";
 import { expect, test } from "../fixtures/test-fixtures";
 import { getDialog } from "../fixtures/util";
 import {
+  calendarBlock,
   clockTime,
   holdUntil,
   inputTime,
   midMorningTimeZone,
   millis,
+  minutesIntoToday,
   MINUTE,
   officeBookings,
   onlyBooking,
+  openRoom,
   quarterHourFromNow,
+  todayLabel,
 } from "./rooms-helpers";
 
 /**
@@ -31,13 +35,6 @@ import {
 async function showList(page: Page) {
   await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "List" }).click();
   return page.getByRole("list", { name: "Bookings" });
-}
-
-/**
- * A booking's block on the room's calendar, found by its title.
- */
-function calendarBlock(page: Page, title: string) {
-  return page.getByRole("button", { name: new RegExp(`^${title}, `) });
 }
 
 test.describe("Bookings", () => {
@@ -125,21 +122,15 @@ test.describe("Bookings", () => {
     const timeZone = midMorningTimeZone();
     const office = await seedOffice(request, testUser.uid, { timeZone });
     const { roomId } = office.rooms[0]!;
-    await page.goto(`/rooms/${office.officeId}/${roomId}`);
+    await openRoom(page, office.officeId, roomId);
 
-    // Today's column, clicked inside the quarter hour two hours from now. An hour on the calendar
-    // is 48px tall, so a minute is 0.8px from the column's midnight.
+    // Today's column, clicked inside the quarter hour two hours from now.
     const start = quarterHourFromNow(120);
-    const [hours, minutes] = inputTime(start, timeZone).split(":").map(Number) as [number, number];
-    const today = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      weekday: "long",
-      month: "long",
-      day: "numeric",
-    }).format(Date.now());
-    const column = page.getByRole("group", { name: today });
+    const column = page.getByRole("group", { name: todayLabel(timeZone) });
     const { width } = (await column.boundingBox())!;
-    await column.click({ position: { x: width / 2, y: (hours * 60 + minutes + 7) * 0.8 } });
+    await column.click({
+      position: { x: width / 2, y: minutesIntoToday(start + 7 * MINUTE, timeZone) * 0.8 },
+    });
 
     // The click that picked the slot doesn't count as one outside the form, so the form stays open.
     const dialog = getDialog(page);
