@@ -490,7 +490,7 @@ export class RoomCalendar {
     const time = this.store.formatTime();
     const viewer = {
       userId: this.store.currentUserId(),
-      canManage: this.store.canManage(),
+      canManageBookings: this.store.canManageBookings(),
       now: this.store.now(),
     };
     // The booking being dragged keeps its place, as an outline, and keeps the
@@ -576,8 +576,12 @@ export class RoomCalendar {
     return preview && !preview.booking ? this.place(preview) : null;
   });
 
-  /** What a click books, shown under a mouse, and pressed in while a press on it is down. */
+  /**
+   * What a click books, shown under a mouse, and pressed in while a press on
+   * it is down. Nothing for a role that can't book.
+   */
   protected readonly slotGhost = computed(() => {
+    if (!this.store.canBook()) return null;
     const pressed = this.drag.pressed();
     const hover = this.hover();
     const slot = pressed ?? (hover?.overSlot ? this.drag.slotAt(hover.point) : null);
@@ -596,7 +600,7 @@ export class RoomCalendar {
   protected onSlotPointerDown(event: PointerEvent, column: number): void {
     this.picked = null;
     this.stopClickWait();
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !this.store.canBook()) return;
     const point = this.locate(event);
     // Nothing to book in the past.
     if (!this.drag.slotAt(point)) return;

@@ -35,8 +35,8 @@ function newFacilityId(): string {
 /**
  * The office's own facilities, beyond the built-in ones: adding, renaming
  * and removing them, saved together as the changes made since it opened, so
- * a facility someone else adds meanwhile isn't lost. For admins and room
- * managers. Opened with `open()`; runs the parent's `saveHandler`, closing on
+ * a facility someone else adds meanwhile isn't lost. For roles that manage
+ * rooms. Opened with `open()`; runs the parent's `saveHandler`, closing on
  * success and showing an error on failure.
  */
 @Component({

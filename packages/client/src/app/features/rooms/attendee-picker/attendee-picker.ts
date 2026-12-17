@@ -2,6 +2,7 @@ import { Component, computed, input, model, signal } from '@angular/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideX } from '@ng-icons/lucide';
 import { BrnComboboxChipRemove } from '@spartan-ng/brain/combobox';
+import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmComboboxImports } from '@spartan-ng/helm/combobox';
 import { MAX_BOOKING_ATTENDEES } from '../../../shared/types/board';
@@ -9,12 +10,14 @@ import { UserAvatar } from '../../../shared/components/user-avatar/user-avatar';
 import { EMAIL_PATTERN, samePerson, type AttendeeChoice } from '../data/attendees';
 
 /**
- * Picks who's coming to a meeting, as chips: office members by name or
- * address, and anyone else by typing their email address.
+ * Picks who's coming to a meeting, as chips: people in the office's
+ * organization by name or address, and, for a role that may add people from
+ * outside it, anyone else by typing their email address. Those are marked
+ * external.
  */
 @Component({
   selector: 'app-attendee-picker',
-  imports: [HlmComboboxImports, BrnComboboxChipRemove, HlmButton, NgIcon, UserAvatar],
+  imports: [HlmBadge, HlmComboboxImports, BrnComboboxChipRemove, HlmButton, NgIcon, UserAvatar],
   providers: [provideIcons({ lucideX })],
   template: `
     <hlm-combobox-multiple
@@ -30,8 +33,17 @@ import { EMAIL_PATTERN, samePerson, type AttendeeChoice } from '../data/attendee
       <hlm-combobox-chips class="min-h-9 w-full">
         <ng-template hlmComboboxValues let-values>
           @for (person of values; track $index) {
-            <hlm-combobox-chip [value]="person" [showRemove]="false" [attr.title]="person.email">
+            <hlm-combobox-chip
+              [value]="person"
+              [showRemove]="false"
+              [attr.title]="
+                person.uid ? person.email : person.email + ', from outside the organization'
+              "
+            >
               {{ person.name }}
+              @if (!person.uid) {
+                <span class="text-muted-foreground text-xs">External</span>
+              }
               <button
                 brnComboboxChipRemove
                 hlmBtn
@@ -54,15 +66,25 @@ import { EMAIL_PATTERN, samePerson, type AttendeeChoice } from '../data/attendee
         />
       </hlm-combobox-chips>
       <hlm-combobox-content *hlmComboboxPortal>
-        <hlm-combobox-empty>Type an email address to add someone else.</hlm-combobox-empty>
+        <hlm-combobox-empty>
+          @if (allowGuests()) {
+            Type an email address to add someone from outside the organization.
+          } @else {
+            Your role can only add people in the organization.
+          }
+        </hlm-combobox-empty>
         <div hlmComboboxList>
           @if (guest(); as guest) {
             <!-- One already picked shows as picked, and choosing it takes them off. -->
             @if (isPicked(guest)) {
-              <hlm-combobox-item [value]="guest">{{ guest.email }}</hlm-combobox-item>
+              <hlm-combobox-item [value]="guest">
+                {{ guest.email }}
+                <span hlmBadge variant="outline" class="ms-auto">External</span>
+              </hlm-combobox-item>
             } @else {
               <hlm-combobox-item [value]="guest" [disabled]="full()">
                 Add {{ guest.email }}
+                <span hlmBadge variant="outline" class="ms-auto">External</span>
               </hlm-combobox-item>
             }
           }
@@ -90,8 +112,10 @@ import { EMAIL_PATTERN, samePerson, type AttendeeChoice } from '../data/attendee
 export class AttendeePicker {
   /** Who's picked. */
   readonly value = model<AttendeeChoice[]>([]);
-  /** The office's members to pick from. */
+  /** The people in the office's organization, to pick from. */
   readonly people = input<readonly AttendeeChoice[]>([]);
+  /** Whether people from outside the organization can be added by address. */
+  readonly allowGuests = input(true);
   readonly inputId = input('attendees');
   readonly ariaLabel = input<string | null>(null);
   readonly disabled = input(false);
@@ -101,12 +125,13 @@ export class AttendeePicker {
   protected readonly full = computed(() => this.value().length >= MAX_BOOKING_ATTENDEES);
 
   /**
-   * An address typed in that isn't a member's, offered as a guest. A
-   * member's address finds the member instead.
+   * An address typed in that isn't anyone's in the organization, offered as a
+   * guest from outside it, when guests are allowed. An address in the
+   * organization finds that person instead.
    */
   protected readonly guest = computed<AttendeeChoice | null>(() => {
     const email = this.search().trim().toLowerCase();
-    if (!EMAIL_PATTERN.test(email)) return null;
+    if (!EMAIL_PATTERN.test(email) || !this.allowGuests()) return null;
     if (this.people().some((person) => person.email?.toLowerCase() === email)) return null;
     return { uid: null, name: email, email };
   });

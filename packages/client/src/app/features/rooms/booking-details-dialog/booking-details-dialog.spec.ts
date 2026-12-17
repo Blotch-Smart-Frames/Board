@@ -64,9 +64,10 @@ describe('BookingDetailsDialog', () => {
     const people = within(attendees).getAllByRole('listitem');
     expect(people.map((person) => person.textContent?.trim())).toEqual([
       'Ada',
-      'guest@example.com',
+      'guest@example.com External',
     ]);
     expect(people[0]).toHaveAttribute('title', 'ada@example.com');
+    expect(people[1]).toHaveAttribute('title', 'guest@example.com, from outside the organization');
 
     const description = screen.getByRole('region', { name: 'Description' });
     expect(await within(description).findByRole('heading', { name: 'Agenda' })).toBeInTheDocument();

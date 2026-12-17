@@ -170,7 +170,7 @@ Draw `actionUrl` as it is. It opens the room's page in Board, where people can s
 
 `actionUrl` carries a token that changes every day at midnight UTC, and the day before's still works. That way a photo of an old QR code stops working within two days. Fetch a fresh one rather than printing it, and never add the display key to it.
 
-An office admin or room manager can retire every link to the room at once, printed ones included, with **Hold to replace** under **QR code for the door** in the room's **Door display** dialog. `actionUrl` changes then too, and so does the `ETag`.
+Someone whose role manages rooms can retire every link to the room at once, printed ones included, with **Hold to replace** under **QR code for the door** in the room's **Door display** dialog. `actionUrl` changes then too, and so does the `ETag`.
 
 ## CORS
 

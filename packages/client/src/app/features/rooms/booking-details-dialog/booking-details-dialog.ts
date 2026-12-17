@@ -46,9 +46,14 @@ type Shown = {
                 @for (person of details.attendees; track $index) {
                   <li
                     class="bg-muted rounded-sm px-1.5 py-0.5 text-xs font-medium"
-                    [attr.title]="person.email"
+                    [attr.title]="
+                      person.uid ? person.email : person.email + ', from outside the organization'
+                    "
                   >
                     {{ person.name }}
+                    @if (!person.uid) {
+                      <span class="text-muted-foreground font-normal">External</span>
+                    }
                   </li>
                 }
               </ul>

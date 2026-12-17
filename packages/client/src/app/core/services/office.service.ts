@@ -2,7 +2,6 @@ import { Service, inject } from '@angular/core';
 import {
   addDoc,
   arrayRemove,
-  arrayUnion,
   collection,
   deleteDoc,
   deleteField,
@@ -16,7 +15,6 @@ import { FIRESTORE_DB } from '../firebase/firebase.config';
 import {
   type CreateOfficeInput,
   type OfficeFacilityChanges,
-  type OfficeRole,
   type RoomSettingsInput,
   type UpdateOfficeInput,
   type UpdateRoomInput,
@@ -24,9 +22,9 @@ import {
 
 /**
  * Firestore writes for offices and their rooms. What each person may change is
- * enforced by firestore.rules: admins manage members and the office, admins
- * and room managers set up rooms and the office's facilities, only the owner
- * chooses admins or deletes the office, and members can leave.
+ * enforced by firestore.rules, by their role in the office's organization:
+ * roles that manage offices create, edit and delete them, and roles that
+ * manage rooms set up rooms and the office's facilities.
  */
 @Service()
 export class OfficeService {
@@ -40,14 +38,12 @@ export class OfficeService {
     return doc(this.db, 'offices', officeId, 'rooms', roomId);
   }
 
-  /** Creates an office owned by `userId` and resolves with its id. */
-  async createOffice(input: CreateOfficeInput, userId: string): Promise<string> {
+  /** Creates an office run by the organization `orgId` and resolves with its id. */
+  async createOffice(input: CreateOfficeInput, orgId: string): Promise<string> {
     const ref = await addDoc(collection(this.db, 'offices'), {
       name: input.name,
       timeZone: input.timeZone,
-      ownerId: userId,
-      memberIds: [userId],
-      adminIds: [],
+      orgId,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -60,48 +56,15 @@ export class OfficeService {
 
   /**
    * Deletes the office document; the cleanupDeletedOffice function removes its
-   * rooms. A tombstone written in the same batch retires the office's id, so a
-   * former member can't create a new office there and read the old rooms
-   * before cleanup has removed them.
+   * rooms. A tombstone written in the same batch retires the office's id, so
+   * no one can create a new office there and read the old rooms before
+   * cleanup has removed them.
    */
   async deleteOffice(officeId: string): Promise<void> {
     const batch = writeBatch(this.db);
     batch.delete(this.officeRef(officeId));
     batch.set(doc(this.db, 'deletedOffices', officeId), { deletedAt: serverTimestamp() });
     await batch.commit();
-  }
-
-  async addMember(officeId: string, userId: string): Promise<void> {
-    await updateDoc(this.officeRef(officeId), {
-      memberIds: arrayUnion(userId),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  /** Removes someone from the office, and any role they had. Also how a member leaves. */
-  async removeMember(officeId: string, userId: string): Promise<void> {
-    await updateDoc(this.officeRef(officeId), {
-      memberIds: arrayRemove(userId),
-      adminIds: arrayRemove(userId),
-      roomManagerIds: arrayRemove(userId),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  /**
-   * Gives a member a role, taking away the one they had in the same write: the
-   * rules hold that no one is both an admin and a room manager.
-   */
-  async setRole(
-    officeId: string,
-    userId: string,
-    role: Exclude<OfficeRole, 'owner'>,
-  ): Promise<void> {
-    await updateDoc(this.officeRef(officeId), {
-      adminIds: role === 'admin' ? arrayUnion(userId) : arrayRemove(userId),
-      roomManagerIds: role === 'roomManager' ? arrayUnion(userId) : arrayRemove(userId),
-      updatedAt: serverTimestamp(),
-    });
   }
 
   /**

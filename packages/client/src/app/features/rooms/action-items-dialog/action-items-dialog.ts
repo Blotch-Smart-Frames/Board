@@ -42,7 +42,8 @@ import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
         <hlm-dialog-header>
           <h3 hlmDialogTitle>Action items</h3>
           <p hlmDialogDescription>
-            Each line becomes a task. Everyone in the office can see their titles on the meeting.
+            Each line becomes a task. Everyone in the organization can see their titles on the
+            meeting.
           </p>
         </hlm-dialog-header>
 

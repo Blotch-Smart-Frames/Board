@@ -7,8 +7,6 @@ import {
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import { z } from "zod";
 import {
-  canManageOffice,
-  canManageRooms,
   type CreateDisplayKeyResult,
   type DoorLinkResult,
   type GoogleCalendarsResult,
@@ -28,7 +26,7 @@ import { APP_URL, createMcpConfig } from "../mcp/config";
 import { createDisplayKey, revokeDisplayKey } from "../rooms/display-keys";
 import { doorToken } from "../rooms/door-token";
 import { RoomsError } from "../rooms/errors";
-import { requireMembership, roomRef, type RoomDoc } from "../rooms/room-data";
+import { requireMembership, requirePermission, roomRef, type RoomDoc } from "../rooms/room-data";
 import { DOOR_TOKEN_SECRET } from "../rooms/secrets";
 
 export type RoomsAdminDeps = {
@@ -97,8 +95,8 @@ const OFFICE_ACTIONS = new Set<RoomsAdminRequest["action"]>(["startGoogleConnect
 /**
  * Office and room settings only the functions can change: door display keys,
  * the room's door links, and the office's Google account and the calendars
- * rooms are linked to. Admins can do all of it; room managers everything but
- * connecting or disconnecting the office's Google account.
+ * rooms are linked to. Roles that manage offices connect and disconnect the
+ * Google account; roles that manage rooms do the rest.
  */
 export async function runRoomsAdmin(
   request: CallableRequest<unknown>,
@@ -118,13 +116,11 @@ export async function runRoomsAdmin(
   const resolved = resolveDeps(deps);
 
   try {
-    const { office } = await requireMembership(resolved.db, input.officeId, uid);
+    const { permissions } = await requireMembership(resolved.db, input.officeId, uid);
     if (OFFICE_ACTIONS.has(input.action)) {
-      if (!canManageOffice(office, uid)) {
-        throw new RoomsError("permission-denied", "Only office admins can do that.");
-      }
-    } else if (!canManageRooms(office, uid)) {
-      throw new RoomsError("permission-denied", "Only office admins and room managers can do that.");
+      requirePermission(permissions, "offices.manage", "Your role can't manage offices.");
+    } else {
+      requirePermission(permissions, "rooms.manage", "Your role can't manage rooms.");
     }
     logger.info("Room admin action", {
       action: input.action,

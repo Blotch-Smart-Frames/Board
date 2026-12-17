@@ -37,15 +37,16 @@ export async function clearBoardsOf(
 }
 
 /**
- * Deletes every office the given accounts belong to, with its rooms and bookings. An office's
- * owner is always among its members, so this takes the offices they own as well.
+ * Deletes every office in the given accounts' own organizations, with its rooms and bookings. A
+ * test that puts an office in another organization lists it among its leftovers.
  */
 export async function clearOfficesOf(
   request: APIRequestContext,
   userIds: readonly string[],
 ): Promise<void> {
+  // A test account's own organization has its UID for an id.
   const offices = await queryDocuments(request, "offices", [
-    { fieldPath: "memberIds", op: "ARRAY_CONTAINS_ANY", value: userIds },
+    { fieldPath: "orgId", op: "IN", value: userIds },
   ]);
   await Promise.all(offices.map(({ path }) => deleteDocumentTree(request, path)));
 }

@@ -162,7 +162,7 @@ Adds a label to a board, so tasks can be labelled with it.
 
 ### `list_offices`
 
-The offices whose rooms the user can see and book, with each one's time zone and the user's role: `owner`, `admin`, `roomManager` or `member`.
+The offices of every organization the user is in, with each one's time zone, the `organization` that runs it, and whether the user's role there lets them book rooms (`canBook`) and set rooms up (`canManageRooms`).
 
 ### `list_rooms`
 
@@ -193,23 +193,23 @@ A room's bookings for a day, in the office's time zone.
 Books a room for the user. It fails if any of the time is taken. A booking lasts up to 12 hours and starts up to a year ahead.
 
 - `room`, `start`, `end`
-- `title` _optional_: what the meeting is, up to 120 characters. The office sees it.
-- `description` _optional_: what the meeting is about, in Markdown, up to 5,000 characters: notes, links, a written agenda. The office sees it.
-- `attendees` _optional_: email addresses of up to 50 people coming. Members of the office are listed by name, anyone else as a guest. Nobody is sent an invitation.
+- `title` _optional_: what the meeting is, up to 120 characters. Everyone in the office's organization sees it.
+- `description` _optional_: what the meeting is about, in Markdown, up to 5,000 characters: notes, links, a written agenda. Everyone in the office's organization sees it.
+- `attendees` _optional_: email addresses of up to 50 people coming. People in the office's organization are listed by name, anyone else as a guest from outside it, which takes a role that may add people from outside. Nobody is sent an invitation.
 - `boardId`, `taskIds` _optional_: an agenda of up to 10 tasks from one board, in the order to discuss them. Action items go to this board by default.
 - `showAgendaOnDisplay` _optional_: show the agenda's task titles on the room's door displays, if the room shows meeting titles. Default `false`.
 - `officeId` _optional_
 
 ### `cancel_booking`
 
-Cancels a booking that hasn't started. Only the person who booked it, or an office admin, can. Meetings from Google Calendar are cancelled there. Confirm with the user first.
+Cancels a booking that hasn't started. Only the person who booked it, or someone whose role manages everyone's bookings, can. Meetings from Google Calendar are cancelled there. Confirm with the user first.
 
 - `bookingId`: from `get_room_schedule` or `book_room`.
 - `officeId` _optional_
 
 ### `set_meeting_agenda`
 
-Sets the tasks a meeting is about, replacing its agenda, or clears it when `boardId` is left out. Only the person who booked it, or an office admin, can, until the meeting ends. Everyone in the office can see the agenda's task titles.
+Sets the tasks a meeting is about, replacing its agenda, or clears it when `boardId` is left out. Only the person who booked it, or someone whose role manages everyone's bookings, can, until the meeting ends. Everyone in the office's organization can see the agenda's task titles.
 
 - `bookingId`
 - `boardId`, `taskIds` _optional_: up to 10 tasks from one board.

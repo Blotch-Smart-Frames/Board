@@ -7,10 +7,12 @@ import { BehaviorSubject } from 'rxjs';
 import { onSnapshot } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { OrganizationStore } from '../../../core/organization/organization.store';
+import { OrganizationSwitcher } from '../../../core/organization/organization-switcher';
 import { OfficeService } from '../../../core/services/office.service';
 import { RoomsBookingService } from '../../../core/services/rooms-booking.service';
-import { UserService } from '../../../core/services/user.service';
 import type { Office } from '../../../shared/types/board';
+import { fakeOrganizationStore } from '../../../../testing/fake-organization-store';
 import { OfficesStore } from '../data/offices.store';
 import { RoomsPage } from './rooms-page';
 
@@ -24,19 +26,13 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: vi.fn(),
 }));
 
-const hq = {
-  id: 'hq',
-  name: 'HQ',
-  timeZone: 'Europe/London',
-  ownerId: 'u1',
-  memberIds: ['u1'],
-  adminIds: [],
-} as unknown as Office;
+const hq = { id: 'hq', name: 'HQ', orgId: 'acme', timeZone: 'Europe/London' } as Office;
 
-function makeOfficesStore(offices: Office[], isLoading = false) {
+function makeOfficesStore(offices: Office[], isLoading = false, canCreate = true) {
   return {
     offices: signal(offices),
     isLoading: signal(isLoading),
+    canCreate: signal(canCreate),
     createOffice: vi.fn().mockResolvedValue('new-office'),
   };
 }
@@ -68,10 +64,11 @@ async function setUp(
         useValue: { paramMap, snapshot: { queryParamMap: convertToParamMap({}) } },
       },
       { provide: FIRESTORE_DB, useValue: {} },
-      { provide: AuthStore, useValue: { user: signal({ uid: 'u1' }) } },
+      { provide: AuthStore, useValue: { user: signal({ uid: 'olive' }) } },
+      { provide: OrganizationStore, useValue: fakeOrganizationStore() },
+      { provide: OrganizationSwitcher, useValue: { switchTo: vi.fn() } },
       { provide: OfficeService, useValue: {} },
       { provide: RoomsBookingService, useValue: {} },
-      { provide: UserService, useValue: { getUsersByIds: vi.fn().mockResolvedValue([]) } },
       { provide: OfficesStore, useValue: officesStore },
     ],
   });
@@ -163,7 +160,7 @@ describe('RoomsPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Create an office' }));
     await user.type(await screen.findByLabelText('Name'), 'HQ{Enter}');
-    // Someone adds you to their office meanwhile.
+    // Someone else in the organization adds an office meanwhile.
     officesStore.offices.set([hq]);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -193,6 +190,16 @@ describe('RoomsPage', () => {
 
     await waitFor(() => expect(officesStore.createOffice).toHaveBeenCalled());
     expect(navigate).not.toHaveBeenCalledWith(['/rooms', 'new-office']);
+  });
+
+  it("says who can create an office to a role that can't", async () => {
+    await setUp(null, makeOfficesStore([], false, false));
+
+    expect(
+      screen.getByText(/Someone whose role manages offices can create one/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create an office' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New office' })).not.toBeInTheDocument();
   });
 
   it('creates an office from the office list', async () => {

@@ -1,11 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
-import {
-  officeRoleOf,
-  type Booking,
-  type Office,
-  type OfficeRole,
-  type Room,
-} from "@blotch/model";
+import type { Booking, Office, OrgPermission, Room } from "@blotch/model";
+import { orgPermissions } from "../util/org-access";
 import { RoomsError } from "./errors";
 
 /** Stored document shapes: the model types without the id, which is the doc id. */
@@ -24,20 +19,30 @@ export const bookingsRef = (db: Firestore, officeId: string) =>
   officeRef(db, officeId).collection("bookings");
 
 /**
- * The office and `uid`'s role in it. Someone outside the office gets the same
- * "not found" as a missing office, so ids can't be probed.
+ * The office, and what `uid`'s role in its organization lets them do there.
+ * Someone outside the organization gets the same "not found" as a missing
+ * office, so ids can't be probed.
  */
 export async function requireMembership(
   db: Firestore,
   officeId: string,
   uid: string,
-): Promise<{ office: OfficeDoc; role: OfficeRole }> {
+): Promise<{ office: OfficeDoc; permissions: ReadonlySet<OrgPermission> }> {
   const office = (await officeRef(db, officeId).get()).data() as OfficeDoc | undefined;
-  const role = office ? officeRoleOf(office, uid) : null;
-  if (!office || !role) {
-    throw new RoomsError("not-found", "Office not found, or you're not one of its members.");
+  const permissions = office ? await orgPermissions(db, office.orgId, uid) : null;
+  if (!office || !permissions) {
+    throw new RoomsError("not-found", "Office not found, or you're not in its organization.");
   }
-  return { office, role };
+  return { office, permissions };
+}
+
+/** Throws unless `uid`'s role allows `permission`, saying what it would take. */
+export function requirePermission(
+  permissions: ReadonlySet<OrgPermission>,
+  permission: OrgPermission,
+  message: string,
+): void {
+  if (!permissions.has(permission)) throw new RoomsError("permission-denied", message);
 }
 
 /**

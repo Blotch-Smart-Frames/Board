@@ -2,7 +2,6 @@ import { TestBed } from '@angular/core/testing';
 import {
   addDoc,
   arrayRemove,
-  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -20,7 +19,6 @@ vi.mock('firebase/firestore', () => ({
   updateDoc: vi.fn(),
   deleteDoc: vi.fn(),
   serverTimestamp: vi.fn(() => 'NOW'),
-  arrayUnion: vi.fn((value: string) => ({ union: value })),
   arrayRemove: vi.fn((...values: string[]) => ({ remove: values.join(',') })),
   writeBatch: vi.fn(),
   deleteField: vi.fn(() => 'DELETE'),
@@ -38,10 +36,10 @@ describe('OfficeService', () => {
     service = TestBed.inject(OfficeService);
   });
 
-  it('creates an office with the creator as its only member', async () => {
+  it('creates an office in an organization', async () => {
     vi.mocked(addDoc).mockResolvedValue({ id: 'office-1' } as never);
 
-    const id = await service.createOffice({ name: 'HQ', timeZone: 'Europe/London' }, 'u1');
+    const id = await service.createOffice({ name: 'HQ', timeZone: 'Europe/London' }, 'acme');
 
     expect(id).toBe('office-1');
     expect(collection).toHaveBeenCalledWith(expect.anything(), 'offices');
@@ -50,9 +48,7 @@ describe('OfficeService', () => {
       {
         name: 'HQ',
         timeZone: 'Europe/London',
-        ownerId: 'u1',
-        memberIds: ['u1'],
-        adminIds: [],
+        orgId: 'acme',
         createdAt: 'NOW',
         updatedAt: 'NOW',
       },
@@ -80,53 +76,6 @@ describe('OfficeService', () => {
     );
     expect(batch.commit).toHaveBeenCalled();
     expect(deleteDoc).not.toHaveBeenCalled();
-  });
-
-  it('adds a member', async () => {
-    await service.addMember('office-1', 'u2');
-
-    expect(arrayUnion).toHaveBeenCalledWith('u2');
-    expect(updateDoc).toHaveBeenCalledWith(
-      { path: 'offices/office-1' },
-      { memberIds: { union: 'u2' }, updatedAt: 'NOW' },
-    );
-  });
-
-  it('removes a member along with any role they had', async () => {
-    await service.removeMember('office-1', 'u2');
-
-    expect(updateDoc).toHaveBeenCalledWith(
-      { path: 'offices/office-1' },
-      {
-        memberIds: { remove: 'u2' },
-        adminIds: { remove: 'u2' },
-        roomManagerIds: { remove: 'u2' },
-        updatedAt: 'NOW',
-      },
-    );
-  });
-
-  it('gives a member one role at a time', async () => {
-    await service.setRole('office-1', 'u2', 'admin');
-    await service.setRole('office-1', 'u2', 'roomManager');
-    await service.setRole('office-1', 'u2', 'member');
-
-    const office = { path: 'offices/office-1' };
-    expect(updateDoc).toHaveBeenNthCalledWith(1, office, {
-      adminIds: { union: 'u2' },
-      roomManagerIds: { remove: 'u2' },
-      updatedAt: 'NOW',
-    });
-    expect(updateDoc).toHaveBeenNthCalledWith(2, office, {
-      adminIds: { remove: 'u2' },
-      roomManagerIds: { union: 'u2' },
-      updatedAt: 'NOW',
-    });
-    expect(updateDoc).toHaveBeenNthCalledWith(3, office, {
-      adminIds: { remove: 'u2' },
-      roomManagerIds: { remove: 'u2' },
-      updatedAt: 'NOW',
-    });
   });
 
   it("saves the office's facilities, taking removed ones off rooms in the same batch", async () => {

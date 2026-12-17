@@ -21,7 +21,7 @@ flowchart LR
 
 ## What you need
 
-- **A Board office with the room in it**, and the role of owner, admin or room manager in that office, to make the room's display key. See [Offices and roles](../guide/meeting-rooms/offices.md).
+- **A Board office with the room in it**, and a role in its organization that manages rooms, such as admin or room manager, to make the room's display key. See [Offices and roles](../guide/meeting-rooms/offices.md).
 - **A Blotch Smart Frame**, set up in the [Blotch Console](https://console.blotch.app). See Blotch's guide to [setting up a frame](https://docs.blotch.app/frame/set-up).
 - **Power by the door**, if the frame should change the moment a booking does. On battery, it shows the room as of its last scheduled update.
 

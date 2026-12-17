@@ -267,7 +267,7 @@ describe('WalkUpPage', () => {
 
       expect(
         await screen.findByText(
-          'Only members of this office can book this room here. Ask one of its admins to add you.',
+          "Only people in this office's organization whose role books rooms can book this room here.",
         ),
       ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();

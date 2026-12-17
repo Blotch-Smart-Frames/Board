@@ -94,19 +94,21 @@ import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
           </ul>
         }
       </div>
-      <div hlmCardFooter>
-        <button
-          hlmBtn
-          variant="outline"
-          size="sm"
-          type="button"
-          [attr.aria-label]="'Book ' + room().name"
-          (click)="book.emit()"
-        >
-          <ng-icon name="lucidePlus" class="mr-2" />
-          Book
-        </button>
-      </div>
+      @if (canBook()) {
+        <div hlmCardFooter>
+          <button
+            hlmBtn
+            variant="outline"
+            size="sm"
+            type="button"
+            [attr.aria-label]="'Book ' + room().name"
+            (click)="book.emit()"
+          >
+            <ng-icon name="lucidePlus" class="mr-2" />
+            Book
+          </button>
+        </div>
+      }
     </article>
   `,
 })
@@ -116,6 +118,8 @@ export class RoomCard {
   readonly status = input<RoomStatus>();
   /** Whether to offer the room's door, edit and delete buttons. */
   readonly canManage = input(false);
+  /** Whether to offer to book the room. */
+  readonly canBook = input(true);
   /** The office's own facilities, to name the ones the room has. */
   readonly facilities = input<OfficeFacilities>({});
   readonly edit = output<void>();

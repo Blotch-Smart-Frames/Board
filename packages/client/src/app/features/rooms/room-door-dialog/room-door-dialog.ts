@@ -14,7 +14,7 @@ import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
 /**
  * A room's door: keys for displays that show its schedule (a Blotch frame's
  * Board Room widget, say), and the QR code people scan to book it or check in.
- * For office admins and room managers. Opened with `open()`.
+ * For roles that manage rooms. Opened with `open()`.
  */
 @Component({
   selector: 'app-room-door-dialog',

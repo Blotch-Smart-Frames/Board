@@ -9,6 +9,6 @@ A door display shows one room by its door: whether it's free now and until when,
 - **On a Blotch smart frame**, it's the Board Room widget. See [Show a room on a Blotch frame](../../blotch/door-display.md).
 - **On anything else**, such as a tablet or a lobby screen, build it on the [room display API](../../api/index.md).
 
-Either way, the display reads the room with a **display key**, which owners, admins and room managers make in the room's **Door display** dialog. See [Display keys](../../api/display-keys.md).
+Either way, the display reads the room with a **display key**, which people whose role manages rooms make in the room's **Door display** dialog. See [Display keys](../../api/display-keys.md).
 
 What a display shows of each meeting follows the room's [privacy](./rooms.md#privacy) setting.

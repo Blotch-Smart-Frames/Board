@@ -205,7 +205,9 @@ test.describe("Booking at the door", () => {
     await intruderPage.goto(link);
     await expect(intruderPage.getByRole("heading", { name: "Focus Room", level: 1 })).toBeVisible();
     await expect(
-      intruderPage.getByText("Only members of this office can book this room here."),
+      intruderPage.getByText(
+        "Only people in this office's organization whose role books rooms can book this room here.",
+      ),
     ).toBeVisible();
     await expect(intruderPage.getByRole("heading", { name: "Book it now" })).toHaveCount(0);
   });

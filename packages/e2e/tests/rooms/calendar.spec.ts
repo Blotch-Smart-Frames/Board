@@ -13,6 +13,7 @@
 import { type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 import { bookRoom, type RoomRef, seedOffice } from "../emulator/seed-office";
+import { addToOrganization } from "../emulator/seed-organization";
 import { expect, test } from "../fixtures/test-fixtures";
 import { getDialog } from "../fixtures/util";
 import {
@@ -376,7 +377,8 @@ test.describe("Room calendar", () => {
     teammate,
   }) => {
     const timeZone = midMorningTimeZone();
-    const office = await seedOffice(request, testUser.uid, { timeZone, members: [teammate.uid] });
+    await addToOrganization(request, testUser.uid, teammate.uid);
+    const office = await seedOffice(request, testUser.uid, { timeZone });
     const room: RoomRef = { officeId: office.officeId, roomId: office.rooms[0]!.roomId };
     const start = quarterHourFromNow(60);
     await bookRoom(request, testUser, room, {

@@ -288,12 +288,15 @@ test.describe("MCP - Tools", () => {
     const token = await tokenFor(request, testUser);
     const slot = { start: hourAhead(0), end: hourAhead(1) };
 
-    const { offices } = await callToolOk<{ offices: { id: string; role: string }[] }>(
+    const { offices } = await callToolOk<{ offices: { id: string; canBook: boolean }[] }>(
       request,
       token,
       "list_offices",
     );
-    expect(offices).toEqual([expect.objectContaining({ id: office.officeId, role: "owner" })]);
+    // Only the offices of the person's own organizations.
+    expect(offices).toEqual([
+      expect.objectContaining({ id: office.officeId, canBook: true, canManageRooms: true }),
+    ]);
 
     const free = await callToolOk<{ rooms: { name: string }[] }>(request, token, "find_free_room", {
       ...slot,

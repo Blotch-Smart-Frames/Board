@@ -6,7 +6,7 @@ sidebar_position: 2
 
 Set up a Blotch frame by a meeting room's door to show the room's day from Board. It takes about five minutes.
 
-You need to be an owner, admin or room manager of the room's office in Board, and to have the frame set up in the [Blotch Console](https://console.blotch.app).
+You need a role in the room's organization in Board that manages rooms, such as admin or room manager, and to have the frame set up in the [Blotch Console](https://console.blotch.app).
 
 ## 1. Make a display key in Board
 

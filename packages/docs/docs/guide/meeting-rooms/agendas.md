@@ -13,7 +13,7 @@ A meeting can be linked to the work it's about: an agenda of tasks to discuss be
 3. To show the agenda's task titles on the room's door displays too, tick **Show the agenda on the room's door displays**. Displays show it only if the room shows meeting titles.
 4. Choose **Save**.
 
-The person who booked the meeting, and the office's admins and owner, can set its agenda until the meeting ends. **Remove agenda** takes it off.
+The person who booked the meeting, and anyone whose role has **Manage everyone's bookings**, can set its agenda until the meeting ends. **Remove agenda** takes it off.
 
 Everyone in the office can see the agenda's task titles, so check before putting tasks from a private board on one. The meeting shows its agenda with a link to **Open board**.
 

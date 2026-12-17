@@ -11,6 +11,7 @@
 import { type Page } from "@playwright/test";
 
 import { bookRoom, type RoomRef, seedOffice } from "../emulator/seed-office";
+import { addToOrganization } from "../emulator/seed-organization";
 import { expect, test } from "../fixtures/test-fixtures";
 import { getDialog } from "../fixtures/util";
 import {
@@ -122,19 +123,21 @@ test.describe("Bookings", () => {
     teammate,
   }) => {
     const timeZone = midMorningTimeZone();
-    const office = await seedOffice(request, testUser.uid, { timeZone, members: [teammate.uid] });
+    await addToOrganization(request, testUser.uid, teammate.uid);
+    const office = await seedOffice(request, testUser.uid, { timeZone });
     const { roomId } = office.rooms[0]!;
     await page.goto(`/rooms/${office.officeId}/${roomId}`);
 
     await page.getByRole("button", { name: "Book", exact: true }).click();
     const dialog = getDialog(page);
     await dialog.getByLabel("What's it for?").fill("Quarterly review");
-    // Members by name; anyone else by address. The list opens outside the dialog.
+    // People in the organization by name; anyone else by address, marked as from outside it. The
+    // list opens outside the dialog.
     const attendees = dialog.getByLabel("Attendees");
     await attendees.fill("Tess");
     await page.getByRole("option", { name: new RegExp(teammate.name) }).click();
     await attendees.fill("Guest@Example.com");
-    await page.getByRole("option", { name: "Add guest@example.com" }).click();
+    await page.getByRole("option", { name: "Add guest@example.com External" }).click();
     await dialog.getByLabel("Description").fill("## Agenda\n\n- Numbers\n- **Hiring**");
     await dialog.getByRole("button", { name: "Book" }).click();
     await expect(dialog).toBeHidden();
@@ -156,7 +159,7 @@ test.describe("Bookings", () => {
     const details = getDialog(teammatePage);
     await expect(
       details.getByRole("region", { name: "Attendees" }).getByRole("listitem"),
-    ).toHaveText([teammate.name, "guest@example.com"]);
+    ).toHaveText([teammate.name, "guest@example.com External"]);
     const agenda = details.getByRole("region", { name: "Description" });
     await expect(agenda.getByRole("heading", { name: "Agenda" })).toBeVisible();
     await expect(agenda.locator("strong")).toHaveText("Hiring");
@@ -368,7 +371,8 @@ test.describe("Bookings", () => {
     teammate,
   }) => {
     const timeZone = midMorningTimeZone();
-    const office = await seedOffice(request, testUser.uid, { timeZone, members: [teammate.uid] });
+    await addToOrganization(request, testUser.uid, teammate.uid);
+    const office = await seedOffice(request, testUser.uid, { timeZone });
     const room: RoomRef = { officeId: office.officeId, roomId: office.rooms[0]!.roomId };
     const start = quarterHourFromNow(120);
     const end = start + 60 * MINUTE;

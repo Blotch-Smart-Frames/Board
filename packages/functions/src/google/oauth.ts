@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { logger } from "firebase-functions/v2";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import {
-  canManageOffice,
   type GoogleCalendarOption,
   type GoogleConnectOutcome,
   type OfficeGoogleConnection,
@@ -10,6 +9,7 @@ import {
 import { hashSecret } from "../oauth/store";
 import { RoomsError } from "../rooms/errors";
 import { officeRef, type OfficeDoc } from "../rooms/room-data";
+import { orgPermissions } from "../util/org-access";
 import { createCalendarClient, GoogleApiError } from "./calendar-client";
 import type { GoogleOAuthConfig } from "./config";
 import { decryptToken, encryptToken } from "./token-crypto";
@@ -258,8 +258,10 @@ export async function completeGoogleConnect(
   const code = params.get("code");
   if (!code) return { officeId, outcome: params.get("error") === "access_denied" ? "denied" : "error" };
 
+  // Whoever started connecting must still manage the office's organization's offices.
   const office = (await officeRef(deps.db, officeId).get()).data() as OfficeDoc | undefined;
-  if (!office || !canManageOffice(office, stored.uid)) return { officeId, outcome: "forbidden" };
+  const permissions = office ? await orgPermissions(deps.db, office.orgId, stored.uid) : null;
+  if (!permissions?.has("offices.manage")) return { officeId, outcome: "forbidden" };
 
   let tokens: TokenResponse;
   try {

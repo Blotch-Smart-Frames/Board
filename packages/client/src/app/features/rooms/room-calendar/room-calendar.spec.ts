@@ -64,7 +64,8 @@ function makeStore() {
     timeZone: signal('Europe/London'),
     formatTime: signal(timeFormatter('en-US', 'Europe/London')),
     currentUserId: signal('alice'),
-    canManage: signal(false),
+    canManageBookings: signal(false),
+    canBook: signal(true),
     updateBooking: vi.fn().mockResolvedValue('mine'),
   };
 }
@@ -329,6 +330,24 @@ describe('RoomCalendar', () => {
 
     expect(slotPicked).toHaveBeenCalledWith({ start: at(15, 13), end: at(15, 14, 30) });
     expect(within(thursday).queryByText('1:00 PM – 2:30 PM')).toBeNull();
+  });
+
+  it("offers nothing to book to a role that can't book, but still opens bookings", async () => {
+    const store = makeStore();
+    store.canBook.set(false);
+    const { slotPicked, bookingOpened } = await setUp([mine], { store });
+    const thursday = day('Thursday, October 15');
+
+    fireEvent.pointerMove(thursday, pointer(3, 14, 7));
+    expect(slotGhost()).toBeNull();
+    expect(thursday).not.toHaveClass('cursor-pointer');
+    fireEvent.pointerDown(thursday, pointer(3, 14, 7));
+    fireEvent.pointerUp(thursday, pointer(3, 14, 7));
+    fireEvent.click(thursday, pointer(3, 14, 7));
+    expect(slotPicked).not.toHaveBeenCalled();
+
+    fireEvent.click(block('mine'));
+    expect(bookingOpened).toHaveBeenCalledWith(mine);
   });
 
   it('shows what a click books under the mouse, where there is something to book', async () => {

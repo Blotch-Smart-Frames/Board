@@ -436,88 +436,37 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/offices/$(officeId)).data;
     }
 
-    // The owner, or a listed admin who is still a member.
-    function isAdminOf(office) {
-      return office.ownerId == request.auth.uid
-        || (request.auth.uid in office.adminIds && request.auth.uid in office.memberIds);
-    }
-
-    // A listed room manager who is still a member. Room managers set up rooms
-    // and the office's own facilities, but don't run the office.
-    function isRoomManagerOf(office) {
-      return request.auth.uid in office.get('roomManagerIds', [])
-        && request.auth.uid in office.memberIds;
-    }
-
+    // Everyone in the office's organization sees its rooms and bookings.
     function isOfficeMember(officeId) {
-      return request.auth.uid in officeData(officeId).memberIds;
+      return isOrgMember(officeData(officeId).orgId);
     }
 
-    // The owner, an admin or a room manager.
+    // Roles with rooms.manage set up rooms, and the offices' own facilities.
     function canManageRooms(officeId) {
-      let office = officeData(officeId);
-      return isAdminOf(office) || isRoomManagerOf(office);
+      return orgCan(officeData(officeId).orgId, 'rooms.manage');
     }
 
     function isValidOffice(office) {
-      let managers = office.get('roomManagerIds', []);
       // MAX_OFFICE_FACILITIES in packages/model/src/rooms.ts. Rules can't look
       // inside the map, so the clients keep each name to MAX_FACILITY_LABEL_LENGTH.
       let facilities = office.get('facilities', {});
       return office.name is string && office.name.size() > 0 && office.name.size() <= 80
         && office.timeZone is string && office.timeZone.size() > 0 && office.timeZone.size() <= 64
-        && office.memberIds is list && office.memberIds.size() <= 500
-        && office.adminIds is list
-        // No one listed twice, so the set comparisons below can't be padded out.
-        && office.memberIds.toSet().size() == office.memberIds.size()
-        && office.adminIds.toSet().size() == office.adminIds.size()
-        && office.ownerId in office.memberIds
-        && office.memberIds.toSet().hasAll(office.adminIds)
-        // Room managers are members, and neither the owner nor an admin.
-        && managers is list
-        && managers.toSet().size() == managers.size()
-        && office.memberIds.toSet().hasAll(managers)
-        && !managers.toSet().hasAny(office.adminIds)
-        && !(office.ownerId in managers)
+        && office.orgId is string
         && facilities is map && facilities.size() <= 30;
     }
 
-    // A non-owner member taking themselves out of the office, and nothing else.
-    function isLeavingOffice() {
-      let me = [request.auth.uid].toSet();
-      return resource.data.ownerId != request.auth.uid
-        && request.auth.uid in resource.data.memberIds
-        && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['memberIds', 'adminIds', 'roomManagerIds', 'updatedAt'])
-        && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference(me)
-        && request.resource.data.adminIds.toSet() == resource.data.adminIds.toSet().difference(me)
-        && request.resource.data.get('roomManagerIds', []).toSet()
-            == resource.data.get('roomManagerIds', []).toSet().difference(me)
-        && isValidOffice(request.resource.data);
-    }
-
-    // Admins manage the office, room managers included. Only the owner
-    // chooses admins, and an admin can't remove another admin (or the owner)
-    // from the office.
-    function isManagingOffice() {
-      let before = resource.data;
-      let after = request.resource.data;
-      let changed = after.diff(before).affectedKeys();
-      let removed = before.memberIds.toSet().difference(after.memberIds.toSet());
-      return isAdminOf(before)
-        && after.ownerId == before.ownerId
-        && changed.hasOnly([
-            'name', 'timeZone', 'memberIds', 'adminIds', 'roomManagerIds', 'facilities', 'updatedAt'])
-        && (before.ownerId == request.auth.uid
-            || (!changed.hasAny(['adminIds']) && !removed.hasAny(before.adminIds)))
-        && isValidOffice(after);
-    }
-
-    // A room manager changing the office's own facilities, and nothing else.
-    function isEditingFacilities() {
-      return isRoomManagerOf(resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['facilities', 'updatedAt'])
+    // Roles with offices.manage change an office's name, time zone and
+    // facilities; roles with rooms.manage, its facilities alone. Fields from
+    // before organizations ran offices are left as they are, for the
+    // migration to take off.
+    function isEditingOffice() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return (
+          (orgCan(resource.data.orgId, 'offices.manage')
+            && changed.hasOnly(['name', 'timeZone', 'facilities', 'updatedAt']))
+          || (orgCan(resource.data.orgId, 'rooms.manage')
+            && changed.hasOnly(['facilities', 'updatedAt'])))
         && isValidOffice(request.resource.data);
     }
 
@@ -554,30 +503,25 @@ service cloud.firestore {
     // and a new office at the same id would let its creator read them.
     match /deletedOffices/{officeId} {
       allow create: if isAuthenticated()
-        && get(/databases/$(database)/documents/offices/$(officeId)).data.ownerId == request.auth.uid
+        && orgCan(officeData(officeId).orgId, 'offices.manage')
         && !existsAfter(/databases/$(database)/documents/offices/$(officeId))
         && request.resource.data.keys().hasOnly(['deletedAt'])
         && request.resource.data.deletedAt == request.time;
     }
 
     match /offices/{officeId} {
-      allow read: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
+      allow read: if isAuthenticated() && isOrgMember(resource.data.orgId);
       allow create: if isAuthenticated()
         && request.resource.data.keys().hasOnly([
-            'name', 'ownerId', 'memberIds', 'adminIds', 'roomManagerIds', 'facilities', 'timeZone',
-            'createdAt', 'updatedAt'])
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.memberIds == [request.auth.uid]
-        && request.resource.data.adminIds == []
-        && request.resource.data.get('roomManagerIds', []) == []
+            'name', 'orgId', 'facilities', 'timeZone', 'createdAt', 'updatedAt'])
+        && orgCan(request.resource.data.orgId, 'offices.manage')
         && request.resource.data.get('facilities', {}) == {}
         && isValidOffice(request.resource.data)
         && !exists(/databases/$(database)/documents/deletedOffices/$(officeId));
-      allow update: if isAuthenticated()
-        && (isManagingOffice() || isEditingFacilities() || isLeavingOffice());
+      allow update: if isAuthenticated() && isEditingOffice();
       // Rooms and everything under them are removed by the cleanupDeletedOffice
-      // function. The owner retires the id with a tombstone in the same batch.
-      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid
+      // function. The id is retired with a tombstone in the same batch.
+      allow delete: if isAuthenticated() && orgCan(resource.data.orgId, 'offices.manage')
         && existsAfter(/databases/$(database)/documents/deletedOffices/$(officeId));
 
       match /rooms/{roomId} {
@@ -603,7 +547,7 @@ service cloud.firestore {
     }
 
     // The verified address the person signed in with, in lower case as the
-    // app writes it. Sharing a board and inviting someone to an office find
+    // app writes it. Sharing a board and adding someone to an organization find
     // people by the address on their profile, so a profile can only carry
     // its owner's own.
     function isOwnEmail(email) {
