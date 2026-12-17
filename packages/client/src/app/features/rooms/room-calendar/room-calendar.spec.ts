@@ -803,6 +803,19 @@ describe('RoomCalendar', () => {
       expect(slotPicked).not.toHaveBeenCalled();
     });
 
+    it('keeps holding a finger when another one taps and lifts', async () => {
+      const { fixture } = await setUp([]);
+
+      fireEvent.pointerDown(day('Thursday, October 15'), touch(3, 14));
+      // A second finger, on a day gone by, which books nothing.
+      fireEvent.pointerDown(day('Monday, October 12'), { ...touch(0, 9), pointerId: 2 });
+      fireEvent.pointerUp(day('Monday, October 12'), { ...touch(0, 9), pointerId: 2 });
+      await holdStill(fixture);
+
+      expect(vibrate).toHaveBeenCalledWith(10);
+      expect(slotGhost()).toBeInTheDocument();
+    });
+
     it('drags out a slot once a finger is held, holding the page still', async () => {
       const { slotPicked, fixture } = await setUp([]);
 

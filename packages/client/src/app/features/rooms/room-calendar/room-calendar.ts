@@ -663,11 +663,14 @@ export class RoomCalendar {
   }
 
   protected onPointerUp(event: PointerEvent): void {
-    this.stopAutoScroll();
-    this.stopHold();
     // A finger held long enough to drag: the phone may send no click after it.
     const held = needsHold(event) && this.drag.active() && !this.drag.waiting();
     const result = this.drag.end(event);
+    // Another finger lifting leaves the press that's still down, and its hold, alone.
+    if (!this.drag.active()) {
+      this.stopAutoScroll();
+      this.stopHold();
+    }
     if (!result) return;
     if (result.kind === 'pick') {
       this.picked = { start: result.start, end: result.end };
