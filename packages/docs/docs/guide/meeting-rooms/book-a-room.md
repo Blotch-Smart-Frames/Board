@@ -45,7 +45,7 @@ If the room's bookings can't be read, the page says so in place of the calendar 
 
 The person who booked a meeting, and the office's admins and owner, can:
 
-- Change its title, times, attendees and description, by clicking it in the room's calendar. Once it's started, only its end can change.
+- Change its title, times, attendees and description, by clicking it in the room's calendar. Once it's started, its start can't change.
 - **Extend 15 min** while it's on, if the room is free after it.
 - **End now**, to give the room back early.
 - **Hold to cancel**, before it starts.
