@@ -50,11 +50,16 @@ export async function insertBoardEvent(
 
 export type MirrorOutcome = "inserted" | "patched" | "ended" | "deleted" | null;
 
-const sameDetails = (a: BookingDoc, b: BookingDoc) =>
-  a.title === b.title &&
-  (a.description ?? "") === (b.description ?? "") &&
-  a.start.toMillis() === b.start.toMillis() &&
-  a.end.toMillis() === b.end.toMillis();
+const moves = (a: BookingDoc, b: BookingDoc) =>
+  a.start.toMillis() !== b.start.toMillis() || a.end.toMillis() !== b.end.toMillis();
+
+/**
+ * Whether a change edits a booking's description. The room's sync compares
+ * titles and times with Google, not descriptions, so it can't put a missed
+ * one right (see runMirrorBooking).
+ */
+export const redescribes = (before: BookingDoc | undefined, after: BookingDoc | undefined) =>
+  !!before && !!after && (before.description ?? "") !== (after.description ?? "");
 
 /**
  * Carries a change to a booking made in Board (or at the door) over to the
@@ -100,22 +105,24 @@ export async function mirrorBooking(
 
   if (link) {
     // Just linked, the event already has these details; otherwise only real changes go over.
-    if (!before?.google || sameDetails(before, after)) return null;
+    if (!before?.google) return null;
+    const renamed = before.title !== after.title;
+    const redescribed = redescribes(before, after);
+    const moved = moves(before, after);
+    if (!renamed && !redescribed && !moved) return null;
     // Changes can arrive out of order, and Google would take a late one as the newest edit:
     // send the booking as it is now. Once it stops, or goes, its own change sees to Google.
     // Without a link any more, the room moved to another calendar (see releaseBoardEvents).
     const current = (await bookingsRef(deps.db, officeId).doc(bookingId).get()).data() as BookingDoc | undefined;
     if (current?.status !== "confirmed" || !current.google) return null;
-    // The title only when this change renamed it, so moving a meeting doesn't overwrite one made
-    // private in Google (which the sync keeps out of Board). The description likewise.
+    // Only what this change edited: moving a meeting doesn't overwrite a title made private in
+    // Google (which the sync keeps out of Board), and a new title or description doesn't move
+    // back a meeting moved in Google that the sync hasn't brought over yet.
     const { summary, description, start, end } = eventFor(bookingId, current);
-    const renamed = before.title !== after.title;
-    const redescribed = (before.description ?? "") !== (after.description ?? "");
     await (await client()).patchEvent(current.google.calendarId, current.google.eventId, {
       ...(renamed && { summary }),
       ...(redescribed && { description }),
-      start,
-      end,
+      ...(moved && { start, end }),
     });
     return "patched";
   }
