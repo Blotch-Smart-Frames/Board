@@ -266,6 +266,11 @@ describe("roomsBooking", () => {
       ]);
     });
 
+    it("names a member without a profile as a Board user", async () => {
+      const { bookingId } = await call(as("u-alice", create({ attendees: [{ uid: "u-bob" }] })));
+      expect(booking(bookingId)["attendees"]).toEqual([{ uid: "u-bob", name: "Board user", email: null }]);
+    });
+
     it("only picks members by id, and checks addresses and the limit", async () => {
       seedProfiles();
       await expectError(

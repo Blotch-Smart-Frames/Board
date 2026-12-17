@@ -207,9 +207,10 @@ export async function resolveAttendees(
     const found = await users.where("email", "in", emails.slice(i, i + IN_QUERY_LIMIT)).get();
     for (const doc of found.docs) {
       if (!members.has(doc.id)) continue;
-      const profile = doc.data() as Partial<User>;
+      // Found by its address, so it has one.
+      const profile = doc.data() as Partial<User> & { email: string };
       profiles.set(doc.id, profile);
-      if (profile.email) memberByEmail.set(profile.email, doc.id);
+      memberByEmail.set(profile.email, doc.id);
     }
   }
 
@@ -226,7 +227,8 @@ export async function resolveAttendees(
     }
     if (seen.has(uid)) continue;
     seen.add(uid);
-    const profile = profiles.get(uid) ?? {};
+    // Every member picked by id has an entry, if only an empty one, and every member found by address.
+    const profile = profiles.get(uid)!;
     const email = profile.email || null;
     if (email) seen.add(`email:${email}`);
     attendees.push({ uid, name: profile.displayName || email || "Board user", email });
