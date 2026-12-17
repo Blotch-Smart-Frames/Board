@@ -166,6 +166,8 @@ describe('CalendarDrag', () => {
     });
 
     expect(calendar.slotAt(point(1, 9, 20))).toBeNull();
+    // Nor in a quarter hour that's over, though the half hour from it runs on past now.
+    expect(calendar.slotAt(point(1, 9, 50))).toBeNull();
     expect(calendar.slotAt(point(0, 15))).toBeNull();
     expect(calendar.slotAt(point(1, 14, 30))).toBeNull();
     calendar.begin('create', pointer(point(1, 14, 30)), point(1, 14, 30), { column: 1 });
@@ -200,13 +202,14 @@ describe('CalendarDrag', () => {
   });
 
   it('keeps the slot pressed when dragged wholly into the past', () => {
-    // A press on the quarter hour under way books from now; dragged up, it still does.
+    // A press at the top of the quarter hour under way books its half hour from
+    // now; dragged up off it, into the past, it still does.
     const calendar = dragFrom('2026-10-12', { now: signal(at(13, 10, 10)) });
-    drag(calendar, 'create', point(1, 9, 55), point(1, 9, 20), { column: 1 });
+    drag(calendar, 'create', point(1, 10), point(1, 9, 20), { column: 1 });
     expect(calendar.preview()).toEqual({
       booking: null,
       start: at(13, 10, 10),
-      end: at(13, 10, 15),
+      end: at(13, 10, 30),
     });
   });
 

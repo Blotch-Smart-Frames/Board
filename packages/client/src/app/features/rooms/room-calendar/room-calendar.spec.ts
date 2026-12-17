@@ -283,19 +283,24 @@ describe('RoomCalendar', () => {
   });
 
   it("can't book the past, and books a slot under way from now", async () => {
-    const { slotPicked } = await setUp([]);
+    const store = makeStore();
+    store.now.set(at(13, 10, 5));
+    const { slotPicked } = await setUp([], { store });
+    const click = (target: Element, at: ReturnType<typeof pointer>) => {
+      fireEvent.pointerDown(target, at);
+      fireEvent.pointerUp(target, at);
+      fireEvent.click(target, at);
+    };
 
-    fireEvent.pointerDown(day('Monday, October 12'), pointer(0, 9));
+    // A day gone by, or the quarter hour before now, though the half hour from it runs past now.
+    click(day('Monday, October 12'), pointer(0, 9));
     expect(slotGhost()).toBeNull();
-    fireEvent.pointerUp(day('Monday, October 12'), pointer(0, 9));
-    fireEvent.click(day('Monday, October 12'), pointer(0, 9));
+    click(day('Tuesday, October 13'), pointer(1, 9, 50));
     expect(slotPicked).not.toHaveBeenCalled();
     expect(Element.prototype.setPointerCapture).not.toHaveBeenCalled();
 
-    fireEvent.pointerDown(day('Tuesday, October 13'), pointer(1, 9, 50));
-    fireEvent.pointerUp(day('Tuesday, October 13'), pointer(1, 9, 50));
-    fireEvent.click(day('Tuesday, October 13'), pointer(1, 9, 50));
-    expect(slotPicked).toHaveBeenCalledWith({ start: NOW, end: at(13, 10, 15) });
+    click(day('Tuesday, October 13'), pointer(1, 10, 2));
+    expect(slotPicked).toHaveBeenCalledWith({ start: at(13, 10, 5), end: at(13, 10, 30) });
   });
 
   it('ignores a right click', async () => {

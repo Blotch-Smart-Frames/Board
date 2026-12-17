@@ -160,6 +160,8 @@ export class CalendarDrag {
       start,
       Math.min(start + CLICKED_SLOT_MINUTES, DAY_MINUTES),
     );
+    // A quarter hour that's over books nothing, though the half hour from it runs on past now.
+    if (slot.start + SNAP_MINUTES * MINUTE <= this.nextMinute()) return null;
     return this.fit(slot, this.freeAt(point));
   }
 
@@ -216,13 +218,18 @@ export class CalendarDrag {
   private freeAt(point: GridPoint): TimeSpan | null {
     const zone = this.hooks.timeZone();
     const first = this.hooks.firstDay();
-    const now = Math.ceil(this.hooks.now() / MINUTE) * MINUTE;
+    const now = this.nextMinute();
     const pointed = instantAt(first, point.column * DAY_MINUTES + Math.floor(point.minutes), zone);
     const day = dayKeyBounds(addDays(first, point.column), zone);
     return freeTimeAround(Math.max(pointed, now), this.hooks.taken(), {
       start: Math.max(day.start, now),
       end: day.end,
     });
+  }
+
+  /** Now, or the next whole minute once the clock has gone past one: the earliest a booking can start. */
+  private nextMinute(): number {
+    return Math.ceil(this.hooks.now() / MINUTE) * MINUTE;
   }
 
   /** The part of `span` inside `free`, or null when they don't meet. */
