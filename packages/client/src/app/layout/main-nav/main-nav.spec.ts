@@ -151,6 +151,19 @@ describe('MainNav', () => {
       await user.click(screen.getByRole('button', { name: /account menu/i }));
       const menu = await screen.findByRole('menu');
       expect(within(menu).queryAllByRole('menuitemradio')).toHaveLength(0);
+      expect(within(menu).queryByRole('menuitem', { name: /organization settings/i })).toBeNull();
+    });
+
+    it("links to the current organization's settings", async () => {
+      const user = userEvent.setup();
+      const { providers } = setup(alice, { orgs: [acme], current: 'acme' });
+      await render(MainNav, { providers });
+
+      await user.click(screen.getByRole('button', { name: /account menu/i }));
+
+      expect(
+        await screen.findByRole('menuitem', { name: /organization settings/i }),
+      ).toHaveAttribute('href', '/organization');
     });
 
     it('makes a new organization and switches to it', async () => {

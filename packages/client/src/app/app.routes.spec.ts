@@ -6,11 +6,13 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { AgendaPage } from './features/agenda/agenda-page';
 import { ConnectPage } from './features/connect/connect-page';
 import { DashboardPage } from './features/dashboard/dashboard-page';
+import { OrganizationSettingsPage } from './features/organizations/organization-settings/organization-settings-page';
 import { RoomsPage } from './features/rooms/rooms-page/rooms-page';
 import { WalkUpPage } from './features/rooms/walk-up-page/walk-up-page';
 import { BoardWorkspace } from './layout/board-workspace/board-workspace';
 import {
   boardPaths,
+  loadOrganizationSettingsPage,
   loadRoomsPage,
   loadWalkUpPage,
   pageWithOptionalParams,
@@ -38,14 +40,16 @@ describe('app routes', () => {
       { path: 'agenda', component: AgendaPage },
       { matcher: boardPaths, component: BoardWorkspace },
       { matcher: roomsPaths, loadComponent: loadRoomsPage },
+      { path: 'organization', loadComponent: loadOrganizationSettingsPage },
       { path: 'r/:officeId/:roomId', loadComponent: loadWalkUpPage },
       { path: 'connect', component: ConnectPage },
     ]);
   });
 
-  it('lazy-loads the rooms and walk-up pages', async () => {
+  it('lazy-loads the rooms, walk-up and organization settings pages', async () => {
     expect(await loadRoomsPage()).toBe(RoomsPage);
     expect(await loadWalkUpPage()).toBe(WalkUpPage);
+    expect(await loadOrganizationSettingsPage()).toBe(OrganizationSettingsPage);
   });
 
   it('matches the board page with and without a board', () => {

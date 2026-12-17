@@ -8,6 +8,7 @@ import {
   lucideLayoutDashboard,
   lucideLogOut,
   lucidePlus,
+  lucideSettings,
 } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDropdownMenuImports } from '@spartan-ng/helm/dropdown-menu';
@@ -44,6 +45,7 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
       lucideLayoutDashboard,
       lucideLogOut,
       lucidePlus,
+      lucideSettings,
     }),
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -154,6 +156,12 @@ import { ThemeToggle } from '../theme-toggle/theme-toggle';
                   </button>
                 }
               </hlm-dropdown-menu-group>
+              @if (organizations.currentOrg()) {
+                <a hlmDropdownMenuItem routerLink="/organization">
+                  <ng-icon name="lucideSettings" class="mr-2" />
+                  Organization settings
+                </a>
+              }
               <button hlmDropdownMenuItem (triggered)="createDialog().open()">
                 <ng-icon name="lucidePlus" class="mr-2" />
                 New organization
