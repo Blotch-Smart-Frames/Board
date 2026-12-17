@@ -252,9 +252,30 @@ describe('RoomCalendar', () => {
 
     fireEvent.pointerDown(day('Thursday, October 15'), pointer(3, 14, 7));
     fireEvent.pointerUp(day('Thursday, October 15'), pointer(3, 14, 7));
+    // Not until the click that follows: the booking form would take it for a click outside, and close.
+    expect(slotPicked).not.toHaveBeenCalled();
+    fireEvent.click(day('Thursday, October 15'), pointer(3, 14, 7));
 
+    expect(slotPicked).toHaveBeenCalledOnce();
     expect(slotPicked).toHaveBeenCalledWith({ start: at(15, 14), end: at(15, 14, 30) });
     expect(Element.prototype.setPointerCapture).toHaveBeenCalledWith(1);
+
+    // A click with no press on the calendar before it books nothing.
+    fireEvent.click(day('Thursday, October 15'), pointer(3, 14, 7));
+    expect(slotPicked).toHaveBeenCalledOnce();
+  });
+
+  it('forgets a slot whose click never came once a booking is pressed', async () => {
+    const { slotPicked, bookingOpened } = await setUp();
+
+    fireEvent.pointerDown(day('Thursday, October 15'), pointer(3, 14));
+    fireEvent.pointerUp(day('Thursday, October 15'), pointer(3, 14));
+    fireEvent.pointerDown(block('mine'), pointer(2, 9, 10));
+    fireEvent.pointerUp(block('mine'), pointer(2, 9, 10));
+    fireEvent.click(block('mine'));
+
+    expect(bookingOpened).toHaveBeenCalledWith(mine);
+    expect(slotPicked).not.toHaveBeenCalled();
   });
 
   it("can't book the past, and books a slot under way from now", async () => {
@@ -262,10 +283,12 @@ describe('RoomCalendar', () => {
 
     fireEvent.pointerDown(day('Monday, October 12'), pointer(0, 9));
     fireEvent.pointerUp(day('Monday, October 12'), pointer(0, 9));
+    fireEvent.click(day('Monday, October 12'), pointer(0, 9));
     expect(slotPicked).not.toHaveBeenCalled();
 
     fireEvent.pointerDown(day('Tuesday, October 13'), pointer(1, 9, 50));
     fireEvent.pointerUp(day('Tuesday, October 13'), pointer(1, 9, 50));
+    fireEvent.click(day('Tuesday, October 13'), pointer(1, 9, 50));
     expect(slotPicked).toHaveBeenCalledWith({ start: NOW, end: at(13, 10, 15) });
   });
 
@@ -290,6 +313,7 @@ describe('RoomCalendar', () => {
     expect(within(thursday).getByText('1:00 PM – 2:30 PM')).toBeInTheDocument();
     expect(within(day('Friday, October 16')).queryByText(/PM – /)).toBeNull();
     fireEvent.pointerUp(thursday, pointer(3, 14, 20));
+    fireEvent.click(thursday, pointer(3, 14, 20));
 
     expect(slotPicked).toHaveBeenCalledWith({ start: at(15, 13), end: at(15, 14, 30) });
     expect(within(thursday).queryByText('1:00 PM – 2:30 PM')).toBeNull();
@@ -300,6 +324,7 @@ describe('RoomCalendar', () => {
 
     fireEvent.pointerDown(day('Sunday, October 18'), { clientX: 2000, clientY: -40, pointerId: 1 });
     fireEvent.pointerUp(day('Sunday, October 18'), { clientX: 2000, clientY: -40, pointerId: 1 });
+    fireEvent.click(day('Sunday, October 18'), { clientX: 2000, clientY: -40 });
 
     expect(slotPicked).toHaveBeenCalledWith({ start: at(18, 0), end: at(18, 0, 30) });
   });
@@ -310,6 +335,7 @@ describe('RoomCalendar', () => {
 
     fireEvent.pointerDown(day('Wednesday, October 14'), { clientX: 30, clientY: 0, pointerId: 1 });
     fireEvent.pointerUp(day('Wednesday, October 14'), { clientX: 30, clientY: 0, pointerId: 1 });
+    fireEvent.click(day('Wednesday, October 14'), { clientX: 30, clientY: 0 });
 
     expect(slotPicked).toHaveBeenCalledWith({ start: at(14, 0), end: at(14, 0, 30) });
   });

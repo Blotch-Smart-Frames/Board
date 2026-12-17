@@ -1,9 +1,9 @@
 /**
  * Booking a meeting room and looking after the booking: booking from a room's card or its own page,
- * at the time suggested or one picked by hand, seeing the booking on the room's calendar and in the
- * day's list, changing and cancelling it, ending a meeting early, extending it, and checking in to
- * one that needs it. A booking that clashes with another is refused, and a member sees other
- * people's bookings only as details.
+ * at the time suggested, one picked by hand or a slot clicked on the room's calendar, seeing the
+ * booking on the room's calendar and in the day's list, changing and cancelling it, ending a
+ * meeting early, extending it, and checking in to one that needs it. A booking that clashes with
+ * another is refused, and a member sees other people's bookings only as details.
  *
  * Each office here keeps a time zone in which it is mid-morning, so the meetings booked for the
  * next few hours all fall on the office's today, whenever the suite runs.
@@ -115,6 +115,44 @@ test.describe("Bookings", () => {
 
     const { data: booking } = await onlyBooking(request, office.officeId);
     expect([millis(booking.start), millis(booking.end)]).toEqual([start, end]);
+  });
+
+  test("books a slot clicked on the room's calendar", async ({
+    authenticatedPage: page,
+    request,
+    testUser,
+  }) => {
+    const timeZone = midMorningTimeZone();
+    const office = await seedOffice(request, testUser.uid, { timeZone });
+    const { roomId } = office.rooms[0]!;
+    await page.goto(`/rooms/${office.officeId}/${roomId}`);
+
+    // Today's column, clicked inside the quarter hour two hours from now. An hour on the calendar
+    // is 48px tall, so a minute is 0.8px from the column's midnight.
+    const start = quarterHourFromNow(120);
+    const [hours, minutes] = inputTime(start, timeZone).split(":").map(Number) as [number, number];
+    const today = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+    }).format(Date.now());
+    const column = page.getByRole("group", { name: today });
+    const { width } = (await column.boundingBox())!;
+    await column.click({ position: { x: width / 2, y: (hours * 60 + minutes + 7) * 0.8 } });
+
+    // The click that picked the slot doesn't count as one outside the form, so the form stays open.
+    const dialog = getDialog(page);
+    await expect(dialog.getByRole("heading", { name: "Book Focus Room" })).toBeVisible();
+    await expect(dialog.getByLabel("Start")).toHaveValue(inputTime(start, timeZone));
+    await expect(dialog.getByLabel("End")).toHaveValue(inputTime(start + 30 * MINUTE, timeZone));
+    await dialog.getByLabel("What's it for?").fill("Design sync");
+    await dialog.getByRole("button", { name: "Book" }).click();
+    await expect(dialog).toBeHidden();
+
+    await expect(calendarBlock(page, "Design sync")).toBeVisible();
+    const { data: booking } = await onlyBooking(request, office.officeId);
+    expect([millis(booking.start), millis(booking.end)]).toEqual([start, start + 30 * MINUTE]);
   });
 
   test("refuses a booking that clashes with another", async ({

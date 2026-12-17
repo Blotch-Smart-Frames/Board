@@ -552,6 +552,32 @@ describe('RoomSchedule', () => {
       );
     });
 
+    it('keeps the booking form open after the click that picked its slot', async () => {
+      // Each day's column is 100px wide from x = 56, and a minute is 0.8px.
+      const rect = vi
+        .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+        .mockReturnValue({ left: 56, top: 0, width: 700, height: 1152 } as DOMRect);
+      // jsdom doesn't capture pointers.
+      Element.prototype.setPointerCapture = vi.fn();
+      try {
+        const { fixture } = await setUp(makeStore(), [], { view: 'calendar' });
+        const thursday = screen.getByRole('group', { name: 'Thursday, October 15' });
+        const at2pm = { clientX: 406, clientY: 14 * 60 * 0.8, pointerId: 1, button: 0 };
+
+        // As a browser sends them: the click comes once the pointer is up.
+        fireEvent.pointerDown(thursday, at2pm);
+        fireEvent.pointerUp(thursday, at2pm);
+        fireEvent.click(thursday, at2pm);
+        await fixture.whenStable();
+
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
+        expect(screen.getByLabelText('Start')).toHaveValue('14:00');
+      } finally {
+        rect.mockRestore();
+      }
+    });
+
     it('edits a booking of yours opened on it', async () => {
       const user = userEvent.setup();
       const later = booking('later', 60, 90);

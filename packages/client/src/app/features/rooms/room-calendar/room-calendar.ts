@@ -136,6 +136,7 @@ const TONES = {
         (pointermove)="onPointerMove($event)"
         (pointerup)="onPointerUp($event)"
         (pointercancel)="cancelDrag()"
+        (click)="onGridClick()"
       >
         <div class="relative" aria-hidden="true">
           @for (label of hourLabels; track $index) {
@@ -296,6 +297,12 @@ export class RoomCalendar {
   private readonly pending = signal<ReadonlyMap<string, Pending>>(new Map());
   /** Set when a booking was dragged, so the click that ends the drag doesn't open it too. */
   private dragged = false;
+  /**
+   * A slot picked as the pointer came up, handed over on the click that
+   * follows, as a booking opens on its click. The booking form would take
+   * that click for one outside it, and close, if it opened any sooner.
+   */
+  private picked: PickedSlot | null = null;
 
   // Open on the current time when today is on show, otherwise on the morning.
   private readonly openOnNow = afterNextRender(() => {
@@ -448,6 +455,7 @@ export class RoomCalendar {
   });
 
   protected onSlotPointerDown(event: PointerEvent, column: number): void {
+    this.picked = null;
     if (event.button !== 0) return;
     this.dragged = false;
     this.drag.begin('create', event, this.locate(event), { column });
@@ -457,6 +465,7 @@ export class RoomCalendar {
   protected onBookingPointerDown(event: PointerEvent, block: Block, kind: DragKind): void {
     // Never start a new booking from a press on one; a booking that can't move still opens on click.
     event.stopPropagation();
+    this.picked = null;
     if (event.button !== 0) return;
     this.dragged = false;
     const allowed = kind === 'resize-end' ? block.canResizeEnd : block.canMove;
@@ -476,11 +485,17 @@ export class RoomCalendar {
     const result = this.drag.end(event);
     if (!result) return;
     if (result.kind === 'pick') {
-      this.pick(result);
+      this.picked = { start: result.start, end: result.end };
       return;
     }
     this.dragged = true;
     void this.change(result.booking, { start: result.start, end: result.end });
+  }
+
+  protected onGridClick(): void {
+    const picked = this.picked;
+    this.picked = null;
+    if (picked) this.pick(picked);
   }
 
   protected onBookingClick(booking: Booking): void {
