@@ -92,11 +92,39 @@ describe('BoardsSidebar', () => {
     expect(screen.getByText(/no boards yet/i)).toBeInTheDocument();
   });
 
-  it('shows a spinner while boards are loading', async () => {
+  it('shows placeholder boards while boards are loading', async () => {
     const { providers } = setup([], true);
     await render(BoardsSidebar, { providers });
 
-    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading boards' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Boards' })).not.toBeInTheDocument();
+  });
+
+  // Boards have drag handles before their names, except on touch screens.
+  it.each([
+    { device: 'with a mouse', touch: false, indented: true },
+    { device: 'on a touch screen', touch: true, indented: false },
+  ])('lines placeholder boards up with the boards $device', async ({ touch, indented }) => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({
+        matches: touch,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        // CDK's BreakpointObserver still uses the legacy MediaQueryList API.
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+      })),
+    );
+    try {
+      const { providers } = setup([], true);
+      await render(BoardsSidebar, { providers });
+
+      const row = screen.getByRole('status', { name: 'Loading boards' }).firstElementChild;
+      expect(row?.classList.contains('ps-7')).toBe(indented);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('creates a board and navigates to it', async () => {

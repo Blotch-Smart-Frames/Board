@@ -67,7 +67,7 @@ type TabId = 'details' | 'sprint' | 'history' | 'advanced';
             <h3 hlmDialogTitle>Moving task…</h3>
           </hlm-dialog-header>
           <div class="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-3">
-            <hlm-spinner class="text-[2rem]" />
+            <hlm-spinner class="size-8" />
             <p class="text-sm">Moving to {{ pending.boardTitle }}…</p>
           </div>
         } @else if (task(); as task) {

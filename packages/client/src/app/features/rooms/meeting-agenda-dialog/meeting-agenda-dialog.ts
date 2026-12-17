@@ -6,6 +6,7 @@ import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmLabelImports } from '@spartan-ng/helm/label';
 import { HlmSelectImports } from '@spartan-ng/helm/select';
+import { HlmSkeleton } from '@spartan-ng/helm/skeleton';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { collectionSignal } from '../../../core/interop/signal-interop';
@@ -39,6 +40,7 @@ type TaskGroup = { id: string; title: string; tasks: MeetingTask[] };
     HlmFieldImports,
     HlmLabelImports,
     HlmSelectImports,
+    HlmSkeleton,
     HlmSpinner,
     DialogBody,
   ],
@@ -101,7 +103,17 @@ type TaskGroup = { id: string; title: string; tasks: MeetingTask[] };
                   </fieldset>
                 }
               } @else {
-                <hlm-spinner class="size-5" />
+                <div class="flex flex-col gap-1" role="status" aria-label="Loading tasks">
+                  <div class="mb-1 flex h-5 items-center" aria-hidden="true">
+                    <hlm-skeleton class="h-3.5 w-24" />
+                  </div>
+                  @for (width of [70, 50, 85]; track $index) {
+                    <div class="flex h-5 items-center gap-2" aria-hidden="true">
+                      <hlm-skeleton class="size-4 shrink-0 rounded-[4px]" />
+                      <hlm-skeleton class="h-3.5" [style.width.%]="width" />
+                    </div>
+                  }
+                </div>
               }
 
               <label hlmLabel class="leading-snug">

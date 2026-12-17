@@ -217,7 +217,7 @@ describe('OfficeGoogleDialog', () => {
       expect(screen.getByLabelText('Huddle')).toHaveTextContent('Team (read only)');
     });
 
-    it('shows a spinner while the calendars load, then asks for a room when there are none', async () => {
+    it('shows a placeholder while the calendars load, then asks for a room when there are none', async () => {
       let resolve!: (calendars: GoogleCalendarOption[]) => void;
       const admin = adminService();
       admin.listGoogleCalendars.mockReturnValueOnce(new Promise((done) => (resolve = done)));

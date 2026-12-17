@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { provideIcons } from '@ng-icons/core';
 import { lucideFlame, lucideTicket } from '@ng-icons/lucide';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { AuthStore } from '../../core/auth/auth.store';
 import { UserAvatar } from '../../shared/components/user-avatar/user-avatar';
 import { ActivityTimeline } from './activity-timeline/activity-timeline';
+import { DashboardSkeleton } from './dashboard-skeleton/dashboard-skeleton';
 import { DashboardStore } from './data/dashboard.store';
 import { MetricCard } from './metric-card/metric-card';
 import { StatusBreakdown } from './status-breakdown/status-breakdown';
@@ -22,7 +22,14 @@ function computeGreeting(now: Date): string {
 
 @Component({
   selector: 'app-dashboard-page',
-  imports: [HlmSpinner, MetricCard, StatusBreakdown, UrgentTickets, ActivityTimeline, UserAvatar],
+  imports: [
+    ActivityTimeline,
+    DashboardSkeleton,
+    MetricCard,
+    StatusBreakdown,
+    UrgentTickets,
+    UserAvatar,
+  ],
   providers: [DashboardStore, provideIcons({ lucideFlame, lucideTicket })],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -56,9 +63,7 @@ function computeGreeting(now: Date): string {
         </header>
 
         @if (isLoading()) {
-          <div class="flex items-center justify-center py-16">
-            <hlm-spinner />
-          </div>
+          <app-dashboard-skeleton />
         } @else {
           <!-- Metric grid -->
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

@@ -8,6 +8,7 @@ import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { BoardStore } from '../../features/board/data/board.store';
 import { BoardsSidebar, type ViewMode } from '../../features/boards/boards-sidebar/boards-sidebar';
 import { UserBoardsStore } from '../../features/boards/data/user-boards.store';
+import { BoardColumnsSkeleton } from '../../features/board/board-columns-skeleton/board-columns-skeleton';
 import { KanbanBoard } from '../../features/board/kanban-board/kanban-board';
 import { TimelineView } from '../../features/timeline/timeline-view/timeline-view';
 import { BackgroundImageUpload } from '../../features/board/background-image-upload/background-image-upload';
@@ -23,6 +24,7 @@ import { LoadError } from '../../shared/components/load-error/load-error';
     HlmButton,
     HlmEmptyImports,
     HlmSpinner,
+    BoardColumnsSkeleton,
     BoardsSidebar,
     KanbanBoard,
     TimelineView,
@@ -64,9 +66,13 @@ import { LoadError } from '../../shared/components/load-error/load-error';
             />
           </div>
         } @else if (store.isLoading()) {
-          <div class="flex h-full items-center justify-center">
-            <hlm-spinner />
-          </div>
+          @if (viewMode() === 'kanban') {
+            <app-board-columns-skeleton class="h-full" [filters]="true" />
+          } @else {
+            <div class="flex h-full items-center justify-center">
+              <hlm-spinner class="size-6" />
+            </div>
+          }
         } @else if (!store.board()) {
           <div class="flex h-full flex-col items-center justify-center gap-2 text-center">
             <h2 class="text-xl font-medium">Board not found</h2>

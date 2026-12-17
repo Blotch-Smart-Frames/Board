@@ -179,13 +179,15 @@ describe('RoomSchedule', () => {
     expect(screen.queryByText(/Free until/)).not.toBeInTheDocument();
   });
 
-  it('shows a spinner until the bookings load', async () => {
+  it('shows placeholder bookings until they load', async () => {
     await setUp();
 
+    expect(screen.getByRole('status', { name: 'Loading bookings' })).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Bookings' })).not.toBeInTheDocument();
     expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
     emit([]);
     expect(await screen.findByText('Nothing booked')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading bookings' })).not.toBeInTheDocument();
   });
 
   it.each(['list', 'calendar'] as const)(
@@ -472,11 +474,12 @@ describe('RoomSchedule', () => {
     expect(store.bookingsQuery).not.toHaveBeenCalled();
   });
 
-  it('shows a spinner while the rooms load', async () => {
+  it('shows a placeholder room while the rooms load', async () => {
     const store = makeStore();
     store.rooms.set(undefined);
     await setUp(store, []);
 
+    expect(screen.getByRole('status', { name: 'Loading room' })).toBeInTheDocument();
     expect(screen.queryByText('Room not found')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Boardroom' })).not.toBeInTheDocument();
   });

@@ -5,9 +5,9 @@ import { lucideKanbanSquare } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
 import { HlmScrollAreaImports } from '@spartan-ng/helm/scroll-area';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { NgScrollbar } from 'ngx-scrollbar';
 import { BoardBackground } from '../board-background/board-background';
+import { BoardColumnsSkeleton } from '../board-columns-skeleton/board-columns-skeleton';
 import { ListColumn } from '../list-column/list-column';
 import { AddListButton } from '../add-list-button/add-list-button';
 import { TaskDetailDialog } from '../task-detail/task-detail-dialog';
@@ -34,9 +34,9 @@ const LINE_HEIGHT_PX = 16;
     HlmButton,
     HlmEmptyImports,
     HlmScrollAreaImports,
-    HlmSpinner,
     NgScrollbar,
     BoardBackground,
+    BoardColumnsSkeleton,
     ListColumn,
     AddListButton,
     TaskDetailDialog,
@@ -69,9 +69,7 @@ const LINE_HEIGHT_PX = 16;
       >
         <div class="h-full p-4">
           @if (store.isLoadingLists()) {
-            <div class="flex h-full items-center justify-center">
-              <hlm-spinner />
-            </div>
+            <app-board-columns-skeleton class="h-full" />
           } @else if (store.listsWithTasks().length === 0) {
             <div class="flex h-full items-center justify-center">
               <hlm-empty class="w-96">

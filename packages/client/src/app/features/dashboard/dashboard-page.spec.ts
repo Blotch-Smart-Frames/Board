@@ -88,13 +88,13 @@ describe('DashboardPage', () => {
     );
   });
 
-  it('shows a spinner while the board list is loading and hides the grid', async () => {
+  it('shows placeholder cards while the board list is loading', async () => {
     const { providers, componentProviders } = setup({
       store: fakeStore({ isLoadingBoards: true }),
     });
     await render(DashboardPage, { providers, componentProviders });
 
-    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading dashboard' })).toBeInTheDocument();
     expect(screen.queryByText('Total tickets')).not.toBeInTheDocument();
     expect(screen.queryByText('Urgent')).not.toBeInTheDocument();
   });

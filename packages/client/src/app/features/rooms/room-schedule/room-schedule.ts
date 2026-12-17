@@ -20,7 +20,6 @@ import { toast } from '@spartan-ng/brain/sonner';
 import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 import { isMobileSignal } from '../../../core/interop/breakpoint-signal';
 import { collectionSignal } from '../../../core/interop/signal-interop';
@@ -48,9 +47,11 @@ import {
 import { ActionItemsDialog } from '../action-items-dialog/action-items-dialog';
 import { BookingDetailsDialog } from '../booking-details-dialog/booking-details-dialog';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
+import { BookingListSkeleton } from '../booking-list-skeleton/booking-list-skeleton';
 import { MeetingAgendaDialog } from '../meeting-agenda-dialog/meeting-agenda-dialog';
 import { MeetingTasks } from '../meeting-tasks/meeting-tasks';
 import { RoomCalendar, type PickedSlot } from '../room-calendar/room-calendar';
+import { RoomSkeleton } from '../room-skeleton/room-skeleton';
 import { RoomStatusBadge } from '../room-status-badge/room-status-badge';
 
 const MINUTE = 60_000;
@@ -90,10 +91,10 @@ function noteFor(booking: Booking): string | null {
     ActionItemsDialog,
     BookingDetailsDialog,
     BookingDialog,
+    BookingListSkeleton,
     HlmBadge,
     HlmButton,
     HlmEmptyImports,
-    HlmSpinner,
     HlmToggleGroupImports,
     HoldToConfirm,
     LoadError,
@@ -101,6 +102,7 @@ function noteFor(booking: Booking): string | null {
     MeetingTasks,
     NgIcon,
     RoomCalendar,
+    RoomSkeleton,
     RoomStatusBadge,
     RouterLink,
   ],
@@ -309,7 +311,9 @@ function noteFor(booking: Booking): string | null {
           </ul>
         }
       } @else {
-        <hlm-spinner class="mt-6 size-6" />
+        <div class="mt-4" role="status" aria-label="Loading bookings">
+          <app-booking-list-skeleton />
+        </div>
       }
     } @else if (store.rooms()) {
       <hlm-empty class="mt-10">
@@ -319,7 +323,7 @@ function noteFor(booking: Booking): string | null {
         </hlm-empty-header>
       </hlm-empty>
     } @else {
-      <hlm-spinner class="mt-10 size-6" />
+      <app-room-skeleton [view]="view()" />
     }
 
     <app-booking-dialog

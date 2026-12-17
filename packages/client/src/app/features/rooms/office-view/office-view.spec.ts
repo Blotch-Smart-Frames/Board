@@ -103,11 +103,12 @@ function confirm(name: string | RegExp) {
 describe('OfficeView', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('shows a spinner while the office loads', async () => {
+  it('shows a placeholder office while it loads', async () => {
     const store = makeStore();
     store.office.set(undefined);
     await setUp(store);
 
+    expect(screen.getByRole('status', { name: 'Loading rooms' })).toBeInTheDocument();
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(screen.queryByText('Office not found')).not.toBeInTheDocument();
   });
@@ -187,11 +188,13 @@ describe('OfficeView', () => {
     expect(store.retryBookings).toHaveBeenCalled();
   });
 
-  it('shows a spinner while rooms load', async () => {
+  it('shows placeholder rooms while they load, under the office', async () => {
     const store = makeStore();
     store.rooms.set(undefined);
     await setUp(store);
 
+    expect(screen.getByRole('heading', { name: 'HQ' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading rooms' })).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Rooms' })).not.toBeInTheDocument();
     expect(screen.queryByText('No rooms yet')).not.toBeInTheDocument();
   });
