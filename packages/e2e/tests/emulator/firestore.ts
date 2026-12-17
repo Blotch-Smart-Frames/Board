@@ -332,15 +332,16 @@ export type QueriedDocument<T> = {
 
 /**
  * Reads, as the admin, every document in a collection that meets all of `filters`. The collection
- * is a top-level one, or one under `parent` (`offices/abc` for that office's bookings). Asked of
- * the emulator as a query rather than read back document by document, so finding one account's
- * boards costs the same however many boards the other workers' accounts hold.
+ * is a top-level one, or one under `parent` (`offices/abc` for that office's bookings), or, with
+ * `group`, every collection of that name wherever it sits. Asked of the emulator as a query
+ * rather than read back document by document, so finding one account's boards costs the same
+ * however many boards the other workers' accounts hold.
  */
 export async function queryDocuments<T>(
   request: APIRequestContext,
   collectionId: string,
   filters: readonly FieldFilter[],
-  { parent }: { readonly parent?: string } = {},
+  { parent, group = false }: { readonly parent?: string; readonly group?: boolean } = {},
 ): Promise<QueriedDocument<T>[]> {
   const where = filters.map(({ fieldPath, op, value }) => ({
     fieldFilter: { field: { fieldPath }, op, value: toFirestoreValue(value) },
@@ -349,7 +350,7 @@ export async function queryDocuments<T>(
     headers: { Authorization: `Bearer ${EMULATOR_ADMIN_TOKEN}` },
     data: {
       structuredQuery: {
-        from: [{ collectionId }],
+        from: [{ collectionId, allDescendants: group }],
         ...(where.length === 0
           ? {}
           : where.length === 1

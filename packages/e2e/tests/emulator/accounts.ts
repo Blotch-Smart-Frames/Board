@@ -7,6 +7,7 @@ import { type APIRequestContext } from "@playwright/test";
 
 import { type GoogleProfile, signInWithIdp } from "./auth";
 import { seedDocuments } from "./firestore";
+import { organizationDocuments } from "./seed-organization";
 
 /**
  * Someone the suite signs in as, with a token that already reflects their account.
@@ -26,7 +27,8 @@ export type TestUser = GoogleProfile & {
  * Board writes that profile the first time someone signs in, and finds people by its address when
  * a board is shared or an office member is invited, so an account a test only shares with, and
  * never signs in as, still needs one. It is written here as the app writes it, so every account
- * can be found from the moment it exists.
+ * can be found from the moment it exists. So is the organization of their own the app makes at a
+ * first sign-in, at their uid and named for them, so they always have one to work in.
  *
  * Use one when a test needs a person of its own. Most tests take the shared accounts the fixtures
  * hold instead, one set per worker, which costs nothing per test.
@@ -55,6 +57,7 @@ export async function createTestUser(
       photoURL: null,
       updatedAt: new Date(),
     },
+    ...organizationDocuments(uid, uid, { name: `${displayName.split(" ")[0]}'s organization` }),
   });
   return { ...profile, uid, idToken };
 }

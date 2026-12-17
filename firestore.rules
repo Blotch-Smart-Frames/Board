@@ -139,6 +139,268 @@ service cloud.firestore {
         && (!changed.hasAny(['name']) || isTitle(after.name));
     }
 
+    // --- Organizations ---
+
+    // Every permission a role can hold: ORG_PERMISSIONS in
+    // packages/model/src/organizations.ts.
+    function allPermissions() {
+      return [
+          'organization.edit', 'members.add', 'members.remove', 'roles.assign', 'roles.manage',
+          'boards.create', 'people.addExternal', 'offices.manage', 'rooms.manage', 'rooms.book',
+          'bookings.manage'];
+    }
+
+    function orgPath(orgId) {
+      return /databases/$(database)/documents/organizations/$(orgId);
+    }
+
+    function memberPath(orgId, uid) {
+      return /databases/$(database)/documents/organizations/$(orgId)/members/$(uid);
+    }
+
+    function rolePath(orgId, roleId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/roles/$(roleId);
+    }
+
+    function isOrgMember(orgId) {
+      return exists(memberPath(orgId, request.auth.uid));
+    }
+
+    // What a role lets its holder do. The built-in roles' permissions are
+    // fixed (BUILT_IN_ROLE_INFO in packages/model/src/organizations.ts); a
+    // custom role's are on its document, and one since deleted allows nothing.
+    function rolePermissions(orgId, role) {
+      return role in ['owner', 'admin'] ? allPermissions()
+        : role == 'roomManager' ? ['boards.create', 'people.addExternal', 'rooms.manage', 'rooms.book']
+        : role == 'member' ? ['boards.create', 'people.addExternal', 'rooms.book']
+        : exists(rolePath(orgId, role)) ? get(rolePath(orgId, role)).data.permissions
+        : [];
+    }
+
+    // What the signed-in person may do in the organization: nothing outside it.
+    function myPermissions(orgId) {
+      return isOrgMember(orgId)
+        ? rolePermissions(orgId, get(memberPath(orgId, request.auth.uid)).data.role)
+        : [];
+    }
+
+    function orgCan(orgId, permission) {
+      return permission in myPermissions(orgId);
+    }
+
+    // No one hands out, or takes away, more than they hold themselves.
+    function canGrantPermissions(orgId, permissions) {
+      return myPermissions(orgId).toSet().hasAll(permissions);
+    }
+
+    function canGrantRole(orgId, role) {
+      return canGrantPermissions(orgId, rolePermissions(orgId, role));
+    }
+
+    // A role a member can be given: a built-in one but the owner's, which only
+    // handing the organization on gives, or one of the organization's own.
+    function isAssignableRole(orgId, role) {
+      return role in ['admin', 'roomManager', 'member']
+        || (role is string && role.matches('r-[A-Za-z0-9]+') && exists(rolePath(orgId, role)));
+    }
+
+    function isValidOrganization(org) {
+      return isText(org.name, 80) && org.name.trim().size() > 0
+        && org.color is string && org.color.matches('#[0-9a-fA-F]{6}');
+    }
+
+    // Someone with the right changing the organization's name or color.
+    function isEditingOrganization(orgId) {
+      return orgCan(orgId, 'organization.edit')
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'color', 'updatedAt'])
+        && isValidOrganization(request.resource.data);
+    }
+
+    // The owner handing the organization to another member in one batch: the
+    // member becomes its owner, and the old owner stays on as an admin.
+    function isHandingOverOrganization(orgId) {
+      let newOwner = request.resource.data.ownerId;
+      return resource.data.ownerId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['ownerId', 'updatedAt'])
+        && newOwner != request.auth.uid
+        && exists(memberPath(orgId, newOwner))
+        && getAfter(memberPath(orgId, newOwner)).data.role == 'owner'
+        && getAfter(memberPath(orgId, request.auth.uid)).data.role == 'admin';
+    }
+
+    // The person making an organization, as its owner, in the same batch.
+    function isFoundingMember(orgId, memberId) {
+      let member = request.resource.data;
+      return memberId == request.auth.uid
+        && member.role == 'owner'
+        && member.addedBy == null
+        && !exists(orgPath(orgId))
+        && getAfter(orgPath(orgId)).data.ownerId == request.auth.uid;
+    }
+
+    // Someone who can add members adding a person, with a role no stronger
+    // than their own.
+    function isAddedMember(orgId) {
+      let member = request.resource.data;
+      return orgCan(orgId, 'members.add')
+        && member.addedBy == request.auth.uid
+        && isAssignableRole(orgId, member.role)
+        && canGrantRole(orgId, member.role);
+    }
+
+    // A person joining with the role they were invited to by the address they
+    // signed in with, taking the invitation in the same batch.
+    function isAcceptingInvite(orgId, memberId) {
+      let invite = /databases/$(database)/documents/organizations/$(orgId)/invites/$(request.auth.token.email.lower());
+      return memberId == request.auth.uid
+        && request.auth.token.email_verified == true
+        && exists(invite)
+        && request.resource.data.role == get(invite).data.role
+        && request.resource.data.addedBy == get(invite).data.invitedBy
+        && !existsAfter(invite);
+    }
+
+    // Someone who can change roles giving a member another one. Both the role
+    // they had and the one they're given must be no stronger than the
+    // changer's own, and the owner's role is never changed this way.
+    function isChangingRole(orgId, memberId) {
+      return orgCan(orgId, 'roles.assign')
+        && memberId != get(orgPath(orgId)).data.ownerId
+        && isAssignableRole(orgId, request.resource.data.role)
+        && canGrantRole(orgId, resource.data.role)
+        && canGrantRole(orgId, request.resource.data.role);
+    }
+
+    // The two members' sides of the owner handing the organization on.
+    function isHandingOverMembership(orgId, memberId) {
+      let ownerBefore = get(orgPath(orgId)).data.ownerId;
+      let ownerAfter = getAfter(orgPath(orgId)).data.ownerId;
+      return ownerBefore == request.auth.uid
+        && ownerAfter != ownerBefore
+        && ((memberId == ownerAfter && request.resource.data.role == 'owner')
+            || (memberId == ownerBefore && request.resource.data.role == 'admin'));
+    }
+
+    function isValidRole(role) {
+      return role.keys().hasOnly(['name', 'permissions', 'createdAt', 'updatedAt'])
+        && isText(role.name, 40) && role.name.trim().size() > 0
+        && role.permissions is list
+        && role.permissions.toSet().size() == role.permissions.size()
+        && role.permissions.hasOnly(allPermissions());
+    }
+
+    // Tombstones of deleted organizations. Their ids can't be used again:
+    // until the cleanupDeletedOrganization function finishes, the old boards
+    // and offices are still there, and a new organization at the same id
+    // would let its creator into them.
+    match /deletedOrganizations/{orgId} {
+      allow create: if isAuthenticated()
+        && get(orgPath(orgId)).data.ownerId == request.auth.uid
+        && !existsAfter(orgPath(orgId))
+        && request.resource.data.keys().hasOnly(['deletedAt'])
+        && request.resource.data.deletedAt == request.time;
+    }
+
+    match /organizations/{orgId} {
+      allow read: if isAuthenticated() && isOrgMember(orgId);
+      // Made with its owner's membership in the same batch. A person's own
+      // organization takes their uid as its id, so making it twice can't make
+      // two of them; any other takes an id Firestore made up, 20 characters
+      // long, so no one can take another person's uid first.
+      allow create: if isAuthenticated()
+        && (orgId == request.auth.uid || orgId.size() == 20)
+        && request.resource.data.keys()
+            .hasOnly(['name', 'color', 'ownerId', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidOrganization(request.resource.data)
+        && getAfter(memberPath(orgId, request.auth.uid)).data.role == 'owner'
+        && !exists(/databases/$(database)/documents/deletedOrganizations/$(orgId));
+      allow update: if isAuthenticated()
+        && (isEditingOrganization(orgId) || isHandingOverOrganization(orgId));
+      // Its boards, offices and everything else are removed by the
+      // cleanupDeletedOrganization function. The owner retires the id with a
+      // tombstone in the same batch.
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/deletedOrganizations/$(orgId));
+
+      // Who belongs, and with which role. Everyone in the organization sees
+      // who else is in it.
+      match /members/{memberId} {
+        allow read: if isAuthenticated() && isOrgMember(orgId);
+        allow create: if isAuthenticated()
+          && request.resource.data.keys().hasOnly(['uid', 'role', 'addedBy', 'joinedAt'])
+          && request.resource.data.uid == memberId
+          && request.resource.data.joinedAt == request.time
+          && (isFoundingMember(orgId, memberId)
+              || isAddedMember(orgId)
+              || isAcceptingInvite(orgId, memberId));
+        allow update: if isAuthenticated()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && (isChangingRole(orgId, memberId) || isHandingOverMembership(orgId, memberId));
+        // A member leaving, or someone who can remove members taking out one
+        // whose role is no stronger than theirs. The owner hands the
+        // organization on before leaving it.
+        allow delete: if isAuthenticated()
+          && memberId != get(orgPath(orgId)).data.ownerId
+          && (memberId == request.auth.uid
+              || (orgCan(orgId, 'members.remove') && canGrantRole(orgId, resource.data.role)));
+      }
+
+      // The organization's own roles. Whoever manages them can make or change
+      // one only within their own permissions, so no one makes a role
+      // stronger than theirs to hand out.
+      match /roles/{roleId} {
+        allow read: if isAuthenticated() && isOrgMember(orgId);
+        allow create: if isAuthenticated()
+          && orgCan(orgId, 'roles.manage')
+          && roleId.matches('r-[A-Za-z0-9]+')
+          && isValidRole(request.resource.data)
+          && canGrantPermissions(orgId, request.resource.data.permissions);
+        allow update: if isAuthenticated()
+          && orgCan(orgId, 'roles.manage')
+          && isValidRole(request.resource.data)
+          && canGrantPermissions(orgId, resource.data.permissions)
+          && canGrantPermissions(orgId, request.resource.data.permissions);
+        // Anyone left holding a deleted role can do nothing until given
+        // another; the app moves them to Member in the same batch.
+        allow delete: if isAuthenticated()
+          && orgCan(orgId, 'roles.manage')
+          && canGrantPermissions(orgId, resource.data.permissions);
+      }
+
+      // People added by an address no one has signed in to Board with yet,
+      // by the address in lower case. They join when they first sign in.
+      match /invites/{email} {
+        allow read: if isAuthenticated() && isOrgMember(orgId);
+        allow create: if isAuthenticated()
+          && orgCan(orgId, 'members.add')
+          && request.resource.data.keys().hasOnly(['email', 'role', 'invitedBy', 'createdAt'])
+          && request.resource.data.email == email
+          && email == email.lower()
+          && isText(email, 254)
+          && email.matches('[^@ ]+@[^@ ]+[.][^@ ]+')
+          && request.resource.data.invitedBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && isAssignableRole(orgId, request.resource.data.role)
+          && canGrantRole(orgId, request.resource.data.role);
+        allow delete: if isAuthenticated()
+          && (orgCan(orgId, 'members.add') || isOwnEmail(email));
+      }
+    }
+
+    // A person's own memberships, so the app can list their organizations.
+    match /{path=**}/members/{memberId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    // Invitations to the address a person signed in with, so the app can
+    // take them up at sign-in.
+    match /{path=**}/invites/{email} {
+      allow read: if isAuthenticated() && isOwnEmail(resource.data.email);
+    }
+
     // --- Offices (meeting rooms) ---
 
     function officeData(officeId) {

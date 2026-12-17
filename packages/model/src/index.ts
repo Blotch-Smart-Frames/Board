@@ -346,5 +346,6 @@ export type DecideMcpConnectRequestResult = {
   redirectUrl: string;
 };
 
+export * from './organizations';
 export * from './rooms';
 export * from './zoned-time';

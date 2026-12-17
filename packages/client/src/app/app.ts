@@ -9,6 +9,7 @@ import { toast } from '@spartan-ng/brain/sonner';
 import { AuthStore } from './core/auth/auth.store';
 import { ThemeService } from './core/theme/theme.service';
 import { VersionCheckService } from './core/version/version-check.service';
+import { OrganizationStore } from './core/organization/organization.store';
 import { isPublicPath } from './core/config/public-paths';
 import { MainNav } from './layout/main-nav/main-nav';
 import { SignInPage } from './layout/sign-in-page/sign-in-page';
@@ -24,6 +25,8 @@ export class App {
   // Injected so its constructor (which wires the dark-mode class effect) runs at bootstrap.
   private readonly themeService = inject(ThemeService);
   private readonly versionCheck = inject(VersionCheckService);
+  // Injected so it takes up invitations, and makes a first organization, at sign-in.
+  private readonly organizationStore = inject(OrganizationStore);
   private notifiedNewVersion = false;
 
   /** The current path; before the first navigation ends, the one the page loaded at. */
