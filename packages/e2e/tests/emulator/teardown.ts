@@ -8,7 +8,14 @@
  */
 import { type APIRequestContext } from "@playwright/test";
 
-import { deleteDocumentTree, listDocumentIds, queryDocuments } from "./firestore";
+import {
+  deleteDocumentTree,
+  listDocumentIds,
+  queryDocuments,
+  readDocument,
+  seedDocuments,
+} from "./firestore";
+import { organizationDocuments } from "./seed-organization";
 
 /**
  * Deletes every board the given accounts own or are collaborators on, with everything beneath
@@ -62,6 +69,62 @@ export async function clearPreferencesOf(
 }
 
 /**
+ * Leaves each account in its own organization alone, as it was made: out of every other
+ * organization, and with every other organization it owns deleted.
+ *
+ * Its own organization is set back rather than deleted. Deleting it would start the function that
+ * cleans up after a deleted organization, which could still be running when the next test puts
+ * the account's boards in it.
+ */
+export async function clearOrganizationsOf(
+  request: APIRequestContext,
+  userIds: readonly string[],
+): Promise<void> {
+  const [memberships, owned] = await Promise.all([
+    queryDocuments(request, "members", [{ fieldPath: "uid", op: "IN", value: userIds }], {
+      group: true,
+    }),
+    queryDocuments(request, "organizations", [{ fieldPath: "ownerId", op: "IN", value: userIds }]),
+  ]);
+  const own = new Set(userIds.map((uid) => `organizations/${uid}`));
+  const others = owned.map(({ path }) => path).filter((path) => !own.has(path));
+  const orgOf = (path: string) => path.split("/").slice(0, 2).join("/");
+
+  await Promise.all([
+    ...others.map((path) => deleteDocumentTree(request, path)),
+    // Their places in other people's organizations.
+    ...memberships
+      .filter(({ path }) => !own.has(orgOf(path)) && !others.includes(orgOf(path)))
+      .map(({ path }) => deleteDocumentTree(request, path)),
+    // Everyone and everything added to their own.
+    ...userIds.flatMap((uid) =>
+      ["members", "roles", "invites"].map(async (collection) => {
+        const ids = await listDocumentIds(request, `organizations/${uid}/${collection}`);
+        await Promise.all(
+          ids
+            .filter((id) => !(collection === "members" && id === uid))
+            .map((id) => deleteDocumentTree(request, `organizations/${uid}/${collection}/${id}`)),
+        );
+      }),
+    ),
+  ]);
+
+  const names = await Promise.all(
+    userIds.map(async (uid) => {
+      const profile = await readDocument<{ displayName?: string }>(request, `users/${uid}`);
+      return `${(profile?.displayName ?? "My").split(" ")[0]}'s organization`;
+    }),
+  );
+  await seedDocuments(
+    request,
+    Object.assign(
+      {},
+      ...userIds.map((uid, i) => organizationDocuments(uid, uid, { name: names[i] })),
+    ),
+  );
+}
+
+/**
  * Everything above, for accounts that should start a test with nothing of their own.
  */
 export async function clearAccounts(
@@ -72,5 +135,6 @@ export async function clearAccounts(
     clearBoardsOf(request, userIds),
     clearOfficesOf(request, userIds),
     clearPreferencesOf(request, userIds),
+    clearOrganizationsOf(request, userIds),
   ]);
 }

@@ -201,6 +201,22 @@ describe('collectionSignal', () => {
     expect(result()).toEqual([{ id: 'x' }]);
   });
 
+  it('makes each document what the mapper makes it, when given one', async () => {
+    const q = fakeQuery();
+    const result = TestBed.runInInjectionContext(() =>
+      collectionSignal(
+        () => q,
+        (snapshot) => `${snapshot.id}:${(snapshot.data() as { title: string }).title}`,
+      ),
+    );
+    await flush();
+
+    colCallbacks.get(q)!.onNext({ docs: [{ id: 'a', data: () => ({ title: 'A' }) }] });
+    await flush();
+
+    expect(result()).toEqual(['a:A']);
+  });
+
   it('emits an empty array (no subscription) when the query factory returns null', async () => {
     const result = TestBed.runInInjectionContext(() => collectionSignal(() => null));
     await flush();

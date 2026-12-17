@@ -7,6 +7,7 @@ import {
   type DocumentData,
   type DocumentReference,
   type Query,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { onAuthStateChanged, type Auth, type User } from 'firebase/auth';
 
@@ -77,19 +78,24 @@ export function docSignal<T>(
   );
 }
 
-/** Bridges a reactive Firestore collection/query into a LiveSignal of its docs. */
+/** A document as {@link collectionSignal} gives it by default: its id and its data. */
+const withId = <T>(snapshot: QueryDocumentSnapshot<DocumentData>): T =>
+  ({ id: snapshot.id, ...snapshot.data() }) as T;
+
+/**
+ * Bridges a reactive Firestore collection/query into a LiveSignal of its docs,
+ * each as its id and data, or as `mapDoc` makes it (for a collection group
+ * query that needs to know where each document is).
+ */
 export function collectionSignal<T>(
   queryFn: () => Query<DocumentData> | CollectionReference<DocumentData> | null,
+  mapDoc: (snapshot: QueryDocumentSnapshot<DocumentData>) => T = withId,
 ): LiveSignal<T[]> {
   return liveSignal<Query<DocumentData> | CollectionReference<DocumentData>, T[]>(
     queryFn,
     [],
     (queryOrCollection, next, fail) =>
-      onSnapshot(
-        queryOrCollection,
-        (snapshot) => next(snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as T)),
-        fail,
-      ),
+      onSnapshot(queryOrCollection, (snapshot) => next(snapshot.docs.map(mapDoc)), fail),
   );
 }
 

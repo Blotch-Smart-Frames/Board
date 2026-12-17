@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { render, screen } from '@testing-library/angular';
 import { AuthStore } from './core/auth/auth.store';
 import { VersionCheckService } from './core/version/version-check.service';
+import { OrganizationStore } from './core/organization/organization.store';
 import { App } from './app';
 
 const toastMock = vi.hoisted(() => vi.fn());
@@ -19,6 +20,8 @@ function stubMatchMedia() {
 }
 
 const stubbedVersionCheck = { hasNewVersion: signal(false) };
+/** Sets up organizations at sign-in; nothing here reads it. */
+const organizations = { provide: OrganizationStore, useValue: {} };
 
 @Component({ template: 'Walk-up page' })
 class WalkUpStub {}
@@ -45,6 +48,7 @@ describe('App', () => {
           useValue: { isAuthReady: signal(false), isAuthenticated: signal(false) },
         },
         { provide: VersionCheckService, useValue: stubbedVersionCheck },
+        organizations,
       ],
     });
 
@@ -61,6 +65,7 @@ describe('App', () => {
           useValue: { isAuthReady: signal(true), isAuthenticated: signal(false), login: vi.fn() },
         },
         { provide: VersionCheckService, useValue: stubbedVersionCheck },
+        organizations,
       ],
     });
 
@@ -74,6 +79,7 @@ describe('App', () => {
         provideRouter(publicRoutes),
         notSignedIn,
         { provide: VersionCheckService, useValue: stubbedVersionCheck },
+        organizations,
       ],
     });
     expect(screen.getByRole('status')).toBeInTheDocument();
@@ -94,6 +100,7 @@ describe('App', () => {
           provideRouter([]),
           notSignedIn,
           { provide: VersionCheckService, useValue: stubbedVersionCheck },
+          organizations,
         ],
       });
 
@@ -118,6 +125,7 @@ describe('App', () => {
           },
         },
         { provide: VersionCheckService, useValue: stubbedVersionCheck },
+        organizations,
       ],
     });
 
@@ -136,6 +144,7 @@ describe('App', () => {
           useValue: { isAuthReady: signal(true), isAuthenticated: signal(false), login: vi.fn() },
         },
         { provide: VersionCheckService, useValue: { hasNewVersion } },
+        organizations,
       ],
     });
 
