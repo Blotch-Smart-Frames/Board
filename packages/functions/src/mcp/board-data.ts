@@ -1,6 +1,9 @@
 import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import type { Board, Label, List, Sprint, Task, User } from "@blotch/model";
 import { compareOrder, getOrderAtEnd } from "../util/ordering";
+import { boardRole, isOpenToOrganization, type BoardRole } from "../util/board-access";
+
+export type { BoardRole } from "../util/board-access";
 
 /**
  * Most active tasks a non-archival list may hold. Mirrors the client's
@@ -25,7 +28,9 @@ export type Member = {
   id: string;
   name: string;
   email: string;
-  role: "owner" | "collaborator";
+  role: BoardRole;
+  /** Outside the board's organization, shared the board on its own. Left out for everyone else. */
+  external?: true;
 };
 
 /** Everything about a board that tools need to validate input and name things. */
@@ -48,22 +53,47 @@ export function taskDoc(db: Firestore, boardId: string, taskId: string) {
   return boardDoc(db, boardId).collection("tasks").doc(taskId);
 }
 
-export function isMember(board: Board, uid: string): boolean {
-  return board.ownerId === uid || (board.collaborators ?? []).includes(uid);
+/** The organizations the user is in, by id, with their names. */
+export async function loadMyOrganizations(
+  db: Firestore,
+  uid: string,
+): Promise<Map<string, string>> {
+  const memberships = await db.collectionGroup("members").where("uid", "==", uid).get();
+  // Each member document sits in its organization's members collection.
+  const refs = memberships.docs.map((doc) => doc.ref.parent.parent!);
+  const orgs = refs.length ? await db.getAll(...refs) : [];
+  return new Map(
+    orgs
+      .filter((org) => org.exists)
+      .map((org) => [org.id, ((org.data() as { name?: string }).name ?? "") as string]),
+  );
 }
 
-/** Boards the user owns or collaborates on, most recently created first. */
+/** Firestore takes at most this many values in an `in` filter. */
+const IN_LIMIT = 30;
+
+/**
+ * Boards the user owns, is shared, or can open as one of their organization's
+ * open boards, most recently created first.
+ */
 export async function listAccessibleBoards(
   db: Firestore,
   uid: string,
+  organizations?: Map<string, string>,
 ): Promise<Board[]> {
   const boards = db.collection("boards");
-  const [owned, shared] = await Promise.all([
+  const orgIds = [...(organizations ?? (await loadMyOrganizations(db, uid))).keys()];
+  const chunks: string[][] = [];
+  for (let i = 0; i < orgIds.length; i += IN_LIMIT) chunks.push(orgIds.slice(i, i + IN_LIMIT));
+  const [owned, shared, ...open] = await Promise.all([
     boards.where("ownerId", "==", uid).get(),
     boards.where("collaborators", "array-contains", uid).get(),
+    ...chunks.map((ids) =>
+      boards.where("orgId", "in", ids).where("visibility", "==", "organization").get(),
+    ),
   ]);
   const merged = new Map<string, Board>();
-  for (const snap of [...shared.docs, ...owned.docs]) {
+  for (const snap of [...open.flatMap((result) => result.docs), ...shared.docs, ...owned.docs]) {
     merged.set(snap.id, withId<Board>(snap));
   }
   return [...merged.values()].sort(
@@ -82,7 +112,7 @@ export async function requireBoard(
 ): Promise<Board> {
   const snap = await boardDoc(db, boardId).get();
   const board = snap.exists ? withId<Board>(snap) : null;
-  if (!board || !isMember(board, uid)) {
+  if (!board || !(await boardRole(db, board, uid))) {
     throw new ToolError(
       `Board ${boardId} was not found or you don't have access to it. Use list_boards to see your boards.`,
     );
@@ -101,20 +131,35 @@ async function loadOrdered<T extends { order?: string }>(
     .sort((a, b) => compareOrder(a.order, b.order));
 }
 
+/**
+ * Everyone who can be assigned the board's tasks: its owner, the people it's
+ * shared with, and, for a board open to its organization, everyone in that.
+ * People from outside the organization are marked `external`.
+ */
 export async function loadMembers(db: Firestore, board: Board): Promise<Member[]> {
-  const ids = [board.ownerId, ...(board.collaborators ?? [])];
-  const unique = [...new Set(ids)];
-  const snaps = await db.getAll(
-    ...unique.map((id) => db.collection("users").doc(id)),
-  );
-  return unique.map((id, index) => {
+  const orgMemberIds = board.orgId
+    ? (
+        await db.collection("organizations").doc(board.orgId).collection("members").get()
+      ).docs.map((doc) => doc.id)
+    : null;
+  const inOrganization = new Set(orgMemberIds ?? []);
+  const onBoard = [board.ownerId, ...(board.collaborators ?? [])];
+  const ids = [
+    // A board open to its organization is in one, so its members have loaded.
+    ...new Set([...onBoard, ...(isOpenToOrganization(board) ? orgMemberIds! : [])]),
+  ];
+  const snaps = await db.getAll(...ids.map((id) => db.collection("users").doc(id)));
+  return ids.map((id, index) => {
     const snap = snaps[index];
     const user = snap?.exists ? (snap.data() as Partial<User>) : {};
+    const role: BoardRole =
+      id === board.ownerId ? "owner" : onBoard.includes(id) ? "collaborator" : "organization";
     return {
       id,
       name: user.displayName || user.email || "Unknown user",
       email: user.email ?? "",
-      role: id === board.ownerId ? "owner" : "collaborator",
+      role,
+      ...(orgMemberIds && !inOrganization.has(id) ? { external: true as const } : {}),
     };
   });
 }
@@ -375,7 +420,7 @@ export function resolveMembers(
       throw new ToolError(
         `No member of this board matches "${ref}". Members: ${describeOptions(
           members.map((m) => (m.email ? `${m.name} <${m.email}>` : m.name)),
-        )}. Only board members can be assigned.`,
+        )}. Only board members can be assigned: share the board with someone, from the app, to assign them.`,
       );
     }
     return member;

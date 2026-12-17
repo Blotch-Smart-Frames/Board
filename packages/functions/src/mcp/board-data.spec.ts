@@ -4,23 +4,15 @@ import type { Board } from "@blotch/model";
 import {
   ToolError,
   findMember,
-  isMember,
   listAccessibleBoards,
   loadMembers,
+  loadMyOrganizations,
   resolveList,
   resolveMembers,
   type Member,
 } from "./board-data";
 
 const ana: Member = { id: "u1", name: "Ana Smith", email: "ana@example.com", role: "owner" };
-
-describe("isMember", () => {
-  it("treats a board without collaborators as owner-only", () => {
-    const board = { id: "b1", ownerId: "u1" } as Board;
-    expect(isMember(board, "u1")).toBe(true);
-    expect(isMember(board, "u2")).toBe(false);
-  });
-});
 
 describe("listAccessibleBoards", () => {
   it("lists newest boards first, with undated boards last", async () => {
@@ -41,6 +33,37 @@ describe("listAccessibleBoards", () => {
     expect(boards.slice(0, 2).map((board) => board.id)).toEqual(["new", "old"]);
     expect(boards.slice(2).map((board) => board.id).sort()).toEqual(["legacy", "legacy-shared"]);
   });
+
+  it("adds the boards open to the user's organizations, and none from elsewhere", async () => {
+    const db = createFakeFirestore();
+    db.seed("organizations/acme", { name: "Acme" });
+    db.seed("organizations/acme/members/u1", { uid: "u1", role: "member" });
+    db.seed("organizations/other", { name: "Other" });
+    db.seed("boards/open", { title: "Open", ownerId: "u2", orgId: "acme", visibility: "organization" });
+    db.seed("boards/closed", { title: "Closed", ownerId: "u2", orgId: "acme", visibility: "private" });
+    db.seed("boards/elsewhere", { title: "Elsewhere", ownerId: "u3", orgId: "other", visibility: "organization" });
+
+    const boards = await listAccessibleBoards(db.asFirestore(), "u1");
+
+    expect(boards.map((board) => board.id)).toEqual(["open"]);
+  });
+});
+
+describe("loadMyOrganizations", () => {
+  it("names each organization the user is in, skipping one since deleted", async () => {
+    const db = createFakeFirestore();
+    db.seed("organizations/acme", { name: "Acme" });
+    db.seed("organizations/acme/members/u1", { uid: "u1", role: "member" });
+    db.seed("organizations/nameless", {});
+    db.seed("organizations/nameless/members/u1", { uid: "u1", role: "owner" });
+    db.seed("organizations/gone/members/u1", { uid: "u1", role: "member" });
+    db.seed("organizations/other/members/u2", { uid: "u2", role: "member" });
+
+    expect(await loadMyOrganizations(db.asFirestore(), "u1")).toEqual(
+      new Map([["acme", "Acme"], ["nameless", ""]]),
+    );
+    expect(await loadMyOrganizations(db.asFirestore(), "nobody")).toEqual(new Map());
+  });
 });
 
 describe("loadMembers", () => {
@@ -60,6 +83,39 @@ describe("loadMembers", () => {
     ).toEqual([
       { id: "u1", name: "ana@example.com", email: "ana@example.com", role: "owner" },
       { id: "u2", name: "Unknown user", email: "", role: "collaborator" },
+    ]);
+  });
+
+  it("marks people from outside the board's organization", async () => {
+    const db = createFakeFirestore();
+    db.seed("organizations/acme/members/u1", { uid: "u1", role: "member" });
+    db.seed("organizations/acme/members/u2", { uid: "u2", role: "member" });
+    db.seed("users/u3", { displayName: "Gil Guest", email: "gil@example.com" });
+
+    const board = { id: "b1", ownerId: "u1", collaborators: ["u3"], orgId: "acme" } as Board;
+    expect(await loadMembers(db.asFirestore(), board)).toEqual([
+      { id: "u1", name: "Unknown user", email: "", role: "owner" },
+      { id: "u3", name: "Gil Guest", email: "gil@example.com", role: "collaborator", external: true },
+    ]);
+  });
+
+  it("takes in everyone in the organization once the board is open to it", async () => {
+    const db = createFakeFirestore();
+    db.seed("organizations/acme/members/u1", { uid: "u1", role: "member" });
+    db.seed("organizations/acme/members/u2", { uid: "u2", role: "member" });
+    db.seed("users/u2", { displayName: "Mo Member", email: "mo@example.com" });
+
+    const board = {
+      id: "b1",
+      ownerId: "u1",
+      collaborators: ["u3"],
+      orgId: "acme",
+      visibility: "organization",
+    } as Board;
+    expect(await loadMembers(db.asFirestore(), board)).toEqual([
+      { id: "u1", name: "Unknown user", email: "", role: "owner" },
+      { id: "u3", name: "Unknown user", email: "", role: "collaborator", external: true },
+      { id: "u2", name: "Mo Member", email: "mo@example.com", role: "organization" },
     ]);
   });
 });
@@ -88,7 +144,7 @@ describe("resolveMembers", () => {
   it("lists members without an email by name alone", () => {
     const unknown: Member = { id: "u2", name: "Unknown user", email: "", role: "collaborator" };
     expect(() => resolveMembers([ana, unknown], ["Zed"], "u1")).toThrow(
-      'No member of this board matches "Zed". Members: Ana Smith <ana@example.com>, Unknown user. Only board members can be assigned.',
+      'No member of this board matches "Zed". Members: Ana Smith <ana@example.com>, Unknown user. Only board members can be assigned: share the board with someone, from the app, to assign them.',
     );
   });
 });

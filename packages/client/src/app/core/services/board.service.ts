@@ -24,6 +24,7 @@ import { StorageService } from './storage.service';
 import { getOrderAtEnd } from '../../shared/utils/ordering';
 import type {
   Board,
+  BoardVisibility,
   List,
   Task,
   HistoryEntry,
@@ -90,11 +91,14 @@ export class BoardService {
 
   // --- Boards ---
 
-  async createBoard(input: CreateBoardInput, userId: string): Promise<Board> {
+  /** Makes a board in the organization, private to its maker until it's shared. */
+  async createBoard(input: CreateBoardInput, userId: string, orgId: string): Promise<Board> {
     const docRef = await addDoc(this.boardsCollection(), {
       title: input.title,
       ownerId: userId,
       collaborators: [],
+      orgId,
+      visibility: 'private' satisfies BoardVisibility,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -128,6 +132,14 @@ export class BoardService {
    */
   async deleteBoard(boardId: string): Promise<void> {
     await deleteDoc(this.boardRef(boardId));
+  }
+
+  /** Opens the board to everyone in its organization, or keeps it to the people it's shared with. */
+  async setVisibility(boardId: string, visibility: BoardVisibility): Promise<void> {
+    await updateDoc(doc(this.db, 'boards', boardId), {
+      visibility,
+      updatedAt: serverTimestamp(),
+    });
   }
 
   async shareBoard(boardId: string, userId: string): Promise<void> {

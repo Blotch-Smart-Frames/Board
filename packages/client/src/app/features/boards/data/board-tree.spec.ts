@@ -63,6 +63,25 @@ describe('buildSidebarTree', () => {
     expect(folder.boards.every((node) => node.folderId === 'f1')).toBe(true);
   });
 
+  it("shows only the organization's own folders, and older ones with its boards or none", () => {
+    const tree = buildSidebarTree(
+      [board('ours')],
+      {
+        folders: {
+          made: { name: 'Made here', order: 'a0', orgId: 'acme' },
+          other: { name: 'Made elsewhere', order: 'a1', orgId: 'globe' },
+          holding: { name: 'Older, with ours', order: 'a2' },
+          theirs: { name: 'Older, with theirs', order: 'a3' },
+          empty: { name: 'Older, empty', order: 'a4' },
+        },
+        boardFolders: { ours: 'holding', gone: 'holding', theirs: 'theirs' },
+      },
+      'acme',
+    );
+
+    expect(tree.map((node) => node.id)).toEqual(['made', 'holding', 'empty']);
+  });
+
   it('defaults folders to expanded', () => {
     const tree = buildSidebarTree([], { folders: { f1: { name: 'Work', order: 'a0' } } });
 

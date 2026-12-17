@@ -80,37 +80,43 @@ import type { BoardFolder, BoardWithOrder } from '../data/user-boards.store';
 
       <ng-template #menu>
         <hlm-dropdown-menu>
-          <button hlmDropdownMenuItem (click)="rename.emit()">
-            <ng-icon name="lucidePencil" class="mr-2" />
-            Rename
-          </button>
-          @if (canMoveUp()) {
-            <button hlmDropdownMenuItem (click)="moveUp.emit()">
-              <ng-icon name="lucideArrowUp" class="mr-2" />
-              Move up
+          @if (manageable()) {
+            <button hlmDropdownMenuItem (click)="rename.emit()">
+              <ng-icon name="lucidePencil" class="mr-2" />
+              Rename
             </button>
           }
-          @if (canMoveDown()) {
-            <button hlmDropdownMenuItem (click)="moveDown.emit()">
-              <ng-icon name="lucideArrowDown" class="mr-2" />
-              Move down
+          @if (arrangeable()) {
+            @if (canMoveUp()) {
+              <button hlmDropdownMenuItem (click)="moveUp.emit()">
+                <ng-icon name="lucideArrowUp" class="mr-2" />
+                Move up
+              </button>
+            }
+            @if (canMoveDown()) {
+              <button hlmDropdownMenuItem (click)="moveDown.emit()">
+                <ng-icon name="lucideArrowDown" class="mr-2" />
+                Move down
+              </button>
+            }
+            <button hlmDropdownMenuItem [hlmDropdownMenuSubTrigger]="folderMenu">
+              <ng-icon name="lucideFolderInput" class="mr-2" />
+              Move to folder
+              <hlm-dropdown-menu-item-sub-indicator />
             </button>
           }
-          <button hlmDropdownMenuItem [hlmDropdownMenuSubTrigger]="folderMenu">
-            <ng-icon name="lucideFolderInput" class="mr-2" />
-            Move to folder
-            <hlm-dropdown-menu-item-sub-indicator />
-          </button>
-          @if (isOwner()) {
-            <button hlmDropdownMenuItem variant="destructive" (click)="deleted.emit()">
-              <ng-icon name="lucideTrash2" class="mr-2" />
-              Delete
-            </button>
-          } @else {
-            <button hlmDropdownMenuItem (click)="leave.emit()">
-              <ng-icon name="lucideLogOut" class="mr-2" />
-              Leave board
-            </button>
+          @if (manageable()) {
+            @if (isOwner()) {
+              <button hlmDropdownMenuItem variant="destructive" (click)="deleted.emit()">
+                <ng-icon name="lucideTrash2" class="mr-2" />
+                Delete
+              </button>
+            } @else {
+              <button hlmDropdownMenuItem (click)="leave.emit()">
+                <ng-icon name="lucideLogOut" class="mr-2" />
+                Leave board
+              </button>
+            }
           }
         </hlm-dropdown-menu>
       </ng-template>
@@ -149,6 +155,14 @@ export class BoardListItem {
   // false so the non-destructive "Leave board" action is shown unless the parent
   // explicitly marks the current user as the owner.
   readonly isOwner = input(false);
+  /**
+   * Whether the person owns the board or it's shared with them, so may rename
+   * it and delete or leave it. Not for a board they open because it's open to
+   * their whole organization.
+   */
+  readonly manageable = input(true);
+  /** Whether the board sits in the sidebar's tree, to be moved and filed in folders. */
+  readonly arrangeable = input(true);
   // Parent (BoardsSidebar) flips this on mobile/touch to hide the grip handle.
   readonly dragDisabled = input(false);
   /** Every folder the board could be filed into, and the one it's in now (null at the root). */

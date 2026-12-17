@@ -50,9 +50,12 @@ test.describe("Boards sidebar", () => {
       "page",
     );
 
+    // It's made in the organization being worked in, for its people alone.
     expect(await readDocument(request, `boards/${boardId}`)).toMatchObject({
       title,
       ownerId: testUser.uid,
+      orgId: testUser.uid,
+      visibility: "private",
       collaborators: [],
     });
     await expect

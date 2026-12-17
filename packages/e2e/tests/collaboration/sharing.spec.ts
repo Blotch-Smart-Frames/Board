@@ -45,12 +45,23 @@ test.describe("Sharing a board", () => {
     await settings.getByRole("textbox", { name: "Invite by email" }).fill(typed);
     await settings.getByRole("button", { name: "Invite" }).click();
 
-    await expect(settings.getByText(`Invitation sent to ${typed}`)).toBeVisible();
+    // The teammate works in an organization of their own, so they're from outside this one.
+    await expect(
+      settings.getByText(`Shared with ${typed}, from outside Test's organization`),
+    ).toBeVisible();
     await expect(settings.getByRole("textbox", { name: "Invite by email" })).toHaveValue("");
     await expect(settings.getByText(teammate.email, { exact: true })).toBeVisible();
     await expect(settings.getByRole("button", { name: `Remove ${teammate.name}` })).toBeVisible();
+    await expect(
+      settings.getByRole("listitem").filter({ hasText: teammate.email }).getByText("External"),
+    ).toBeVisible();
 
-    await expect(boardLink(teammatePage, board.title)).toBeVisible();
+    // They find it with the boards shared with them from outside their own organization.
+    await expect(
+      boardsNav(teammatePage)
+        .getByRole("group", { name: "Shared with you" })
+        .getByRole("link", { name: board.title, exact: true }),
+    ).toBeVisible();
     await boardLink(teammatePage, board.title).click();
     await expect(taskCard(listColumn(teammatePage, "To Do"), "Book the venue")).toBeVisible();
 

@@ -18,6 +18,7 @@ import {
   seedDocuments,
 } from "../emulator/firestore";
 import { seedBoard } from "../emulator/seed-board";
+import { addToOrganization } from "../emulator/seed-organization";
 import { test as base, expect } from "../fixtures/test-fixtures";
 
 /**
@@ -54,6 +55,8 @@ const test = base.extend<{
       labels: [{ name: "Confidential", color: "#EF4444" }],
       collaborators: [teammate.uid],
     });
+    // The collaborator works in the owner's organization, as a teammate does.
+    await addToOrganization(request, testUser.uid, teammate.uid);
     const board = `boards/${boardId}`;
     const task = `${board}/tasks/${lists[0]?.tasks[0]?.id}`;
     const now = new Date();
@@ -219,6 +222,8 @@ test.describe("Security - Board access", () => {
     const now = new Date();
     const board = {
       title: "Made for someone else",
+      orgId: scene.outsider.uid,
+      visibility: "private",
       collaborators: [],
       createdAt: now,
       updatedAt: now,
@@ -244,6 +249,8 @@ test.describe("Security - Board access", () => {
     const board = {
       title: "Shared from the start",
       ownerId: scene.outsider.uid,
+      orgId: scene.outsider.uid,
+      visibility: "private",
       createdAt: now,
       updatedAt: now,
     };

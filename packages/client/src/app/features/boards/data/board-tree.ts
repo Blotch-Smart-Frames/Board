@@ -67,15 +67,41 @@ function sortLevel<T extends SidebarNode>(nodes: T[]): T[] {
 }
 
 /**
- * Arranges boards into the sidebar's folder tree. A board pointing at a folder
- * that no longer exists falls back to the root rather than disappearing.
+ * Whether a folder belongs in the organization's sidebar: one made there, or
+ * one from before organizations that holds one of the boards shown, or holds
+ * none at all.
  */
-export function buildSidebarTree(boards: Board[], preferences: BoardPreferences): SidebarNode[] {
+function folderIsIn(
+  id: string,
+  data: BoardFolderData,
+  orgId: string | null,
+  shownBoardIds: ReadonlySet<string>,
+  preferences: BoardPreferences,
+): boolean {
+  if (data.orgId) return data.orgId === orgId;
+  const filed = Object.entries(preferences.boardFolders ?? {}).filter(
+    ([, folderId]) => folderId === id,
+  );
+  return filed.length === 0 || filed.some(([boardId]) => shownBoardIds.has(boardId));
+}
+
+/**
+ * Arranges boards into the sidebar's folder tree. A board pointing at a folder
+ * that no longer exists falls back to the root rather than disappearing. Only
+ * the organization's folders show: see {@link folderIsIn}.
+ */
+export function buildSidebarTree(
+  boards: Board[],
+  preferences: BoardPreferences,
+  orgId: string | null = null,
+): SidebarNode[] {
+  const shownBoardIds = new Set(boards.map((board) => board.id));
   const folders = new Map<string, FolderNode>();
   for (const [id, data] of Object.entries(preferences.folders ?? {})) {
     // A partial entry (e.g. a collapse toggle racing a delete on another device)
     // isn't a usable folder; its boards fall back to the root.
     if (typeof data.name !== 'string' || typeof data.order !== 'string') continue;
+    if (!folderIsIn(id, data, orgId, shownBoardIds, preferences)) continue;
     folders.set(id, {
       kind: 'folder',
       id,

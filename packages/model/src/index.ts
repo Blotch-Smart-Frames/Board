@@ -79,11 +79,26 @@ export type Attachment = {
   uploadedAt: number;
 };
 
+/**
+ * Who can open a board besides its owner and the people it's shared with:
+ * no one else, or everyone in its organization.
+ */
+export const BOARD_VISIBILITIES = ['private', 'organization'] as const;
+
+export type BoardVisibility = (typeof BOARD_VISIBILITIES)[number];
+
 export type Board = {
   id: string;
   title: string;
   ownerId: string;
   collaborators: string[];
+  /**
+   * The organization the board belongs to. Boards made before organizations
+   * have none until the migration moves them into one.
+   */
+  orgId?: string;
+  /** Missing means `private`, as every new board starts. */
+  visibility?: BoardVisibility;
   backgroundImageUrl?: string;
   sprintConfig?: SprintConfig;
   /**
@@ -207,6 +222,11 @@ export type Collaborator = {
   name: string;
   photoURL?: string | null;
   isOwner: boolean;
+  /**
+   * Outside the board's organization: shared the board on its own, and marked
+   * as such wherever people are listed or picked.
+   */
+  isExternal?: boolean;
 };
 
 export type CreateTaskInput = {

@@ -33,6 +33,35 @@ describe('ShareCollaboratorList', () => {
     expect(screen.queryByRole('button', { name: /remove alice/i })).toBeNull();
   });
 
+  it('badges people from outside the organization', async () => {
+    await render(ShareCollaboratorList, {
+      inputs: {
+        collaborators: [
+          fakeCollaborator({ id: 'u1', name: 'Alice', isOwner: true }),
+          fakeCollaborator({ id: 'u2', name: 'Gil', isOwner: false, isExternal: true }),
+        ],
+        removeHandler: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    const gil = (await screen.findByText('Gil')).closest('li')!;
+    expect(gil).toHaveTextContent('External');
+    expect(screen.getByText('Alice').closest('li')).not.toHaveTextContent('External');
+  });
+
+  it("offers no remove buttons to someone who can't take people off the board", async () => {
+    await render(ShareCollaboratorList, {
+      inputs: {
+        collaborators: [fakeCollaborator({ id: 'u2', name: 'Bob', isOwner: false })],
+        canRemove: false,
+        removeHandler: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    expect(await screen.findByText('Bob')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /remove/i })).toBeNull();
+  });
+
   it('delegates removal to the handler', async () => {
     const user = userEvent.setup();
     const removeHandler = vi.fn().mockResolvedValue(undefined);

@@ -11,6 +11,7 @@ import {
   isArchivalList,
   listAccessibleBoards,
   loadActiveTasks,
+  loadMyOrganizations,
   loadArchivedTasks,
   loadBoardContext,
   loadBoardParts,
@@ -18,6 +19,7 @@ import {
   requireBoard,
   requireTask,
   taskDoc,
+  type BoardRole,
   type BoardContext,
 } from "../board-data";
 import {
@@ -46,8 +48,13 @@ import {
 const HISTORY_LIMIT = 50;
 const SEARCH_LIMIT_DEFAULT = 50;
 
-function role(board: Board, uid: string): "owner" | "collaborator" {
-  return board.ownerId === uid ? "owner" : "collaborator";
+/**
+ * How the user comes to be on a board they can open: they own it, it's shared
+ * with them, or it's open to its organization, which they're in.
+ */
+function role(board: Board, uid: string): BoardRole {
+  if (board.ownerId === uid) return "owner";
+  return (board.collaborators ?? []).includes(uid) ? "collaborator" : "organization";
 }
 
 /** Due date ascending with undated last, then title — "what's next" order. */
@@ -94,15 +101,16 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "List boards",
       description:
-        "List every board the user owns or collaborates on, with the sidebar folder each sits in. Start here to find board ids.",
+        "List every board the user can open: ones they own, ones shared with them, and ones open to everyone in their organization. Each comes with its organization, or `external` when it was shared from an organization the user isn't in, and the sidebar folder it sits in. Start here to find board ids.",
       annotations: READ_ONLY,
     },
     () =>
       runTool("list_boards", async () => {
-        const [boards, preferencesSnap] = await Promise.all([
-          listAccessibleBoards(db, uid),
+        const [organizations, preferencesSnap] = await Promise.all([
+          loadMyOrganizations(db, uid),
           db.collection("users").doc(uid).collection("preferences").doc("boardOrder").get(),
         ]);
+        const boards = await listAccessibleBoards(db, uid, organizations);
         const preferences = (preferencesSnap.data() ?? {}) as {
           folders?: Record<string, { name?: string }>;
           boardFolders?: Record<string, string>;
@@ -115,6 +123,12 @@ export function registerReadTools(server: McpServer, ctx: ToolContext): void {
               id: board.id,
               title: board.title,
               role: role(board, uid),
+              ...(board.orgId && organizations.has(board.orgId)
+                ? { organization: organizations.get(board.orgId) }
+                : board.orgId
+                  ? { external: true }
+                  : {}),
+              ...(board.visibility === "organization" ? { openToOrganization: true } : {}),
               ...(folder ? { folder } : {}),
               members: 1 + (board.collaborators ?? []).length,
               url: boardUrl(appUrl, board.id),

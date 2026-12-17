@@ -173,6 +173,29 @@ describe("read tools", () => {
     ]);
   });
 
+  it("list_boards adds boards open to the user's organization, and marks ones from outside it", async () => {
+    db.seed("organizations/acme", { name: "Acme" });
+    db.seed(`organizations/acme/members/${ALICE}`, { uid: ALICE, role: "member" });
+    db.seed("boards/b5", { title: "Launch", ownerId: BOB, orgId: "acme", visibility: "organization" });
+    db.seed("boards/b6", { title: "Their plans", ownerId: BOB, collaborators: [ALICE], orgId: "elsewhere" });
+    db.seed("boards/b7", { title: "Our plans", ownerId: ALICE, orgId: "acme", visibility: "private" });
+
+    const boards = (await call("list_boards")).structuredContent?.boards as Record<string, unknown>[];
+
+    expect(boards.find((board) => board.id === "b5")).toEqual({
+      id: "b5",
+      title: "Launch",
+      role: "organization",
+      organization: "Acme",
+      openToOrganization: true,
+      members: 1,
+      url: "https://board.test/board/b5",
+    });
+    expect(boards.find((board) => board.id === "b6")).toMatchObject({ role: "collaborator", external: true });
+    expect(boards.find((board) => board.id === "b7")).toMatchObject({ role: "owner", organization: "Acme" });
+    expect(boards.find((board) => board.id === "b7")).not.toHaveProperty("openToOrganization");
+  });
+
   it("get_board shows lists in order with their active tasks", async () => {
     const board = (await call("get_board", { boardId: "b1" })).structuredContent!;
     expect(board.lists.map((list: any) => [list.title, list.activeTasks])).toEqual([

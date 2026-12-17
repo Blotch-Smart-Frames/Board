@@ -10,6 +10,9 @@ import { ThemeService } from '../../core/theme/theme.service';
 import { UserService } from '../../core/services/user.service';
 import { UserBoardsStore } from '../../features/boards/data/user-boards.store';
 import { BoardWorkspace } from './board-workspace';
+import { OrganizationStore } from '../../core/organization/organization.store';
+import { OrganizationSwitcher } from '../../core/organization/organization-switcher';
+import { fakeOrganizationStore } from '../../../testing/fake-organization-store';
 
 vi.mock('firebase/firestore', () => ({
   collection: vi.fn((_db: unknown, ...segments: string[]) => ({
@@ -47,6 +50,8 @@ function commonProviders(boardId: string | null, boards: { id: string; title: st
       useValue: { paramMap: of(convertToParamMap(boardId ? { boardId } : {})) },
     },
     { provide: AuthStore, useValue: { user: signal({ uid: 'u1' }) } },
+    { provide: OrganizationStore, useValue: fakeOrganizationStore({ org: null }) },
+    { provide: OrganizationSwitcher, useValue: { switchTo: vi.fn() } },
     { provide: ThemeService, useValue: { mode: signal('system'), setMode: vi.fn() } },
     {
       provide: UserBoardsStore,
@@ -55,6 +60,8 @@ function commonProviders(boardId: string | null, boards: { id: string; title: st
         sidebar: signal([]),
         folders: signal([]),
         isLoading: signal(false),
+        sharedWithYou: signal([]),
+        currentUserId: signal('u1'),
         createBoard: vi.fn(),
         renameBoard: vi.fn(),
         deleteBoard: vi.fn(),

@@ -57,3 +57,21 @@ export async function seedOrganization(
   await seedDocuments(request, organizationDocuments(orgId, ownerId, options));
   return orgId;
 }
+
+/**
+ * Adds `uid` to the organization `orgId`, with the role given, as adding them from its settings
+ * does. `addedBy` defaults to the owner of a test account's own organization, whose id is their UID.
+ */
+export async function addToOrganization(
+  request: APIRequestContext,
+  orgId: string,
+  uid: string,
+  {
+    role = "member",
+    addedBy = orgId,
+  }: { readonly role?: OrgRoleId; readonly addedBy?: string } = {},
+): Promise<void> {
+  await seedDocuments(request, {
+    [`organizations/${orgId}/members/${uid}`]: { uid, role, addedBy, joinedAt: new Date() },
+  });
+}

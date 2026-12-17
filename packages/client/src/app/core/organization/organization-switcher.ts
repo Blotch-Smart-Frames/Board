@@ -54,9 +54,11 @@ export class OrganizationSwitcher {
 
   /**
    * Switches to one of the person's organizations. Does nothing for the current
-   * one, one that isn't theirs, or while another switch plays.
+   * one, one that isn't theirs, or while another switch plays. With `stay`, the
+   * page stays put: for one of that organization's own boards, opened while
+   * working in another.
    */
-  async switchTo(orgId: string): Promise<void> {
+  async switchTo(orgId: string, { stay = false }: { stay?: boolean } = {}): Promise<void> {
     const to = this.store.organizations()?.find((org) => org.id === orgId);
     if (!to || orgId === this.store.currentOrgId() || this.switching()) return;
     const from = this.store.currentOrg();
@@ -68,7 +70,7 @@ export class OrganizationSwitcher {
         to: face(to),
         midpoint: () => {
           this.store.switchTo(orgId);
-          this.leaveOrgPage();
+          if (!stay) this.leaveOrgPage();
         },
       });
     } finally {

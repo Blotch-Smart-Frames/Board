@@ -2,8 +2,9 @@ rules_version = '2';
 
 // Board keeps two kinds of file, both under the board they belong to: the
 // board's background picture, and the pictures and videos attached to its
-// tasks. Every member of the board can upload, read and remove both, as the
-// app lets anyone on a board change its background and edit any of its tasks.
+// tasks. Everyone who can open the board can upload, read and remove both, as
+// the app lets anyone on a board change its background and edit any of its
+// tasks.
 // Nothing else can be stored, and no folder can be listed: the app reaches
 // each file by the path it keeps on the board or the task.
 service firebase.storage {
@@ -13,14 +14,18 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    // The board's owner or a collaborator, read from the board document as
-    // firestore.rules does. Each rule checks the request itself first, so a
+    // Whoever can open the board, as firestore.rules' canOpenBoard decides:
+    // its owner, the people it's shared with, and everyone in its organization
+    // once it's open to them. Each rule checks the request itself first, so a
     // request refused for its path, size or type never reads the board.
     function isBoardMember(boardId) {
       let board = firestore.get(/databases/(default)/documents/boards/$(boardId));
       return board != null
         && (board.data.ownerId == request.auth.uid
-            || request.auth.uid in board.data.collaborators);
+            || request.auth.uid in board.data.collaborators
+            || (board.data.get('visibility', 'private') == 'organization'
+                && firestore.exists(
+                    /databases/(default)/documents/organizations/$(board.data.orgId)/members/$(request.auth.uid))));
     }
 
     // ALLOWED_IMAGE_TYPES in packages/client/src/app/shared/utils/file-utils.ts.

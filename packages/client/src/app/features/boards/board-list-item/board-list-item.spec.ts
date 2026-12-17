@@ -92,6 +92,38 @@ describe('BoardListItem', () => {
     expect(onDeleted).not.toHaveBeenCalled();
   });
 
+  it('offers only arranging for a board opened through the organization', async () => {
+    const user = userEvent.setup();
+    await render(BoardListItem, {
+      inputs: { board: fakeBoard(), canMoveDown: true, manageable: false },
+      providers: [provideRouter([])],
+    });
+
+    await user.click(screen.getByRole('button', { name: /options for project alpha/i }));
+
+    expect(screen.getByRole('menuitem', { name: /move down/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /move to folder/i })).toBeInTheDocument();
+    for (const name of [/rename/i, /delete/i, /leave board/i]) {
+      expect(screen.queryByRole('menuitem', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('offers no arranging for a board kept outside the tree', async () => {
+    const user = userEvent.setup();
+    await render(BoardListItem, {
+      inputs: { board: fakeBoard(), canMoveUp: true, canMoveDown: true, arrangeable: false },
+      providers: [provideRouter([])],
+    });
+
+    await user.click(screen.getByRole('button', { name: /options for project alpha/i }));
+
+    expect(screen.getByRole('menuitem', { name: /rename/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /leave board/i })).toBeInTheDocument();
+    for (const name of [/move up/i, /move down/i, /move to folder/i]) {
+      expect(screen.queryByRole('menuitem', { name })).not.toBeInTheDocument();
+    }
+  });
+
   it('exposes a keyboard drag handle and position-gated move options', async () => {
     const user = userEvent.setup();
     const onMoveDown = vi.fn();

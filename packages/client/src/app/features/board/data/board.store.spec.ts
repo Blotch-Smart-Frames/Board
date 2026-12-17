@@ -10,6 +10,14 @@ import { SyncService } from '../../../core/services/sync.service';
 import { UserService } from '../../../core/services/user.service';
 import { BoardStore, LIST_FULL_MESSAGE } from './board.store';
 import { MAX_TASKS_PER_LIST } from '../list-limit';
+import { OrganizationStore } from '../../../core/organization/organization.store';
+import { OrganizationSwitcher } from '../../../core/organization/organization-switcher';
+import {
+  acme,
+  fakeOrganizationStore,
+  person,
+  type FakeOrganizationStore,
+} from '../../../../testing/fake-organization-store';
 
 type SnapshotCallback = (snapshot: unknown) => void;
 
@@ -35,6 +43,8 @@ function collectionSnapshot(docs: { id: string; data: Record<string, unknown> }[
 }
 
 describe('BoardStore', () => {
+  let organizationStore: FakeOrganizationStore;
+  let switcher: { switchTo: ReturnType<typeof vi.fn> };
   let paramMap$: BehaviorSubject<ReturnType<typeof convertToParamMap>>;
   let onSnapshotCallbacks: Map<string, SnapshotCallback>;
   let boardService: {
@@ -56,6 +66,8 @@ describe('BoardStore', () => {
   };
 
   beforeEach(() => {
+    organizationStore = fakeOrganizationStore({ org: null });
+    switcher = { switchTo: vi.fn().mockResolvedValue(undefined) };
     vi.clearAllMocks();
     paramMap$ = new BehaviorSubject(convertToParamMap({ boardId: 'board-1' }));
     onSnapshotCallbacks = new Map();
@@ -90,6 +102,8 @@ describe('BoardStore', () => {
         { provide: FIRESTORE_DB, useValue: {} },
         { provide: ActivatedRoute, useValue: { paramMap: paramMap$ } },
         { provide: AuthStore, useValue: { user: signal({ uid: 'u1' }) } },
+        { provide: OrganizationStore, useValue: organizationStore },
+        { provide: OrganizationSwitcher, useValue: switcher },
         { provide: BoardService, useValue: boardService },
         { provide: SyncService, useValue: syncService },
         { provide: UserService, useValue: { getUsersByIds: vi.fn().mockResolvedValue([]) } },
@@ -110,6 +124,129 @@ describe('BoardStore', () => {
     expect(collection).toHaveBeenCalledWith({}, 'boards', 'board-1', 'sprints');
     expect(query).toHaveBeenCalledWith(expect.objectContaining({ path: 'boards/board-1/lists' }), {
       orderBy: 'order',
+    });
+  });
+
+  describe('in an organization', () => {
+    const globe = { ...acme, id: 'globe', name: 'Globe' };
+
+    function showBoard(data: Record<string, unknown>) {
+      onSnapshotCallbacks.get('boards/board-1')!(docSnapshot('board-1', data));
+      TestBed.flushEffects();
+    }
+
+    function workIn(org: typeof acme | null, members = [person('u1', 'Una', 'member')]) {
+      organizationStore.organizations.set([acme, globe]);
+      organizationStore.currentOrg.set(org);
+      organizationStore.members.set(members);
+    }
+
+    const ids = (people: { id: string; isExternal?: boolean }[]) =>
+      people.map((p) => `${p.id}${p.isExternal ? ' (external)' : ''}`);
+
+    it('knows whether the person owns the board or it is shared with them', () => {
+      const store = TestBed.inject(BoardStore);
+      TestBed.flushEffects();
+      expect(store.isOnBoard()).toBe(false);
+
+      showBoard({ ownerId: 'u1', collaborators: [] });
+      expect(store.isOnBoard()).toBe(true);
+      showBoard({ ownerId: 'u2', collaborators: ['u1'] });
+      expect(store.isOnBoard()).toBe(true);
+      showBoard({ ownerId: 'u2', collaborators: [], orgId: 'acme', visibility: 'organization' });
+      expect(store.isOnBoard()).toBe(false);
+    });
+
+    it('marks the people on the board from outside its organization', () => {
+      workIn(acme);
+      const store = TestBed.inject(BoardStore);
+      TestBed.flushEffects();
+
+      showBoard({ ownerId: 'u1', collaborators: ['gil'], orgId: 'acme', visibility: 'private' });
+
+      expect(store.organization()).toBe(acme);
+      expect(ids(store.people())).toEqual(['u1', 'gil (external)']);
+      expect(ids(store.collaborators())).toEqual(['u1', 'gil (external)']);
+    });
+
+    it('offers everyone in the organization once the board is open to it', () => {
+      workIn(acme, [person('u1', 'Una', 'member'), person('mo', 'Mo Member', 'member')]);
+      const store = TestBed.inject(BoardStore);
+      TestBed.flushEffects();
+
+      showBoard({
+        ownerId: 'u1',
+        collaborators: ['gil'],
+        orgId: 'acme',
+        visibility: 'organization',
+      });
+
+      expect(ids(store.people())).toEqual(['u1', 'gil (external)']);
+      expect(store.collaborators()).toEqual([
+        ...store.people(),
+        { id: 'mo', email: 'mo@example.com', name: 'Mo Member', photoURL: null, isOwner: false },
+      ]);
+    });
+
+    it("marks no one while it can't tell who's in the board's organization", () => {
+      workIn(acme);
+      organizationStore.membersLoaded.set(false);
+      const store = TestBed.inject(BoardStore);
+      TestBed.flushEffects();
+
+      showBoard({
+        ownerId: 'u1',
+        collaborators: ['gil'],
+        orgId: 'acme',
+        visibility: 'organization',
+      });
+      expect(ids(store.collaborators())).toEqual(['u1', 'gil']);
+
+      organizationStore.membersLoaded.set(true);
+      organizationStore.currentOrg.set(globe);
+      expect(store.organization()).toBeNull();
+      expect(ids(store.collaborators())).toEqual(['u1', 'gil']);
+    });
+
+    it("switches, staying on the page, to the board's organization when it's another of theirs", () => {
+      workIn(acme);
+      TestBed.inject(BoardStore);
+      TestBed.flushEffects();
+
+      showBoard({ ownerId: 'u1', collaborators: [], orgId: 'globe' });
+      expect(switcher.switchTo).toHaveBeenCalledExactlyOnceWith('globe', { stay: true });
+
+      // Once for the board: switching away again isn't undone.
+      showBoard({ ownerId: 'u1', collaborators: [], orgId: 'globe', title: 'Renamed' });
+      expect(switcher.switchTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the person's organizations before following the board into its own", () => {
+      workIn(acme);
+      organizationStore.organizations.set(undefined);
+      TestBed.inject(BoardStore);
+      TestBed.flushEffects();
+
+      showBoard({ ownerId: 'u1', collaborators: [], orgId: 'globe' });
+      expect(switcher.switchTo).not.toHaveBeenCalled();
+
+      organizationStore.organizations.set([acme, globe]);
+      TestBed.flushEffects();
+      expect(switcher.switchTo).toHaveBeenCalledWith('globe', { stay: true });
+    });
+
+    it.each([
+      ['in the organization being worked in', { orgId: 'acme' }],
+      ['from an organization they are not in', { orgId: 'elsewhere' }],
+      ['from before organizations', {}],
+    ])('stays put for a board %s', (_case, extra) => {
+      workIn(acme);
+      TestBed.inject(BoardStore);
+      TestBed.flushEffects();
+
+      showBoard({ ownerId: 'u1', collaborators: [], ...extra });
+
+      expect(switcher.switchTo).not.toHaveBeenCalled();
     });
   });
 
@@ -642,6 +779,8 @@ describe('BoardStore', () => {
           { provide: FIRESTORE_DB, useValue: {} },
           { provide: ActivatedRoute, useValue: { paramMap: paramMap$ } },
           { provide: AuthStore, useValue: { user: signal(null) } },
+          { provide: OrganizationStore, useValue: fakeOrganizationStore({ org: null }) },
+          { provide: OrganizationSwitcher, useValue: { switchTo: vi.fn() } },
           { provide: BoardService, useValue: boardService },
           { provide: SyncService, useValue: syncService },
           { provide: UserService, useValue: { getUsersByIds: vi.fn().mockResolvedValue([]) } },
@@ -654,6 +793,12 @@ describe('BoardStore', () => {
 
       await expect(store.addTask('list-1', { title: 'T' })).rejects.toThrow(/not authenticated/i);
       expect(boardService.addTask).not.toHaveBeenCalled();
+
+      // Signed out, no one manages the board.
+      onSnapshotCallbacks.get('boards/board-1')!(
+        docSnapshot('board-1', { ownerId: 'u1', collaborators: [] }),
+      );
+      expect(store.isOnBoard()).toBe(false);
     });
 
     it('deleteTask forwards to BoardService with the active board id', async () => {
@@ -706,6 +851,8 @@ describe('BoardStore', () => {
           { provide: FIRESTORE_DB, useValue: {} },
           { provide: ActivatedRoute, useValue: { paramMap: paramMap$ } },
           { provide: AuthStore, useValue: { user: signal(null) } },
+          { provide: OrganizationStore, useValue: fakeOrganizationStore({ org: null }) },
+          { provide: OrganizationSwitcher, useValue: { switchTo: vi.fn() } },
           { provide: BoardService, useValue: boardService },
           { provide: SyncService, useValue: syncService },
           { provide: UserService, useValue: { getUsersByIds: vi.fn().mockResolvedValue([]) } },

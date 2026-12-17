@@ -4,6 +4,7 @@
  * tests check the stored task and the card the board shows once the dialog closes.
  */
 import { seedBoard } from "../emulator/seed-board";
+import { addToOrganization } from "../emulator/seed-organization";
 import { expect, test } from "../fixtures/test-fixtures";
 import { selectLabelledOption } from "../fixtures/util";
 import { closeDialog, listColumn, onlyTask, openTask, readTask, taskCard } from "./task-dialog";
@@ -72,6 +73,7 @@ test.describe("Task labels, assignees, color and list", () => {
       lists: [{ title: "To Do", tasks: [{ title: "Review the pull request" }] }],
       collaborators: [teammate.uid],
     });
+    await addToOrganization(request, testUser.uid, teammate.uid);
     const task = onlyTask(board);
     await page.goto(`/board/${board.boardId}`);
 

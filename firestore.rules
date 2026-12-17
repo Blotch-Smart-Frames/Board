@@ -11,11 +11,18 @@ service cloud.firestore {
       return request.auth.uid == userId;
     }
 
+    // Who can open a board, and work on it: its owner, the people it's shared
+    // with, and, once it's open to its whole organization, everyone in that.
+    function canOpenBoard(board) {
+      return board.ownerId == request.auth.uid
+        || request.auth.uid in board.collaborators
+        || (board.get('visibility', 'private') == 'organization'
+            && isOrgMember(board.orgId));
+    }
+
     function isBoardMember(boardId) {
       let board = get(/databases/$(database)/documents/boards/$(boardId));
-      return board != null
-        && (board.data.ownerId == request.auth.uid
-            || request.auth.uid in board.data.collaborators);
+      return board != null && canOpenBoard(board.data);
     }
 
     function isBoardOwner(boardId) {
@@ -47,10 +54,13 @@ service cloud.firestore {
       return value == null || isText(value, 64);
     }
 
-    // A member changing what the app lets every member change: the board's
-    // title, background, archived lists and sprint length, and who it's shared
-    // with, since the board's settings let any member invite or remove
-    // collaborators. No one changes who owns the board, or when it was made.
+    // The owner, or someone it's shared with, changing what the app lets them
+    // change: the board's title, background, archived lists and sprint length,
+    // who it's shared with, since the board's settings let any of them invite
+    // or remove collaborators, and whether its whole organization can open it.
+    // Opening it to the organization doesn't make someone one of these. No one
+    // changes who owns the board, which organization it's in, or when it was
+    // made.
     function isEditingBoard() {
       let before = resource.data;
       let after = request.resource.data;
@@ -58,9 +68,28 @@ service cloud.firestore {
       return (before.ownerId == request.auth.uid || request.auth.uid in before.collaborators)
         && changed.hasOnly([
             'title', 'backgroundImageUrl', 'archivalListIds', 'sprintConfig', 'collaborators',
-            'updatedAt'])
+            'visibility', 'updatedAt'])
         && after.collaborators is list
-        && (!changed.hasAny(['title']) || isTitle(after.title));
+        && (!changed.hasAny(['title']) || isTitle(after.title))
+        && (!changed.hasAny(['visibility']) || isVisibilityFor(before, after.visibility))
+        && isSharingWithAllowed(before, after.collaborators.removeAll(before.collaborators));
+    }
+
+    // Only a board in an organization opens to it.
+    function isVisibilityFor(board, visibility) {
+      return visibility == 'private' || (visibility == 'organization' && 'orgId' in board);
+    }
+
+    // People join a board one at a time, as the app shares it. Someone outside
+    // the board's organization joins only from a person whose role there lets
+    // them add people from outside. A board from before organizations takes
+    // anyone, as it always has.
+    function isSharingWithAllowed(board, added) {
+      return added.size() == 0
+        || (added.size() == 1
+            && (!('orgId' in board)
+                || exists(memberPath(board.orgId, added[0]))
+                || orgCan(board.orgId, 'people.addExternal')));
     }
 
     // A task as a member adds it: in their own name, with the fields the app
@@ -630,14 +659,16 @@ service cloud.firestore {
 
     // Boards collection
     match /boards/{boardId} {
-      allow read: if isAuthenticated()
-        && (resource.data.ownerId == request.auth.uid
-            || request.auth.uid in resource.data.collaborators);
-      // A new board is its creator's alone. It's shared afterwards, from its
-      // settings, so it never turns up in someone's list unasked.
+      allow read: if isAuthenticated() && canOpenBoard(resource.data);
+      // A new board is its creator's alone, in an organization whose role lets
+      // them make boards. It's shared, or opened to the organization,
+      // afterwards, from its settings, so it never turns up in someone's list
+      // unasked.
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.collaborators == []
+        && request.resource.data.visibility == 'private'
+        && orgCan(request.resource.data.orgId, 'boards.create')
         && isTitle(request.resource.data.title);
       allow update: if isAuthenticated() && isEditingBoard();
       allow delete: if isAuthenticated() && isBoardOwner(boardId);

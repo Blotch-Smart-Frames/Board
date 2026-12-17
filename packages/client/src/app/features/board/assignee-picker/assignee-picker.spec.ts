@@ -26,6 +26,22 @@ describe('AssigneePicker', () => {
     expect(screen.getByText('Bob')).toBeInTheDocument();
   });
 
+  it('marks someone from outside the organization', async () => {
+    await render(AssigneePicker, {
+      inputs: {
+        collaborators: [
+          fakeCollaborator({ id: 'u1', name: 'Alice' }),
+          fakeCollaborator({ id: 'u2', name: 'Gil', isExternal: true }),
+        ],
+      },
+    });
+
+    expect(screen.getByRole('checkbox', { name: 'Assign Gil, from outside' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Assign Alice' })).toBeInTheDocument();
+    expect(screen.getAllByText('External')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /Gil/ })).toHaveTextContent('External');
+  });
+
   it('sorts owners before non-owners regardless of input order', async () => {
     const collaborators = [
       fakeCollaborator({ id: 'u1', name: 'Bob', isOwner: false }),

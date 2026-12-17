@@ -92,11 +92,17 @@ describe('BoardService', () => {
         data: () => ({ title: 'New board', ownerId: 'u1', collaborators: [] }),
       } as never);
 
-      const board = await service.createBoard({ title: 'New board' }, 'u1');
+      const board = await service.createBoard({ title: 'New board' }, 'u1', 'acme');
 
       expect(addDoc).toHaveBeenCalledWith(
         expect.anything(),
-        expect.objectContaining({ title: 'New board', ownerId: 'u1', collaborators: [] }),
+        expect.objectContaining({
+          title: 'New board',
+          ownerId: 'u1',
+          collaborators: [],
+          orgId: 'acme',
+          visibility: 'private',
+        }),
       );
       expect(labelService.initializeDefaultLabels).toHaveBeenCalledWith('board-1');
       expect(board.id).toBe('board-1');
@@ -126,6 +132,17 @@ describe('BoardService', () => {
       expect(writeBatch).not.toHaveBeenCalled();
       expect(storageService.deleteBoardBackground).not.toHaveBeenCalled();
       expect(storageService.deleteTaskAttachment).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setVisibility', () => {
+    it('opens the board to its organization, or closes it again', async () => {
+      await service.setVisibility('board-1', 'organization');
+
+      expect(updateDoc).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'boards/board-1' }),
+        expect.objectContaining({ visibility: 'organization' }),
+      );
     });
   });
 
