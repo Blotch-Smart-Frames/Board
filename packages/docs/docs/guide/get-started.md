@@ -17,7 +17,7 @@ The bar at the top has four places:
 - **Board:** your boards, with the sidebar on the left to switch between them.
 - **Rooms:** your offices' meeting rooms. See [Meeting rooms](./meeting-rooms/offices.md).
 
-Your picture at the top right opens your account, with **Sign out**. The theme button beside it switches between **Light**, **Dark** and **System**.
+Your picture at the top right opens your account: the [organizations](./organizations.md) you belong to, to switch between, and **Sign out**. The theme button beside it switches between **Light**, **Dark** and **System**.
 
 ## Make your first board
 

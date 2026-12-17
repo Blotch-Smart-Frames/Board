@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILT_IN_ROLE_INFO,
+  ORG_COLORS,
+  ORG_COLOR_NAMES,
   ORG_PERMISSIONS,
   ORG_PERMISSION_GROUPS,
   ORG_PERMISSION_INFO,
   canGrant,
   customRoleId,
   isBuiltInRole,
+  orgColorName,
   personalOrganizationName,
   roleName,
   rolePermissions,
@@ -89,5 +92,17 @@ describe('permission catalog', () => {
     for (const role of Object.values(BUILT_IN_ROLE_INFO)) {
       for (const permission of role.permissions) expect(ORG_PERMISSIONS).toContain(permission);
     }
+  });
+});
+
+describe('orgColorName', () => {
+  it('names every color an organization can pick, whatever its case', () => {
+    expect(Object.keys(ORG_COLOR_NAMES).sort()).toEqual([...ORG_COLORS].sort());
+    expect(orgColorName('#6366f1')).toBe('Indigo');
+    expect(orgColorName('#EF4444')).toBe('Red');
+  });
+
+  it('gives back a color it has no name for', () => {
+    expect(orgColorName('#123456')).toBe('#123456');
   });
 });

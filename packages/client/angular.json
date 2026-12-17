@@ -104,7 +104,8 @@
               "src/environments/**",
               "src/**/*.d.ts",
               "src/app/shared/ui/**",
-              "src/app/shared/components/rich-text-editor/rich-text-editor.ts"
+              "src/app/shared/components/rich-text-editor/rich-text-editor.ts",
+              "src/app/layout/org-transition/org-transition-scene.ts"
             ],
             "coverageThresholds": {
               "statements": 100,

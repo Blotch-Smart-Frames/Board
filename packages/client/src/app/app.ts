@@ -12,11 +12,12 @@ import { VersionCheckService } from './core/version/version-check.service';
 import { OrganizationStore } from './core/organization/organization.store';
 import { isPublicPath } from './core/config/public-paths';
 import { MainNav } from './layout/main-nav/main-nav';
+import { OrgTransitionOverlay } from './layout/org-transition/org-transition-overlay';
 import { SignInPage } from './layout/sign-in-page/sign-in-page';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, HlmSpinner, HlmToaster, MainNav, SignInPage],
+  imports: [RouterOutlet, HlmSpinner, HlmToaster, MainNav, OrgTransitionOverlay, SignInPage],
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
