@@ -57,9 +57,14 @@ import { EMAIL_PATTERN, samePerson, type AttendeeChoice } from '../data/attendee
         <hlm-combobox-empty>Type an email address to add someone else.</hlm-combobox-empty>
         <div hlmComboboxList>
           @if (guest(); as guest) {
-            <hlm-combobox-item [value]="guest" [disabled]="full()">
-              Add {{ guest.email }}
-            </hlm-combobox-item>
+            <!-- One already picked shows as picked, and choosing it takes them off. -->
+            @if (isPicked(guest)) {
+              <hlm-combobox-item [value]="guest">{{ guest.email }}</hlm-combobox-item>
+            } @else {
+              <hlm-combobox-item [value]="guest" [disabled]="full()">
+                Add {{ guest.email }}
+              </hlm-combobox-item>
+            }
           }
           @for (person of people(); track person.uid) {
             <hlm-combobox-item [value]="person" [disabled]="full() && !isPicked(person)">

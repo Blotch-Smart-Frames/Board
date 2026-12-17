@@ -56,6 +56,23 @@ describe('AttendeePicker', () => {
     ]);
   });
 
+  it("shows a guest who's already picked as picked, not as one to add", async () => {
+    const user = userEvent.setup();
+    const guest = { uid: null, name: 'guest@example.com', email: 'guest@example.com' };
+    const { input, picked } = await setUp([guest]);
+
+    await user.click(input);
+    await user.keyboard('Guest@Example.com');
+    expect(options()).toEqual(['guest@example.com']);
+    expect(screen.getByRole('option', { name: 'guest@example.com' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // Choosing it again takes them off, as for a member.
+    await user.keyboard('{Enter}');
+    expect(picked()).toEqual([]);
+  });
+
   it('takes a list cleared as nobody picked', async () => {
     const { fixture, picked } = await setUp([PEOPLE[0]!]);
 
