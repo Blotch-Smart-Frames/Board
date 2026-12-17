@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/angular';
 import { AuthStore } from './core/auth/auth.store';
 import { VersionCheckService } from './core/version/version-check.service';
 import { OrganizationStore } from './core/organization/organization.store';
+import { OrganizationService } from './core/services/organization.service';
 import { App } from './app';
 
 const toastMock = vi.hoisted(() => vi.fn());
@@ -20,8 +21,17 @@ function stubMatchMedia() {
 }
 
 const stubbedVersionCheck = { hasNewVersion: signal(false) };
-/** Sets up organizations at sign-in; nothing here reads it. */
-const organizations = { provide: OrganizationStore, useValue: {} };
+/**
+ * Organizations are set up at sign-in, and the account menu reads which one is
+ * current; it writes nothing here.
+ */
+const organizations = [
+  {
+    provide: OrganizationStore,
+    useValue: { organizations: signal([]), currentOrg: signal(null), currentOrgId: signal(null) },
+  },
+  { provide: OrganizationService, useValue: {} },
+];
 
 @Component({ template: 'Walk-up page' })
 class WalkUpStub {}

@@ -172,6 +172,25 @@ export const ORG_COLORS = [
 
 export const DEFAULT_ORG_COLOR = ORG_COLORS[0];
 
+/** What each of {@link ORG_COLORS} is called, for screen readers. */
+export const ORG_COLOR_NAMES: Readonly<Record<(typeof ORG_COLORS)[number], string>> = {
+  '#6366f1': 'Indigo',
+  '#0ea5e9': 'Sky',
+  '#14b8a6': 'Teal',
+  '#22c55e': 'Green',
+  '#eab308': 'Yellow',
+  '#f97316': 'Orange',
+  '#ef4444': 'Red',
+  '#ec4899': 'Pink',
+  '#a855f7': 'Purple',
+  '#64748b': 'Slate',
+};
+
+/** A color's name, or the color itself when it isn't one of {@link ORG_COLORS}. */
+export function orgColorName(color: string): string {
+  return ORG_COLOR_NAMES[color.toLowerCase() as keyof typeof ORG_COLOR_NAMES] ?? color;
+}
+
 export type Organization = {
   id: string;
   name: string;
