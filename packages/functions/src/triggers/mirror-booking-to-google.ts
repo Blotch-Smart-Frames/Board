@@ -2,7 +2,7 @@ import { logger } from "firebase-functions/v2";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY } from "../google/config";
 import { resolveGoogleDeps } from "../google/deps";
-import { mirrorBooking } from "../google/mirror";
+import { mirrorBooking, redescribes } from "../google/mirror";
 import { worthRetrying, type GoogleDeps } from "../google/oauth";
 import type { BookingDoc } from "../rooms/room-data";
 
@@ -10,8 +10,9 @@ type BookingParams = { officeId: string; bookingId: string };
 
 /**
  * Copies a booking change to Google. A failure waits for the room's next
- * sync, except for a deleted booking: no sync will see it again, so the
- * trigger runs again while Google is only briefly unavailable.
+ * sync, except for what no sync will put right: a deleted booking, which it
+ * won't see again, and a new description, which it doesn't compare. For
+ * those, the trigger runs again while Google is only briefly unavailable.
  */
 export async function runMirrorBooking(
   params: BookingParams,
@@ -24,7 +25,7 @@ export async function runMirrorBooking(
     const outcome = await mirrorBooking(resolveGoogleDeps(deps), booking, before, after);
     if (outcome) logger.info("Booking copied to Google", { ...booking, outcome });
   } catch (error) {
-    if (!after && worthRetrying(error)) throw error;
+    if ((!after || redescribes(before, after)) && worthRetrying(error)) throw error;
     logger.warn("Couldn't copy a booking change to Google", { ...booking, error });
   }
 }
@@ -34,7 +35,7 @@ export const mirrorBookingToGoogle = onDocumentWritten(
   {
     document: "offices/{officeId}/bookings/{bookingId}",
     region: "us-central1",
-    // Only a deleted booking's change throws (see runMirrorBooking).
+    // Only a deleted booking's change, or a new description, throws (see runMirrorBooking).
     retry: true,
     secrets: [GOOGLE_OAUTH_CLIENT_SECRET, ROOMS_TOKEN_KEY],
   },

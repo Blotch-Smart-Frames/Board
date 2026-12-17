@@ -16,7 +16,7 @@ import { GOOGLE_CONNECTIONS } from "../google/oauth";
 import type { BookingDoc } from "../rooms/room-data";
 import { createFakeFirestore } from "../testing/fake-firestore";
 import { createFakeGoogleCalendar, type FakeGoogleCalendar } from "../testing/fake-google-calendar";
-import { bookingDoc, CALENDAR_ID, googleDeps, NOW, seedGoogleOffice } from "../testing/google-fixtures";
+import { bookingDoc, CALENDAR_ID, googleDeps, HOUR, NOW, seedGoogleOffice } from "../testing/google-fixtures";
 import { mirrorBookingToGoogle, runMirrorBooking } from "./mirror-booking-to-google";
 
 const params = { officeId: "o1", bookingId: "b1" };
@@ -56,6 +56,26 @@ describe("mirrorBookingToGoogle", () => {
   it("logs a change Google didn't take, for the room's next sync to put right", async () => {
     await db.asFirestore().doc(`${GOOGLE_CONNECTIONS}/o1`).delete();
     await expect(runMirrorBooking(params, undefined, bookingDoc())).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith("Couldn't copy a booking change to Google", expect.objectContaining(params));
+  });
+
+  it("tries a new description again while Google is briefly down, as no sync will", async () => {
+    const link = { calendarId: CALENDAR_ID, eventId: "e1" };
+    google.addEvent(CALENDAR_ID, { id: "e1" });
+    const before = bookingDoc({ google: link });
+    const described = bookingDoc({ google: link, description: "Bring the numbers" });
+    db.seed("offices/o1/bookings/b1", described);
+    google.failures.push({ match: "/events/e1", status: 503 });
+
+    await expect(written(before, described)).rejects.toMatchObject({ status: 503 });
+    await written(before, described);
+    expect(google.event(CALENDAR_ID, "e1")?.description).toBe("Bring the numbers\n\nBooked by Ada in Board.");
+
+    // A move Google didn't take waits for the room's sync, which compares times.
+    const moved = bookingDoc({ google: link, description: "Bring the numbers", end: NOW + 3 * HOUR });
+    db.seed("offices/o1/bookings/b1", moved);
+    google.failures.push({ match: "/events/e1", status: 503 });
+    await expect(written(described, moved)).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith("Couldn't copy a booking change to Google", expect.objectContaining(params));
   });
 
