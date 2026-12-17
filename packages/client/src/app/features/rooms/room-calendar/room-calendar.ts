@@ -93,7 +93,7 @@ const MINUTE = 60_000;
 /** How near the top or bottom of the calendar a drag scrolls it, in pixels. */
 const EDGE_PX = 40;
 /** The most a drag at an edge scrolls the calendar each frame, in pixels. */
-const MAX_SCROLL_PX = 16;
+const MAX_SCROLL_PX = 8;
 
 const TONES = {
   own: 'bg-primary text-primary-foreground hover:bg-primary/90',

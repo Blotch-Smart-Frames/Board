@@ -474,31 +474,31 @@ describe('RoomCalendar', () => {
       // Halfway into the 40px at the bottom of the window.
       toY(748);
       vi.advanceTimersToNextFrame();
-      expect(scrolled()).toBe(8);
+      expect(scrolled()).toBe(4);
       // Past it, as fast as it goes.
       toY(900);
       vi.advanceTimersToNextFrame();
-      expect(scrolled()).toBe(24);
+      expect(scrolled()).toBe(12);
       // Up near the headings, the other way.
       toY(70);
       vi.advanceTimersToNextFrame();
-      expect(scrolled()).toBe(12);
+      expect(scrolled()).toBe(6);
       // Away from the edges, it stops.
       toY(400);
       vi.advanceTimersToNextFrame();
       vi.advanceTimersToNextFrame();
-      expect(scrolled()).toBe(12);
+      expect(scrolled()).toBe(6);
 
       // So does letting go, or Escape.
       toY(748);
       fireEvent.pointerUp(thursday, { ...pointer(3, 14), clientY: 748 });
       vi.advanceTimersToNextFrame();
-      expect(scrolled()).toBe(12);
+      expect(scrolled()).toBe(6);
       fireEvent.pointerDown(thursday, pointer(3, 14));
       toY(748);
       fireEvent.keyDown(document, { key: 'Escape' });
       vi.advanceTimersToNextFrame();
-      expect(scrolled()).toBe(12);
+      expect(scrolled()).toBe(6);
     } finally {
       vi.useRealTimers();
     }

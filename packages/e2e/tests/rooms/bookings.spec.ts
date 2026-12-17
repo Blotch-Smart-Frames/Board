@@ -14,15 +14,18 @@ import { bookRoom, type RoomRef, seedOffice } from "../emulator/seed-office";
 import { expect, test } from "../fixtures/test-fixtures";
 import { getDialog } from "../fixtures/util";
 import {
+  calendarBlock,
   clockTime,
   holdUntil,
   inputTime,
   midMorningTimeZone,
   millis,
+  minutesIntoToday,
   MINUTE,
   officeBookings,
   onlyBooking,
   quarterHourFromNow,
+  todayLabel,
 } from "./rooms-helpers";
 
 /**
@@ -31,34 +34,6 @@ import {
 async function showList(page: Page) {
   await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "List" }).click();
   return page.getByRole("list", { name: "Bookings" });
-}
-
-/**
- * A booking's block on the room's calendar, found by its title.
- */
-function calendarBlock(page: Page, title: string) {
-  return page.getByRole("button", { name: new RegExp(`^${title}, `) });
-}
-
-/**
- * Today in the office, as its column on the room's calendar is named: "Tuesday, October 13".
- */
-function todayLabel(timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  }).format(Date.now());
-}
-
-/**
- * Minutes from the office's midnight to `instant`, today. An hour on the room's calendar is 48px
- * tall, so a minute is 0.8px down its column.
- */
-function minutesIntoToday(instant: number, timeZone: string): number {
-  const [hours, minutes] = inputTime(instant, timeZone).split(":").map(Number) as [number, number];
-  return hours * 60 + minutes;
 }
 
 test.describe("Bookings", () => {
@@ -168,47 +143,6 @@ test.describe("Bookings", () => {
     await expect(calendarBlock(page, "Design sync")).toBeVisible();
     const { data: booking } = await onlyBooking(request, office.officeId);
     expect([millis(booking.start), millis(booking.end)]).toEqual([start, start + 30 * MINUTE]);
-  });
-
-  test("shows what a click on the calendar books, and books the time dragged out", async ({
-    authenticatedPage: page,
-    request,
-    testUser,
-  }) => {
-    const timeZone = midMorningTimeZone();
-    const office = await seedOffice(request, testUser.uid, { timeZone });
-    const { roomId } = office.rooms[0]!;
-    await page.goto(`/rooms/${office.officeId}/${roomId}`);
-
-    const start = quarterHourFromNow(120);
-    const end = start + 90 * MINUTE;
-    const column = page.getByRole("group", { name: todayLabel(timeZone) });
-    const at = (instant: number) => ({ x: 40, y: minutesIntoToday(instant, timeZone) * 0.8 });
-
-    // Under the mouse, the half hour a click there would book.
-    await column.hover({ position: at(start + 7 * MINUTE) });
-    await expect(column.locator("[data-slot-ghost]")).toHaveText(clockTime(start, timeZone));
-
-    // Pressed and dragged down, it stretches to the quarter hour the pointer reaches.
-    const box = (await column.boundingBox())!;
-    const to = at(end - 10 * MINUTE);
-    await page.mouse.down();
-    await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 8 });
-    await expect(column.getByText("1 hr 30 min")).toBeVisible();
-    await page.mouse.up();
-
-    // Let go, the form opens for exactly that time.
-    const dialog = getDialog(page);
-    await expect(dialog.getByRole("heading", { name: "Book Focus Room" })).toBeVisible();
-    await expect(dialog.getByLabel("Start")).toHaveValue(inputTime(start, timeZone));
-    await expect(dialog.getByLabel("End")).toHaveValue(inputTime(end, timeZone));
-    await dialog.getByLabel("What's it for?").fill("Roadmap review");
-    await dialog.getByRole("button", { name: "Book" }).click();
-    await expect(dialog).toBeHidden();
-
-    await expect(calendarBlock(page, "Roadmap review")).toBeVisible();
-    const { data: booking } = await onlyBooking(request, office.officeId);
-    expect([millis(booking.start), millis(booking.end)]).toEqual([start, end]);
   });
 
   test("refuses a booking that clashes with another", async ({
