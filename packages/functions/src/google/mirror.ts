@@ -115,14 +115,16 @@ export async function mirrorBooking(
     // Without a link any more, the room moved to another calendar (see releaseBoardEvents).
     const current = (await bookingsRef(deps.db, officeId).doc(bookingId).get()).data() as BookingDoc | undefined;
     if (current?.status !== "confirmed" || !current.google) return null;
-    // Only what this change edited: moving a meeting doesn't overwrite a title made private in
-    // Google (which the sync keeps out of Board), and a new title or description doesn't move
-    // back a meeting moved in Google that the sync hasn't brought over yet.
+    // The title only when this change renamed it, so moving a meeting doesn't overwrite one made
+    // private in Google (which the sync keeps out of Board). The description likewise. The times
+    // always: any patch makes the event newer than the booking, so the sync would take times
+    // Google missed for a move made since, and undo the move in Board.
     const { summary, description, start, end } = eventFor(bookingId, current);
     await (await client()).patchEvent(current.google.calendarId, current.google.eventId, {
       ...(renamed && { summary }),
       ...(redescribed && { description }),
-      ...(moved && { start, end }),
+      start,
+      end,
     });
     return "patched";
   }

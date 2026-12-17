@@ -86,20 +86,20 @@ describe("mirrorBooking", () => {
     );
   });
 
-  it("sends only what a change edited, so a move made in Google that Board hasn't seen yet stays", async () => {
-    const before = linked();
-    // Moved an hour later in Google; the room's sync hasn't brought it over yet.
-    const later = { start: { dateTime: new Date(NOW + 2 * HOUR).toISOString() }, end: { dateTime: new Date(NOW + 3 * HOUR).toISOString() } };
-    google.addEvent(CALENDAR_ID, { ...google.event(CALENDAR_ID, EVENT_ID)!, ...later });
-    const described = bookingDoc({ google: link, description: "Bring the numbers" });
+  it("sends the times with a new description, so a move Google missed isn't undone by the sync", async () => {
+    linked();
+    // Moved an hour later in Board, but Google didn't take it.
+    const moved = bookingDoc({ google: link, start: NOW + 2 * HOUR, end: NOW + 3 * HOUR });
+    const described = bookingDoc({ google: link, start: NOW + 2 * HOUR, end: NOW + 3 * HOUR, description: "Bring the numbers" });
     db.seed("offices/o1/bookings/b1", described);
 
-    await expect(mirror(before, described)).resolves.toBe("patched");
+    await expect(mirror(moved, described)).resolves.toBe("patched");
 
     expect(google.event(CALENDAR_ID, EVENT_ID)).toMatchObject({
       summary: "Planning",
       description: "Bring the numbers\n\nBooked by Ada in Board.",
-      ...later,
+      start: { dateTime: new Date(NOW + 2 * HOUR).toISOString() },
+      end: { dateTime: new Date(NOW + 3 * HOUR).toISOString() },
     });
   });
 
