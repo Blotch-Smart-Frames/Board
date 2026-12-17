@@ -365,8 +365,12 @@ export class RoomCalendar {
     now: () => this.store.now(),
     taken: () => this.spans(),
   });
-  /** Where a mouse is over a day, for the slot a click there would book; null while a press is down. */
-  private readonly hover = signal<GridPoint | null>(null);
+  /**
+   * Where a mouse is over the grid, for the slot a click there would book, and
+   * whether it's over a slot at all, not a booking or the hours; null while a
+   * press is down, or for a touch.
+   */
+  private readonly hover = signal<{ point: GridPoint; overSlot: boolean } | null>(null);
   /** The pointer last seen, to follow when the calendar scrolls under it. */
   private pointer: PointerAt | null = null;
   /** How far each frame a drag at the top or bottom edge scrolls the calendar. */
@@ -529,7 +533,7 @@ export class RoomCalendar {
   protected readonly slotGhost = computed(() => {
     const pressed = this.drag.pressed();
     const hover = this.hover();
-    const slot = pressed ?? (hover && this.drag.slotAt(hover));
+    const slot = pressed ?? (hover?.overSlot ? this.drag.slotAt(hover.point) : null);
     return slot && { ...this.place(slot), pressed: pressed !== null };
   });
 
@@ -578,8 +582,11 @@ export class RoomCalendar {
       return;
     }
     // A touch has no hover.
-    const hovering = event.pointerType !== 'touch' && this.overSlot(event.target);
-    this.hover.set(hovering ? this.locate(event) : null);
+    this.hover.set(
+      event.pointerType === 'touch'
+        ? null
+        : { point: this.locate(event), overSlot: this.overSlot(event.target) },
+    );
   }
 
   protected onPointerLeave(): void {
@@ -592,9 +599,9 @@ export class RoomCalendar {
     if (!pointer) return;
     this.drag.move(pointer, this.locate(pointer));
     if (!this.hover()) return;
-    // A booking may have scrolled in under it.
+    // A booking may have scrolled in under it, or on by.
     const under = this.document.elementFromPoint(pointer.clientX, pointer.clientY);
-    this.hover.set(this.overSlot(under) ? this.locate(pointer) : null);
+    this.hover.set({ point: this.locate(pointer), overSlot: this.overSlot(under) });
   }
 
   protected onPointerUp(event: PointerEvent): void {

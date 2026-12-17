@@ -451,13 +451,17 @@ describe('RoomCalendar', () => {
     scrollBy(-48);
     expect(slotGhost()).toHaveTextContent('3:00 PM');
     expect(under).toHaveBeenLastCalledWith(x(3), y(14, 7));
-    // Until a booking scrolls in under it, or it's off the page and over nothing.
-    for (const target of [block('short'), null]) {
-      fireEvent.pointerMove(thursday, pointer(3, 14, 7));
-      under.mockReturnValueOnce(target);
-      scrollBy(-48);
-      expect(slotGhost()).toBeNull();
-    }
+    // A booking scrolled in under it hides it, even over the bottom of a short
+    // one at 4:20 PM, drawn over free time; once the booking has gone by, it's back.
+    under.mockReturnValueOnce(block('short'));
+    scrollBy(-106.4);
+    expect(slotGhost()).toBeNull();
+    scrollBy(-160);
+    expect(slotGhost()).toHaveTextContent('5:15 PM');
+    // Off the page, over nothing, there's none.
+    under.mockReturnValueOnce(null);
+    scrollBy(-48);
+    expect(slotGhost()).toBeNull();
 
     scrollBy(0);
     drag(thursday, [3, 13], [3, 14, 20]);
