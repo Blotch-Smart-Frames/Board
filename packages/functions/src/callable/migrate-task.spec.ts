@@ -460,6 +460,39 @@ describe("runMigrateTask", () => {
     expect(batches[2]!.delete).toHaveBeenCalledTimes(2);
   });
 
+  it("returns not-found when the target board is missing", async () => {
+    const { db } = makeDb({
+      boards: { "board-src": baseBoards["board-src"] },
+      task: baseTask,
+    });
+    await expect(
+      runMigrateTask(makeRequest(basePayload), { db }),
+    ).rejects.toMatchObject({
+      code: "not-found",
+      message: "The target board no longer exists.",
+    });
+  });
+
+  it("rejects someone other than the owner of a board that lists no collaborators", async () => {
+    const { db } = makeDb({
+      boards: {
+        "board-src": baseBoards["board-src"],
+        "board-dst": { ownerId: "other", title: "Target" },
+      },
+      task: baseTask,
+    });
+    await expect(
+      runMigrateTask(makeRequest(basePayload), { db }),
+    ).rejects.toMatchObject({ code: "permission-denied" });
+  });
+
+  it("asks for the fields when the request carries no data", async () => {
+    const { db } = makeDb({});
+    await expect(
+      runMigrateTask(makeRequest(undefined), { db }),
+    ).rejects.toMatchObject({ code: "invalid-argument" });
+  });
+
   it("returns not-found when the source board is missing", async () => {
     const { db } = makeDb({
       boards: { "board-dst": baseBoards["board-dst"] },

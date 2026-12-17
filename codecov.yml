@@ -1,2 +1,14 @@
 codecov:
   branch: master
+
+# Every line and branch is tested: the client and the functions each fail
+# their own test run below 100%, and so does any change that adds code no
+# test reaches.
+coverage:
+  status:
+    project:
+      default:
+        target: 100%
+    patch:
+      default:
+        target: 100%
