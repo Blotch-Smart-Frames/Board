@@ -1,9 +1,9 @@
-import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
-import { AuthStore } from '../../../core/auth/auth.store';
+import { OrganizationStore } from '../../../core/organization/organization.store';
 import { OfficeService } from '../../../core/services/office.service';
+import { fakeOrganizationStore } from '../../../../testing/fake-organization-store';
 import { OfficesStore } from './offices.store';
 
 vi.mock('firebase/firestore', () => ({
@@ -20,14 +20,14 @@ function snapshotOf(docs: { id: string; name: string }[]) {
 }
 
 describe('OfficesStore', () => {
-  let user: ReturnType<typeof signal<{ uid: string } | null>>;
+  let organizationStore: ReturnType<typeof fakeOrganizationStore>;
   let onNext: SnapshotCallback | undefined;
   let officeService: { createOffice: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     vi.clearAllMocks();
     onNext = undefined;
-    user = signal({ uid: 'u1' });
+    organizationStore = fakeOrganizationStore();
     officeService = { createOffice: vi.fn().mockResolvedValue('office-1') };
     vi.mocked(onSnapshot).mockImplementation((_ref: unknown, next: unknown) => {
       onNext = next as SnapshotCallback;
@@ -36,20 +36,20 @@ describe('OfficesStore', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: FIRESTORE_DB, useValue: {} },
-        { provide: AuthStore, useValue: { user } },
+        { provide: OrganizationStore, useValue: organizationStore },
         { provide: OfficeService, useValue: officeService },
       ],
     });
   });
 
-  it('lists the offices the user belongs to, sorted by name', () => {
+  it("lists the organization's offices, sorted by name", () => {
     const store = TestBed.inject(OfficesStore);
     expect(store.isLoading()).toBe(true);
     expect(store.offices()).toEqual([]);
     TestBed.flushEffects();
 
     expect(collection).toHaveBeenCalledWith({}, 'offices');
-    expect(where).toHaveBeenCalledWith('memberIds', 'array-contains', 'u1');
+    expect(where).toHaveBeenCalledWith('orgId', '==', 'acme');
     expect(query).toHaveBeenCalled();
 
     onNext!(
@@ -63,8 +63,19 @@ describe('OfficesStore', () => {
     expect(store.offices().map((office) => office.name)).toEqual(['HQ', 'Studio']);
   });
 
-  it('has no offices and is not loading when signed out', () => {
-    user.set(null);
+  it("loads until the person's organizations have", () => {
+    organizationStore.organizations.set(undefined);
+    organizationStore.currentOrg.set(null);
+    const store = TestBed.inject(OfficesStore);
+    TestBed.flushEffects();
+
+    expect(store.isLoading()).toBe(true);
+    expect(onSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('has no offices and is not loading without an organization', () => {
+    organizationStore.organizations.set([]);
+    organizationStore.currentOrg.set(null);
     const store = TestBed.inject(OfficesStore);
     TestBed.flushEffects();
 
@@ -73,19 +84,26 @@ describe('OfficesStore', () => {
     expect(onSnapshot).not.toHaveBeenCalled();
   });
 
-  it('creates an office owned by the signed-in user', async () => {
+  it('lets roles that manage offices create one in the organization', async () => {
     const store = TestBed.inject(OfficesStore);
+    expect(store.canCreate()).toBe(true);
 
     await expect(store.createOffice({ name: 'HQ', timeZone: 'UTC' })).resolves.toBe('office-1');
-    expect(officeService.createOffice).toHaveBeenCalledWith({ name: 'HQ', timeZone: 'UTC' }, 'u1');
+    expect(officeService.createOffice).toHaveBeenCalledWith(
+      { name: 'HQ', timeZone: 'UTC' },
+      'acme',
+    );
+
+    organizationStore.role.set('member');
+    expect(store.canCreate()).toBe(false);
   });
 
-  it('refuses to create an office when signed out', async () => {
-    user.set(null);
+  it('refuses to create an office without an organization', async () => {
+    organizationStore.currentOrg.set(null);
     const store = TestBed.inject(OfficesStore);
 
     await expect(store.createOffice({ name: 'HQ', timeZone: 'UTC' })).rejects.toThrow(
-      'Not authenticated',
+      'No organization selected',
     );
   });
 });

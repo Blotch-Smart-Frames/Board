@@ -27,6 +27,7 @@ import { MAX_DISPLAY_KEYS } from "@blotch/model";
 import { resolveDisplayKey } from "../rooms/display-keys";
 import { verifyDoorToken } from "../rooms/door-token";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { ORG_ID, seedOrganization } from "../testing/org-fixtures";
 import { randomBytes } from "node:crypto";
 import { logger } from "firebase-functions/v2";
 import { GOOGLE_AUTH_URL, GOOGLE_CONNECTIONS, GOOGLE_TOKEN_URL } from "../google/oauth";
@@ -48,21 +49,15 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   db = createFakeFirestore();
   vi.mocked(getDb).mockReturnValue(db.asFirestore());
-  db.seed("offices/o1", {
-    name: "HQ",
-    ownerId: "owner",
-    memberIds: ["owner", "admin", "manager", "member"],
-    adminIds: ["admin"],
-    roomManagerIds: ["manager"],
-    timeZone: "Europe/London",
-  });
+  seedOrganization(db, { owner: "owner", admin: "admin", manager: "roomManager", member: "member" });
+  db.seed("offices/o1", { name: "HQ", orgId: ORG_ID, timeZone: "Europe/London" });
   db.seed(ROOM, { name: "Boardroom" });
 });
 
 const room = { officeId: "o1", roomId: "r1" };
 
 describe("roomsAdmin", () => {
-  it("is for signed-in office admins with a valid request", async () => {
+  it("is for signed-in roles that manage rooms, with a valid request", async () => {
     await expect(call(as(null, { action: "getDoorLink", ...room }))).rejects.toMatchObject({
       code: "unauthenticated",
     });
@@ -71,7 +66,7 @@ describe("roomsAdmin", () => {
     });
     await expect(call(as("member", { action: "getDoorLink", ...room }))).rejects.toMatchObject({
       code: "permission-denied",
-      message: "Only office admins and room managers can do that.",
+      message: "Your role can't manage rooms.",
     });
     await expect(call(as("stranger", { action: "getDoorLink", ...room }))).rejects.toMatchObject({
       code: "not-found",
@@ -85,7 +80,7 @@ describe("roomsAdmin", () => {
     for (const action of ["startGoogleConnect", "disconnectGoogle"]) {
       await expect(call(as("manager", { action, officeId: "o1" }))).rejects.toMatchObject({
         code: "permission-denied",
-        message: "Only office admins can do that.",
+        message: "Your role can't manage offices.",
       });
     }
   });

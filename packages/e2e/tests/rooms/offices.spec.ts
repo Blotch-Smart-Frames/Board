@@ -1,7 +1,8 @@
 /**
- * Offices: the shared spaces meeting rooms belong to. Someone creates one from the Offices sidebar,
- * names it and sets the time zone its rooms' schedules are shown in, changes both later in its
- * settings, and deletes it with a press and hold, after which the functions clear away its rooms.
+ * Offices: the places an organization's meeting rooms are in. Someone whose role manages offices
+ * creates one from the Offices sidebar, names it and sets the time zone its rooms' schedules are
+ * shown in, changes both later in its settings, and deletes it with a press and hold, after which
+ * the functions clear away its rooms.
  */
 import { type Office } from "@blotch/model";
 
@@ -46,14 +47,13 @@ test.describe("Offices", () => {
     await expect(page.getByText("No rooms yet")).toBeVisible();
 
     const created = await queryDocuments<Office>(request, "offices", [
-      { fieldPath: "ownerId", op: "EQUAL", value: testUser.uid },
+      { fieldPath: "orgId", op: "EQUAL", value: testUser.uid },
       { fieldPath: "name", op: "EQUAL", value: name },
     ]);
     expect(created).toHaveLength(1);
     expect(created[0]?.data).toMatchObject({
       timeZone: "Europe/Lisbon",
-      memberIds: [testUser.uid],
-      adminIds: [],
+      orgId: testUser.uid,
     });
     await expect(page).toHaveURL(new RegExp(`/rooms/${created[0]?.id}$`));
   });
@@ -76,7 +76,7 @@ test.describe("Offices", () => {
     await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
     await expect(page.getByText("No rooms yet")).toBeVisible();
     const [office] = await queryDocuments<Office>(request, "offices", [
-      { fieldPath: "ownerId", op: "EQUAL", value: testUser.uid },
+      { fieldPath: "orgId", op: "EQUAL", value: testUser.uid },
     ]);
     await expect(page).toHaveURL(new RegExp(`/rooms/${office?.id}$`));
   });
@@ -150,7 +150,7 @@ test.describe("Offices", () => {
       .toEqual([]);
   });
 
-  test("offers an office's owner its Google Calendar connection", async ({
+  test("offers its Google Calendar connection to a role that manages offices", async ({
     authenticatedPage: page,
     request,
     testUser,

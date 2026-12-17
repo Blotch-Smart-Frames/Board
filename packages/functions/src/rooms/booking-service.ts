@@ -15,14 +15,16 @@ import {
   type AttendeeInput,
   type BookingAttendee,
   type MeetingActionItem,
-  type OfficeRole,
+  type OrgPermission,
   type User,
 } from "@blotch/model";
+import { orgMembersAmong } from "../util/org-access";
 import { RoomsError } from "./errors";
 import { createActionItemTasks, removeActionItemTasks, resolveAgenda } from "./meeting-tasks";
 import {
   bookingsRef,
   requireMembership,
+  requirePermission,
   roomRef,
   type BookingDoc,
   type OfficeDoc,
@@ -157,15 +159,16 @@ const MAX_EMAIL_LENGTH = 254;
 type Picked = { kind: "member"; uid: string } | { kind: "email"; email: string };
 
 /**
- * The people asked to a meeting, as the booking keeps them. Members of the
- * office come with the name and address on their profile, whether they were
- * picked by id or typed in by address; anyone else is a guest, known by the
- * address alone. Each person once, in the order given. Only members can be
- * picked by id, so ids can't be used to learn the names of people outside it.
+ * The people asked to a meeting, as the booking keeps them. People in the
+ * office's organization come with the name and address on their profile,
+ * whether they were picked by id or typed in by address; anyone else is a
+ * guest from outside it, known by the address alone. Each person once, in the
+ * order given. Only people in the organization can be picked by id, so ids
+ * can't be used to learn the names of people outside it.
  */
 export async function resolveAttendees(
   db: Firestore,
-  office: Pick<OfficeDoc, "memberIds">,
+  office: Pick<OfficeDoc, "orgId">,
   inputs: readonly AttendeeInput[],
 ): Promise<BookingAttendee[]> {
   if (inputs.length > MAX_BOOKING_ATTENDEES) {
@@ -174,27 +177,27 @@ export async function resolveAttendees(
       `A meeting can have at most ${MAX_BOOKING_ATTENDEES} attendees.`,
     );
   }
-  const members = new Set(office.memberIds);
   const picked = inputs.map((input): Picked =>
     "uid" in input
       ? { kind: "member", uid: input.uid }
       : { kind: "email", email: input.email.trim().toLowerCase() },
   );
   for (const person of picked) {
-    if (person.kind === "member" && !members.has(person.uid)) {
-      throw new RoomsError(
-        "invalid-argument",
-        "Only people in the office can be picked by name. Add anyone else by email.",
-      );
-    }
     if (person.kind === "email" && (person.email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(person.email))) {
       throw new RoomsError("invalid-argument", `"${person.email}" isn't an email address.`);
     }
   }
+  const pickedIds = [...new Set(picked.flatMap((person) => (person.kind === "member" ? [person.uid] : [])))];
+  const pickedMembers = await orgMembersAmong(db, office.orgId, pickedIds);
+  if (pickedMembers.size < pickedIds.length) {
+    throw new RoomsError(
+      "invalid-argument",
+      "Only people in the organization can be picked by name. Add anyone else by email.",
+    );
+  }
 
   const users = db.collection("users");
   const profiles = new Map<string, Partial<User>>();
-  const pickedIds = [...new Set(picked.flatMap((person) => (person.kind === "member" ? [person.uid] : [])))];
   if (pickedIds.length > 0) {
     for (const snapshot of await db.getAll(...pickedIds.map((uid) => users.doc(uid)))) {
       profiles.set(snapshot.id, (snapshot.data() as Partial<User> | undefined) ?? {});
@@ -205,6 +208,7 @@ export async function resolveAttendees(
   const emails = [...new Set(picked.flatMap((person) => (person.kind === "email" ? [person.email] : [])))];
   for (let i = 0; i < emails.length; i += IN_QUERY_LIMIT) {
     const found = await users.where("email", "in", emails.slice(i, i + IN_QUERY_LIMIT)).get();
+    const members = await orgMembersAmong(db, office.orgId, found.docs.map((doc) => doc.id));
     for (const doc of found.docs) {
       if (!members.has(doc.id)) continue;
       // Found by its address, so it has one.
@@ -236,6 +240,25 @@ export async function resolveAttendees(
   return attendees;
 }
 
+/**
+ * Asking someone from outside the organization to a meeting takes a role
+ * that may add people from outside. Guests already asked can stay.
+ */
+function requireGuestsAllowed(
+  permissions: ReadonlySet<OrgPermission>,
+  attendees: readonly BookingAttendee[],
+  asked: readonly BookingAttendee[] = [],
+): void {
+  const askedGuests = new Set(asked.flatMap((person) => (person.uid === null ? [person.email] : [])));
+  if (attendees.some((person) => person.uid === null && !askedGuests.has(person.email))) {
+    requirePermission(
+      permissions,
+      "people.addExternal",
+      "Your role can't ask people from outside the organization to meetings.",
+    );
+  }
+}
+
 /** Books a room and resolves with the new booking's id. */
 export async function createBooking(
   deps: BookingDeps,
@@ -247,9 +270,11 @@ export async function createBooking(
   validateSpan(input.start, input.end, now);
   const title = cleanTitle(input.title);
   const description = cleanDescription(input.description ?? "");
-  const { office } = await requireMembership(db, input.officeId, actor.uid);
+  const { office, permissions } = await requireMembership(db, input.officeId, actor.uid);
+  requirePermission(permissions, "rooms.book", "Your role in the organization can't book rooms.");
   const agenda = input.agenda ? await resolveAgenda(db, actor.uid, input.agenda) : null;
   const attendees = input.attendees ? await resolveAttendees(db, office, input.attendees) : [];
+  requireGuestsAllowed(permissions, attendees);
 
   const room = roomRef(db, input.officeId, input.roomId);
   const booking = bookingsRef(db, input.officeId).doc();
@@ -287,7 +312,8 @@ type Change = {
   booking: BookingDoc;
   bookingId: string;
   room: RoomDoc;
-  role: OfficeRole;
+  /** What the person changing it may do in the office's organization. */
+  permissions: ReadonlySet<OrgPermission>;
   now: number;
 };
 
@@ -302,7 +328,7 @@ async function changeBooking(
   decide: (change: Change) => Promise<Record<string, unknown>> | Record<string, unknown>,
 ): Promise<string> {
   const { db } = deps;
-  const { role } = await requireMembership(db, officeId, actor.uid);
+  const { permissions } = await requireMembership(db, officeId, actor.uid);
   const ref = bookingsRef(db, officeId).doc(bookingId);
   await db.runTransaction(async (tx) => {
     const booking = (await tx.get(ref)).data() as BookingDoc | undefined;
@@ -316,7 +342,7 @@ async function changeBooking(
       booking,
       bookingId,
       room: await readRoom(tx, room),
-      role,
+      permissions,
       now: deps.now(),
     });
     touchRoom(tx, room);
@@ -325,17 +351,15 @@ async function changeBooking(
   return bookingId;
 }
 
-/** Organizers and office admins can change a booking; other members can't. */
 /**
- * Room managers set up rooms but don't moderate other people's bookings, so
- * only the owner and admins can change a booking they didn't make.
+ * Whoever booked the room can change the booking. Anyone else needs a role
+ * that manages everyone's bookings: setting up rooms isn't enough.
  */
-function requireOrganizerOrAdmin(actor: UserActor, { booking, role }: Change): void {
-  const runsOffice = role === "owner" || role === "admin";
-  if (!runsOffice && booking.organizer.uid !== actor.uid) {
+function requireOrganizerOrAdmin(actor: UserActor, { booking, permissions }: Change): void {
+  if (booking.organizer.uid !== actor.uid && !permissions.has("bookings.manage")) {
     throw new RoomsError(
       "permission-denied",
-      "Only the person who booked the room, or an office admin, can change this booking.",
+      "Only the person who booked the room, or someone whose role manages everyone's bookings, can change this booking.",
     );
   }
 }
@@ -446,6 +470,7 @@ export async function updateBooking(deps: BookingDeps, actor: UserActor, input: 
     requireOrganizerOrAdmin(actor, change);
     requireBoardBooking(change);
     const { booking, room, now, tx } = change;
+    if (attendees !== undefined) requireGuestsAllowed(change.permissions, attendees, booking.attendees);
     const start = booking.start.toMillis();
     const end = booking.end.toMillis();
     if (end <= now) {
@@ -552,7 +577,7 @@ export async function setAgenda(
 
 /**
  * Adds a meeting's action items to a board as new tasks, and lists them on
- * the booking. Anyone in the office who can open the board can, during or
+ * the booking. Anyone in the office's organization who can open the board can, during or
  * after the meeting as well as before.
  */
 export async function captureActionItems(

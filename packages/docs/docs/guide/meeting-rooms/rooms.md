@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # Rooms and their settings
 
-Owners, admins and room managers add rooms with **Add room** on the office's page, and change one with the edit button on its card.
+People whose role manages rooms add rooms with **Add room** on the office's page, and change one with the edit button on its card.
 
 ## About the room
 

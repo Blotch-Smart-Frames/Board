@@ -15,8 +15,9 @@ import { RoomSchedule } from '../room-schedule/room-schedule';
 
 /**
  * Meeting rooms, at `rooms`, `rooms/:officeId` and `rooms/:officeId/:roomId`:
- * your offices down the side and, beside them, the selected office's rooms or
- * one room's schedule. `rooms` on its own opens your first office.
+ * the organization's offices down the side and, beside them, the selected
+ * office's rooms or one room's schedule. `rooms` on its own opens the first
+ * office.
  */
 @Component({
   selector: 'app-rooms-page',
@@ -37,6 +38,7 @@ import { RoomSchedule } from '../room-schedule/room-schedule';
         <app-office-list
           [offices]="offices.offices()"
           [loading]="offices.isLoading()"
+          [canCreate]="offices.canCreate()"
           (create)="createDialog.open()"
         />
       </aside>
@@ -55,16 +57,23 @@ import { RoomSchedule } from '../room-schedule/room-schedule';
               </hlm-empty-media>
               <div hlmEmptyTitle>Meeting rooms</div>
               <div hlmEmptyDescription>
-                Create an office, add its meeting rooms, and everyone in it can see when each room
-                is free.
+                @if (offices.canCreate()) {
+                  Create an office, add its meeting rooms, and everyone in the organization can see
+                  when each room is free.
+                } @else {
+                  This organization has no offices yet. Someone whose role manages offices can
+                  create one.
+                }
               </div>
             </hlm-empty-header>
-            <div hlmEmptyContent>
-              <button hlmBtn type="button" (click)="createDialog.open()">
-                <ng-icon name="lucidePlus" class="mr-2" />
-                Create an office
-              </button>
-            </div>
+            @if (offices.canCreate()) {
+              <div hlmEmptyContent>
+                <button hlmBtn type="button" (click)="createDialog.open()">
+                  <ng-icon name="lucidePlus" class="mr-2" />
+                  Create an office
+                </button>
+              </div>
+            }
           </hlm-empty>
         }
       </section>

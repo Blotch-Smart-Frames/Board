@@ -10,6 +10,7 @@ import { logger } from "firebase-functions/v2";
 import { hashSecret } from "../oauth/store";
 import { RoomsError } from "../rooms/errors";
 import { FakeQuery, Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { ORG_ID, seedOrganization, setRole } from "../testing/org-fixtures";
 import { CALENDAR_API } from "./calendar-client";
 import {
   GOOGLE_AUTH_URL,
@@ -100,13 +101,8 @@ beforeEach(() => {
   now = NOW;
   db = createFakeFirestore();
   google = fakeGoogle();
-  db.seed("offices/o1", {
-    name: "HQ",
-    ownerId: "owner",
-    memberIds: ["owner", "admin", "member"],
-    adminIds: ["admin"],
-    timeZone: "Europe/London",
-  });
+  seedOrganization(db, { owner: "owner", admin: "admin", member: "member" });
+  db.seed("offices/o1", { name: "HQ", orgId: ORG_ID, timeZone: "Europe/London" });
 });
 
 describe("startGoogleConnect", () => {
@@ -210,9 +206,9 @@ describe("completeGoogleConnect", () => {
     expect(google.exchange).not.toHaveBeenCalled();
   });
 
-  it("refuses someone who stopped being an admin, or an office that's gone", async () => {
+  it("refuses someone whose role stopped managing offices, or an office that's gone", async () => {
     const url = new URL(await startGoogleConnect(deps(), { officeId: "o1", uid: "admin" }));
-    db.seed("offices/o1", { ...db.read("offices/o1"), adminIds: [] });
+    setRole(db, "admin", "member");
     await expect(
       completeGoogleConnect(deps(), new URLSearchParams({ state: url.searchParams.get("state")!, code: "c" })),
     ).resolves.toEqual({ officeId: "o1", outcome: "forbidden" });
@@ -254,7 +250,8 @@ describe("completeGoogleConnect", () => {
     // This office connecting its own account again, or an account another office uses.
     for (const officeId of ["o1", "o2"]) {
       db = createFakeFirestore();
-      db.seed("offices/o1", { adminIds: ["admin"], ownerId: "owner", memberIds: ["admin", "owner"] });
+      seedOrganization(db, { owner: "owner", admin: "admin" });
+      db.seed("offices/o1", { orgId: ORG_ID });
       seedConnection(officeId, "rooms@example.com");
       google.exchange.mockReturnValueOnce(narrow());
       await expect(connect()).resolves.toEqual({ officeId: "o1", outcome: "scopes" });

@@ -1,65 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canManageOffice,
-  canManageRooms,
   facilityOptions,
   namedFacilities,
-  officeRoleOf,
   roomFacilities,
   roomStateAt,
   type BookingSpan,
   type OfficeFacilities,
 } from './rooms';
-
-const office = {
-  ownerId: 'owner',
-  memberIds: ['owner', 'admin', 'manager', 'member'],
-  adminIds: ['admin'],
-  roomManagerIds: ['manager'],
-};
-
-describe('officeRoleOf', () => {
-  it('names the owner, admins, room managers and members', () => {
-    expect(officeRoleOf(office, 'owner')).toBe('owner');
-    expect(officeRoleOf(office, 'admin')).toBe('admin');
-    expect(officeRoleOf(office, 'manager')).toBe('roomManager');
-    expect(officeRoleOf(office, 'member')).toBe('member');
-  });
-
-  it('returns null for someone outside the office', () => {
-    expect(officeRoleOf(office, 'stranger')).toBeNull();
-  });
-
-  it('ignores an admin or room manager entry for someone who is no longer a member', () => {
-    expect(officeRoleOf({ ...office, adminIds: ['gone'] }, 'gone')).toBeNull();
-    expect(officeRoleOf({ ...office, roomManagerIds: ['gone'] }, 'gone')).toBeNull();
-  });
-
-  it('treats an office that has never had a room manager as having none', () => {
-    const { roomManagerIds: _, ...older } = office;
-    expect(officeRoleOf(older, 'manager')).toBe('member');
-  });
-});
-
-describe('canManageOffice', () => {
-  it('lets the owner and admins run the office, but not room managers or members', () => {
-    expect(canManageOffice(office, 'owner')).toBe(true);
-    expect(canManageOffice(office, 'admin')).toBe(true);
-    expect(canManageOffice(office, 'manager')).toBe(false);
-    expect(canManageOffice(office, 'member')).toBe(false);
-    expect(canManageOffice(office, 'stranger')).toBe(false);
-  });
-});
-
-describe('canManageRooms', () => {
-  it('lets the owner, admins and room managers set up rooms, but not members', () => {
-    expect(canManageRooms(office, 'owner')).toBe(true);
-    expect(canManageRooms(office, 'admin')).toBe(true);
-    expect(canManageRooms(office, 'manager')).toBe(true);
-    expect(canManageRooms(office, 'member')).toBe(false);
-    expect(canManageRooms(office, 'stranger')).toBe(false);
-  });
-});
 
 describe('facilityOptions', () => {
   it("lists the built-in facilities, then the office's own by name", () => {

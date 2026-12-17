@@ -50,7 +50,7 @@ type TaskGroup = { id: string; title: string; tasks: MeetingTask[] };
         <hlm-dialog-header>
           <h3 hlmDialogTitle>Agenda</h3>
           <p hlmDialogDescription>
-            Pick the tasks this meeting is about. Everyone in the office can see their titles.
+            Pick the tasks this meeting is about. Everyone in the organization can see their titles.
           </p>
         </hlm-dialog-header>
 

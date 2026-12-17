@@ -136,6 +136,7 @@ const MINUTE = 60_000;
               <app-attendee-picker
                 inputId="booking-attendees"
                 [people]="people()"
+                [allowGuests]="allowGuests()"
                 [value]="model().attendees"
                 (valueChange)="bookingForm.attendees().value.set($event)"
               />
@@ -199,8 +200,10 @@ export class BookingDialog {
   readonly timeZone = input.required<string>();
   /** Epoch milliseconds now: start times before it are greyed out. */
   readonly now = input.required<number>();
-  /** The office's members, to pick attendees from. */
+  /** The people in the office's organization, to pick attendees from. */
   readonly people = input<readonly AttendeeChoice[]>([]);
+  /** Whether the person booking may ask people from outside the organization. */
+  readonly allowGuests = input(true);
   readonly saveHandler = input.required<(booking: BookingRequest) => Promise<unknown>>();
   /** Calls off the booking being edited. Without one, there's no way to from here. */
   readonly cancelHandler = input<(bookingId: string) => Promise<unknown>>();

@@ -18,6 +18,7 @@ import {
   seedAccessToken,
   seedWorkspace,
 } from "../testing/mcp-fixtures";
+import { ORG_ID, seedOrganization, setRole } from "../testing/org-fixtures";
 import { createClientResolver } from "../oauth/clients";
 import { createTokenVerifier } from "../oauth/verifier";
 import { createMcpApp, type McpApp } from "./app";
@@ -77,24 +78,20 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   db = seedWorkspace();
   // 10:00 in London.
+  // Acme runs HQ; Bob's Globe runs the Annex. Alice is in both, Dan in Acme, Carol in neither.
+  seedOrganization(db, { [ALICE]: "owner", [BOB]: "member", [DAN]: "member" });
+  seedOrganization(db, { [BOB]: "owner", [ALICE]: "member" }, { orgId: "globe" });
+  db.seed("organizations/globe", { name: "Globe", ownerId: BOB });
   db.seed("offices/hq", {
     name: "HQ",
-    ownerId: ALICE,
-    memberIds: [ALICE, BOB, DAN],
-    adminIds: [],
+    orgId: ORG_ID,
     timeZone: "Europe/London",
     google: { email: "rooms@example.com", status: "connected" },
   });
   db.seed("offices/hq/rooms/boardroom", room("Boardroom", "a", { capacity: 8, floor: "2nd floor", amenities: ["display", "video-call"] }));
   db.seed("offices/hq/rooms/huddle", room("Huddle", "b"));
   db.seed("offices/hq/rooms/booth", room("Phone booth", "c", { capacity: 1, amenities: ["phone"] }));
-  db.seed("offices/annex", {
-    name: "Annex",
-    ownerId: BOB,
-    memberIds: [BOB, ALICE],
-    adminIds: [],
-    timeZone: "America/New_York",
-  });
+  db.seed("offices/annex", { name: "Annex", orgId: "globe", timeZone: "America/New_York" });
   db.seed("offices/annex/rooms/loft", room("Loft", "a", { capacity: 12, amenities: ["whiteboard"] }));
 
   booking("hq", "review", "boardroom", NOW - 30 * MINUTE, NOW + 90 * MINUTE, { title: "Design review" });
@@ -117,20 +114,43 @@ afterEach(() => {
 });
 
 describe("list_offices", () => {
-  it("lists the user's offices, with their role in each", async () => {
+  it("lists the offices of the user's organizations, with what their role there lets them do", async () => {
     await expect(result(ALICE, "list_offices")).resolves.toEqual({
       offices: [
-        { id: "annex", name: "Annex", timeZone: "America/New_York", role: "member", googleCalendar: false, url: "https://board.test/rooms/annex" },
-        { id: "hq", name: "HQ", timeZone: "Europe/London", role: "owner", googleCalendar: true, url: "https://board.test/rooms/hq" },
+        {
+          id: "annex",
+          name: "Annex",
+          organization: "Globe",
+          timeZone: "America/New_York",
+          canBook: true,
+          canManageRooms: false,
+          googleCalendar: false,
+          url: "https://board.test/rooms/annex",
+        },
+        {
+          id: "hq",
+          name: "HQ",
+          organization: "Acme",
+          timeZone: "Europe/London",
+          canBook: true,
+          canManageRooms: true,
+          googleCalendar: true,
+          url: "https://board.test/rooms/hq",
+        },
       ],
     });
     await expect(result(CAROL, "list_offices")).resolves.toEqual({ offices: [] });
   });
 
-  it("names a room manager's role", async () => {
-    db.seed("offices/hq", { ...db.read("offices/hq"), roomManagerIds: [DAN] });
-    const { offices } = await result(DAN, "list_offices");
-    expect(offices).toEqual([expect.objectContaining({ id: "hq", role: "roomManager" })]);
+  it("says when a role lets someone set rooms up, or doesn't let them book", async () => {
+    setRole(db, DAN, "roomManager");
+    expect((await result(DAN, "list_offices")).offices).toEqual([
+      expect.objectContaining({ id: "hq", canBook: true, canManageRooms: true }),
+    ]);
+    seedOrganization(db, { [ALICE]: "owner", [DAN]: "r-viewers" }, { roles: { "r-viewers": [] } });
+    expect((await result(DAN, "list_offices")).offices).toEqual([
+      expect.objectContaining({ id: "hq", canBook: false, canManageRooms: false }),
+    ]);
   });
 });
 
@@ -200,11 +220,11 @@ describe("list_rooms", () => {
     expect(offices[0].rooms[0]).not.toHaveProperty("until");
   });
 
-  it("can stick to one office the user belongs to", async () => {
+  it("can stick to one office the user can see", async () => {
     const { offices } = await result(ALICE, "list_rooms", { officeId: "annex" });
     expect(offices).toHaveLength(1);
     expect(errorText(await call(CAROL, "list_rooms", { officeId: "hq" }))).toBe(
-      "Office not found, or you're not one of its members.",
+      "Office not found, or you're not in its organization.",
     );
   });
 });
@@ -310,12 +330,13 @@ describe("get_room_schedule", () => {
 
   it("asks which office, and names the rooms it has", async () => {
     expect(errorText(await call(ALICE, "get_room_schedule", { room: "Huddle" }))).toBe(
-      "You belong to several offices, so pass officeId: Annex (annex), HQ (hq).",
+      "You can book rooms in several offices, so pass officeId: Annex (annex), HQ (hq).",
     );
     expect(errorText(await call(DAN, "get_room_schedule", { room: "Attic" }))).toBe(
       'No room called "Attic" in this office. Its rooms: Boardroom, Huddle, Phone booth.',
     );
-    db.seed("offices/empty", { name: "Empty", ownerId: CAROL, memberIds: [CAROL], adminIds: [], timeZone: "UTC" });
+    seedOrganization(db, { [CAROL]: "owner" }, { orgId: "carols" });
+    db.seed("offices/empty", { name: "Empty", orgId: "carols", timeZone: "UTC" });
     expect(errorText(await call(CAROL, "get_room_schedule", { room: "Attic" }))).toBe(
       'No room called "Attic" in this office. Its rooms: none yet.',
     );
@@ -373,7 +394,7 @@ describe("book_room", () => {
       end: "2026-10-13T15:00",
       title: "Roadmap",
       description: "Bring **numbers**",
-      // Carol has a profile but isn't in the office.
+      // Carol has a profile but isn't in the office's organization.
       attendees: ["BOB@example.com", "carol@example.com"],
     });
     expect(booking).toMatchObject({
@@ -393,7 +414,7 @@ describe("book_room", () => {
     const clash = { officeId: "hq", room: "Boardroom", start: "2026-10-13T11:00", end: "2026-10-13T12:00" };
     expect(errorText(await call(ALICE, "book_room", clash))).toBe("The room is already booked for part of that time.");
     expect(errorText(await call(CAROL, "book_room", { room: "Huddle", start: "2026-10-13T14:00", end: "2026-10-13T15:00" }))).toBe(
-      "You don't belong to any office yet. Create one on Board's Rooms page, or ask an office admin to add you.",
+      "Your organizations have no offices yet. Someone whose role manages offices can create one on Board's Rooms page.",
     );
   });
 });
@@ -406,7 +427,7 @@ describe("cancel_booking", () => {
 
   it("passes on why it can't", async () => {
     expect(errorText(await call(DAN, "cancel_booking", { bookingId: "standup" }))).toBe(
-      "Only the person who booked the room, or an office admin, can change this booking.",
+      "Only the person who booked the room, or someone whose role manages everyone's bookings, can change this booking.",
     );
     booking("hq", "google", "huddle", NOW + 4 * HOUR, NOW + 5 * HOUR, { source: "google" });
     expect(errorText(await call(ALICE, "cancel_booking", { officeId: "hq", bookingId: "google" }))).toBe(
@@ -451,7 +472,7 @@ describe("meetings and Board tasks", () => {
     const cleared = await result(BOB, "set_meeting_agenda", { officeId: "hq", bookingId: "standup" });
     expect(cleared.booking).not.toHaveProperty("agenda");
     expect(errorText(await call(DAN, "set_meeting_agenda", { bookingId: "standup" }))).toBe(
-      "Only the person who booked the room, or an office admin, can change this booking.",
+      "Only the person who booked the room, or someone whose role manages everyone's bookings, can change this booking.",
     );
   });
 

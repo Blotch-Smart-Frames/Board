@@ -39,7 +39,11 @@ A new board is for its people alone: you, and whoever you share it with. To open
 
 Someone shared a board who isn't in its organization is from outside it. Board marks them **External** wherever they appear on the board: its people, the assignees of its tasks, and the assignee filter. Only roles with **Add people from outside** can share a board with them. See [Share a board](./boards/share-a-board.md).
 
-When someone leaves the organization, or is removed from it, they come off its boards, and the boards they owned in it pass to its owner.
+When someone leaves the organization, or is removed from it, they come off its boards, and the boards they owned in it pass to its owner. They lose its offices too, though meetings they booked stay on the rooms' calendars.
+
+## Meeting rooms in an organization
+
+Each office belongs to the organization it was made in, and everyone in that organization sees it. **Rooms** lists the offices of the organization you're in. Your role there says whether you can book its rooms, set them up, run its offices, or ask people from outside to meetings, who are marked **External**. See [Offices and roles](./meeting-rooms/offices.md).
 
 ## Organization settings
 

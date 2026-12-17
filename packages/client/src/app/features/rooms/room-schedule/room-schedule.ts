@@ -136,10 +136,12 @@ function noteFor(booking: Booking): string | null {
             <app-room-status-badge class="mt-2" [status]="status" />
           }
         </div>
-        <button hlmBtn type="button" (click)="openBooking()">
-          <ng-icon name="lucidePlus" class="mr-2" />
-          Book
-        </button>
+        @if (store.canBook()) {
+          <button hlmBtn type="button" (click)="openBooking()">
+            <ng-icon name="lucidePlus" class="mr-2" />
+            Book
+          </button>
+        }
       </header>
 
       <nav class="mt-6 flex flex-wrap items-center gap-2" [attr.aria-label]="'Choose a ' + unit()">
@@ -333,6 +335,7 @@ function noteFor(booking: Booking): string | null {
       [timeZone]="store.timeZone()"
       [now]="store.now()"
       [people]="store.attendeeOptions()"
+      [allowGuests]="store.canAskGuests()"
       [saveHandler]="book"
       [cancelHandler]="cancelFromDialog"
     />
@@ -391,7 +394,7 @@ export class RoomSchedule {
     const time = this.store.formatTime();
     const viewer = {
       userId: this.store.currentUserId(),
-      canManage: this.store.canManage(),
+      canManageBookings: this.store.canManageBookings(),
       now,
     };
     return bookings
@@ -457,7 +460,7 @@ export class RoomSchedule {
     const end = booking.end.toMillis();
     const access = bookingAccess(booking, {
       userId: this.store.currentUserId(),
-      canManage: this.store.canManage(),
+      canManageBookings: this.store.canManageBookings(),
       now: this.store.now(),
     });
     if (access.canEdit) {

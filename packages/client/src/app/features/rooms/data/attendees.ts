@@ -1,8 +1,9 @@
 import type { AttendeeInput, BookingAttendee } from '../../../shared/types/board';
 
 /**
- * Someone picked for a meeting: a member of the office, or a guest known by
- * email alone (no `uid`, and named by the address).
+ * Someone picked for a meeting: someone in the office's organization, or a
+ * guest from outside it known by email alone (no `uid`, and named by the
+ * address).
  */
 export type AttendeeChoice = {
   uid: string | null;
@@ -14,7 +15,7 @@ export type AttendeeChoice = {
 /** Something, an @, something, a dot, something; the server checks it again. */
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Whether two picks are the same person: by id for members, by address for guests. */
+/** Whether two picks are the same person: by id for people in the organization, by address for guests. */
 export function samePerson(a: AttendeeChoice, b: AttendeeChoice): boolean {
   if (a.uid || b.uid) return a.uid === b.uid;
   return !!a.email && a.email.toLowerCase() === b.email?.toLowerCase();

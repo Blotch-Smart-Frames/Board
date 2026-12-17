@@ -51,7 +51,8 @@ function savedCalendar(room: Room): string {
 
 /**
  * The office's Google account, and which Google calendar each room uses.
- * Admins connect the account; room managers link rooms to its calendars.
+ * Roles that manage offices connect the account; roles that manage rooms link
+ * rooms to its calendars.
  * Opened with `open()`.
  */
 @Component({
@@ -89,7 +90,7 @@ function savedCalendar(room: Room): string {
                   @if (canConnect()) {
                     Connect the account again to keep the rooms' calendars in step.
                   } @else {
-                    Ask an office admin to connect the account again.
+                    Ask someone whose role manages offices to connect the account again.
                   }
                 </p>
               }
@@ -133,13 +134,17 @@ function savedCalendar(room: Room): string {
               </button>
             } @else {
               <p class="text-muted-foreground text-sm">
-                No Google account is connected yet. An office admin can connect one, then you can
-                link rooms to their calendars here.
+                No Google account is connected yet. Someone whose role manages offices can connect
+                one, then rooms can be linked to their calendars here.
               </p>
             }
           </section>
 
-          @if (google()?.status === 'connected') {
+          @if (google()?.status === 'connected' && !canLink()) {
+            <p class="text-muted-foreground border-t pt-4 text-sm">
+              Someone whose role manages rooms links them to their calendars.
+            </p>
+          } @else if (google()?.status === 'connected') {
             <section
               class="flex flex-col gap-3 border-t pt-4"
               aria-labelledby="room-calendars-heading"
@@ -227,8 +232,10 @@ export class OfficeGoogleDialog {
   readonly google = input<OfficeGoogleConnection | null>();
   /** The office's rooms, or `undefined` while they load. */
   readonly rooms = input<Room[]>();
-  /** Whether to offer connecting and disconnecting the account: admins only. */
+  /** Whether to offer connecting and disconnecting the account: roles that manage offices. */
   readonly canConnect = input(true);
+  /** Whether to offer linking rooms to calendars: roles that manage rooms. */
+  readonly canLink = input(true);
 
   private readonly admin = inject(RoomsAdminService);
   private readonly document = inject(DOCUMENT);
@@ -244,7 +251,10 @@ export class OfficeGoogleDialog {
   protected readonly calendars = resource({
     params: () => {
       const officeId = this.officeId();
-      return this.openings() > 0 && officeId && this.google()?.status === 'connected'
+      return this.openings() > 0 &&
+        officeId &&
+        this.canLink() &&
+        this.google()?.status === 'connected'
         ? { officeId, opening: this.openings() }
         : undefined;
     },
@@ -307,7 +317,7 @@ export class OfficeGoogleDialog {
     this.dialog().close(undefined);
   }
 
-  /** Sends the admin to Google to sign in. Google sends them back to the office page. */
+  /** Sends them to Google to sign in. Google sends them back to the office page. */
   protected async connect(): Promise<void> {
     this.connecting.set(true);
     this.error.set(null);

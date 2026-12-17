@@ -27,7 +27,7 @@ From it, people can:
 
 ## Print the QR code
 
-Owners, admins and room managers can print a QR code to stick by the door:
+People whose role manages rooms can print a QR code to stick by the door:
 
 1. Open the office, and choose the QR code button on the room's card. **Door display** opens.
 2. Under **QR code for the door**, choose **Show QR code**, then **Download**.

@@ -22,7 +22,7 @@ import { boardRole } from "../util/board-access";
 
 // The board side of meetings: agendas made of a board's tasks, and action
 // items added to a board as new tasks. Everything here checks the person can
-// open the board, since office members needn't share boards.
+// open the board, since people in the same office needn't share boards.
 
 /** The board, if `uid` can open it: as its owner, a collaborator, or in its organization when it's open to that. */
 export async function requireBoardAccess(

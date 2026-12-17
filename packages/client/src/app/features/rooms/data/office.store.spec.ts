@@ -1,18 +1,26 @@
-import { ApplicationRef, signal } from '@angular/core';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { collection, doc, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { OrganizationStore } from '../../../core/organization/organization.store';
+import { OrganizationSwitcher } from '../../../core/organization/organization-switcher';
 import { OfficeService } from '../../../core/services/office.service';
 import { RoomsBookingService } from '../../../core/services/rooms-booking.service';
-import { UserService } from '../../../core/services/user.service';
 import {
   DEFAULT_ROOM_CHECK_IN,
   DEFAULT_ROOM_PRIVACY,
   DEFAULT_ROOM_WALK_UP,
+  type Organization,
 } from '../../../shared/types/board';
+import {
+  acme,
+  customRole,
+  fakeOrganizationStore,
+  person,
+} from '../../../../testing/fake-organization-store';
 import { CLOCK_TICK_MS, OfficeStore } from './office.store';
 
 vi.mock('firebase/firestore', () => ({
@@ -31,13 +39,14 @@ const NOW = Date.UTC(2026, 9, 13, 9, 0);
 
 type SnapshotCallback = (snapshot: unknown) => void;
 
-const office = {
-  name: 'HQ',
-  ownerId: 'owner',
-  memberIds: ['owner', 'admin', 'member', 'zed', 'ghost'],
-  adminIds: ['admin'],
-  timeZone: 'Europe/London',
-};
+const office = { name: 'HQ', orgId: 'acme', timeZone: 'Europe/London' };
+
+const umbrella = {
+  id: 'umbrella',
+  name: 'Umbrella',
+  color: '#22c55e',
+  ownerId: 'u',
+} as Organization;
 
 function docSnapshot(id: string, data: Record<string, unknown> | undefined) {
   return { exists: () => data !== undefined, id, data: () => data };
@@ -51,9 +60,6 @@ function makeOfficeService() {
   return {
     updateOffice: vi.fn().mockResolvedValue(undefined),
     deleteOffice: vi.fn().mockResolvedValue(undefined),
-    addMember: vi.fn().mockResolvedValue(undefined),
-    removeMember: vi.fn().mockResolvedValue(undefined),
-    setRole: vi.fn().mockResolvedValue(undefined),
     updateFacilities: vi.fn().mockResolvedValue(undefined),
     createRoom: vi.fn().mockResolvedValue('room-new'),
     updateRoom: vi.fn().mockResolvedValue(undefined),
@@ -66,27 +72,20 @@ describe('OfficeStore', () => {
   let user: ReturnType<typeof signal<{ uid: string } | null>>;
   let callbacks: Map<string, SnapshotCallback>;
   let officeService: ReturnType<typeof makeOfficeService>;
-  let userService: {
-    getUsersByIds: ReturnType<typeof vi.fn>;
-    findUserIdByEmail: ReturnType<typeof vi.fn>;
-  };
+  let organizationStore: ReturnType<typeof fakeOrganizationStore>;
+  let switcher: { switchTo: ReturnType<typeof vi.fn> };
   let bookingService: { send: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     vi.clearAllMocks();
     paramMap$ = new BehaviorSubject(convertToParamMap({ officeId: 'hq' }));
-    user = signal({ uid: 'owner' });
+    user = signal({ uid: 'olive' });
     callbacks = new Map();
     officeService = makeOfficeService();
-    userService = {
-      getUsersByIds: vi.fn().mockResolvedValue([
-        { id: 'owner', displayName: 'Olive', email: 'olive@example.com', photoURL: 'olive.png' },
-        { id: 'admin', displayName: 'Ada', email: 'ada@example.com' },
-        { id: 'member', displayName: 'Bea', email: 'bea@example.com' },
-        { id: 'zed', displayName: '', email: 'zed@example.com' },
-      ]),
-      findUserIdByEmail: vi.fn(),
-    };
+    organizationStore = fakeOrganizationStore({
+      members: [person('olive', 'Olive', 'owner'), person('ada', 'Ada', 'admin')],
+    });
+    switcher = { switchTo: vi.fn().mockResolvedValue(undefined) };
     bookingService = { send: vi.fn().mockResolvedValue('b1') };
     vi.mocked(onSnapshot).mockImplementation((ref: unknown, next: unknown) => {
       const target = ref as { path?: string; ref?: { path: string } };
@@ -99,7 +98,8 @@ describe('OfficeStore', () => {
         { provide: ActivatedRoute, useValue: { paramMap: paramMap$ } },
         { provide: AuthStore, useValue: { user } },
         { provide: OfficeService, useValue: officeService },
-        { provide: UserService, useValue: userService },
+        { provide: OrganizationStore, useValue: organizationStore },
+        { provide: OrganizationSwitcher, useValue: switcher },
         { provide: RoomsBookingService, useValue: bookingService },
         OfficeStore,
       ],
@@ -135,44 +135,87 @@ describe('OfficeStore', () => {
 
     expect(store.office()).toBeNull();
     expect(store.rooms()).toEqual([]);
-    expect(store.members()).toEqual([]);
+    expect(store.attendeeOptions()).toEqual([]);
     expect(onSnapshot).not.toHaveBeenCalled();
   });
 
-  it("works out the signed-in user's role", () => {
+  it("takes what the person may do from their role in the office's organization", () => {
     const store = setUp();
-    expect(store.role()).toBeNull();
-    expect(store.canManage()).toBe(false);
+    expect(store.organization()).toBeNull();
+    expect(store.canBook()).toBe(false);
 
     emitOffice();
-    expect(store.role()).toBe('owner');
-    expect(store.canManage()).toBe(true);
+    expect(store.organization()).toBe(acme);
+    expect([
+      store.canManage(),
+      store.canManageRooms(),
+      store.canBook(),
+      store.canManageBookings(),
+      store.canAskGuests(),
+    ]).toEqual([true, true, true, true, true]);
 
-    user.set({ uid: 'admin' });
-    expect(store.role()).toBe('admin');
-    expect(store.canManage()).toBe(true);
+    organizationStore.role.set('member');
+    expect([store.canManage(), store.canManageRooms(), store.canManageBookings()]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect([store.canBook(), store.canAskGuests()]).toEqual([true, true]);
 
-    user.set({ uid: 'member' });
-    expect(store.role()).toBe('member');
-    expect(store.canManage()).toBe(false);
-    expect(store.canManageRooms()).toBe(false);
+    organizationStore.role.set('roomManager');
+    expect([store.canManage(), store.canManageRooms()]).toEqual([false, true]);
 
-    user.set(null);
-    expect(store.role()).toBeNull();
+    organizationStore.customRoles.set([customRole('r-viewers', 'Viewers', [])]);
+    organizationStore.role.set('r-viewers');
+    expect([store.canBook(), store.canAskGuests()]).toEqual([false, false]);
   });
 
-  it('lets room managers set up rooms without running the office', () => {
+  it("lets someone do nothing in another organization's office until they're working in it", () => {
     const store = setUp();
-    emitOffice({ ...office, roomManagerIds: ['zed'] });
-    expect(store.canManageRooms()).toBe(true);
+    emitOffice({ ...office, orgId: 'umbrella' });
 
-    user.set({ uid: 'zed' });
-    expect(store.role()).toBe('roomManager');
+    expect(store.organization()).toBeNull();
     expect(store.canManage()).toBe(false);
-    expect(store.canManageRooms()).toBe(true);
+    expect(store.canBook()).toBe(false);
+    expect(store.attendeeOptions()).toEqual([]);
+  });
 
-    user.set({ uid: 'admin' });
-    expect(store.canManageRooms()).toBe(true);
+  describe("following the office's organization", () => {
+    it('switches to it, staying on the page, when it is another of theirs', () => {
+      organizationStore.organizations.set([acme, umbrella]);
+      setUp();
+      emitOffice({ ...office, orgId: 'umbrella' });
+      TestBed.flushEffects();
+
+      expect(switcher.switchTo).toHaveBeenCalledWith('umbrella', { stay: true });
+
+      // Once for each office: a switch back afterwards isn't undone.
+      emitOffice({ ...office, orgId: 'umbrella', name: 'Renamed' });
+      TestBed.flushEffects();
+      expect(switcher.switchTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays put in the office's own organization, or one that isn't theirs", () => {
+      setUp();
+      emitOffice();
+      TestBed.flushEffects();
+      callbacks.get('offices/hq')!(docSnapshot('elsewhere', { ...office, orgId: 'umbrella' }));
+      TestBed.flushEffects();
+
+      expect(switcher.switchTo).not.toHaveBeenCalled();
+    });
+
+    it("waits for the person's organizations to load", () => {
+      organizationStore.organizations.set(undefined);
+      setUp();
+      emitOffice({ ...office, orgId: 'umbrella' });
+      TestBed.flushEffects();
+      expect(switcher.switchTo).not.toHaveBeenCalled();
+
+      organizationStore.organizations.set([acme, umbrella]);
+      TestBed.flushEffects();
+      expect(switcher.switchTo).toHaveBeenCalledWith('umbrella', { stay: true });
+    });
   });
 
   it("offers the built-in facilities, then the office's own", () => {
@@ -192,82 +235,23 @@ describe('OfficeStore', () => {
     expect(store.facilityOptions().slice(9)).toEqual([{ key: 'f-zoom', label: 'Zoom Room' }]);
   });
 
-  it('lists members by role, then name, with profile fallbacks', async () => {
-    const store = setUp();
-    emitOffice();
-    await TestBed.inject(ApplicationRef).whenStable();
-
-    expect(userService.getUsersByIds).toHaveBeenCalledWith(office.memberIds);
-    expect(store.members()).toEqual([
-      {
-        id: 'owner',
-        name: 'Olive',
-        email: 'olive@example.com',
-        photoURL: 'olive.png',
-        role: 'owner',
-      },
-      { id: 'admin', name: 'Ada', email: 'ada@example.com', photoURL: null, role: 'admin' },
-      { id: 'member', name: 'Bea', email: 'bea@example.com', photoURL: null, role: 'member' },
-      { id: 'ghost', name: 'Unknown user', email: '', photoURL: null, role: 'member' },
-      {
-        id: 'zed',
-        name: 'zed@example.com',
-        email: 'zed@example.com',
-        photoURL: null,
-        role: 'member',
-      },
+  it('offers everyone else in the organization as attendees', () => {
+    organizationStore.members.set([
+      person('olive', 'Olive', 'owner'),
+      person('ada', 'Ada', 'admin'),
+      { ...person('zed', 'Unknown user', 'member'), email: '' },
     ]);
-  });
-
-  it('offers everyone else in the office as attendees', async () => {
     const store = setUp();
     emitOffice();
-    await TestBed.inject(ApplicationRef).whenStable();
 
     expect(store.attendeeOptions()).toEqual([
-      { uid: 'admin', name: 'Ada', email: 'ada@example.com', photoURL: null },
-      { uid: 'member', name: 'Bea', email: 'bea@example.com', photoURL: null },
-      // No profile, so no address to show.
-      { uid: 'ghost', name: 'Unknown user', email: null, photoURL: null },
-      { uid: 'zed', name: 'zed@example.com', email: 'zed@example.com', photoURL: null },
+      { uid: 'ada', name: 'Ada', email: 'ada@example.com', photoURL: null },
+      // No address on their profile, so none to show.
+      { uid: 'zed', name: 'Unknown user', email: null, photoURL: null },
     ]);
-  });
 
-  it('lists room managers after admins', async () => {
-    const store = setUp();
-    emitOffice({
-      ...office,
-      memberIds: ['owner', 'admin', 'member', 'zed'],
-      roomManagerIds: ['zed'],
-    });
-    await TestBed.inject(ApplicationRef).whenStable();
-
-    expect(store.members().map(({ id, role }) => [id, role])).toEqual([
-      ['owner', 'owner'],
-      ['admin', 'admin'],
-      ['zed', 'roomManager'],
-      ['member', 'member'],
-    ]);
-  });
-
-  it("still lists members when their profiles can't be read", async () => {
-    userService.getUsersByIds.mockRejectedValue(new Error('offline'));
-    const store = setUp();
-    emitOffice({ ...office, memberIds: ['owner'] });
-    await TestBed.inject(ApplicationRef).whenStable();
-
-    expect(store.members()).toEqual([
-      { id: 'owner', name: 'Unknown user', email: '', photoURL: null, role: 'owner' },
-    ]);
-  });
-
-  it('shows members before their profiles load', () => {
-    const store = setUp();
-    emitOffice({ ...office, memberIds: ['owner'] });
-
-    expect(store.members()).toEqual([
-      { id: 'owner', name: 'Unknown user', email: '', photoURL: null, role: 'owner' },
-    ]);
+    user.set(null);
+    expect(store.currentUserId()).toBeNull();
   });
 
   it('updates and deletes the office', async () => {
@@ -278,79 +262,6 @@ describe('OfficeStore', () => {
 
     expect(officeService.updateOffice).toHaveBeenCalledWith('hq', { name: 'Head office' });
     expect(officeService.deleteOffice).toHaveBeenCalledWith('hq');
-  });
-
-  it('invites a Board user by email', async () => {
-    const store = setUp();
-    emitOffice();
-    userService.findUserIdByEmail.mockResolvedValue('new');
-
-    await expect(store.inviteByEmail('new@example.com')).resolves.toBe(
-      'Added new@example.com to the office',
-    );
-    expect(officeService.addMember).toHaveBeenCalledWith('hq', 'new');
-  });
-
-  it('says so when the invited person is already a member', async () => {
-    const store = setUp();
-    emitOffice();
-    userService.findUserIdByEmail.mockResolvedValue('member');
-
-    await expect(store.inviteByEmail('bea@example.com')).resolves.toBe(
-      'bea@example.com is already in this office',
-    );
-    expect(officeService.addMember).not.toHaveBeenCalled();
-  });
-
-  it('checks the office the invite started in, even if you switch offices meanwhile', async () => {
-    const store = setUp();
-    emitOffice();
-    let resolveLookup!: (userId: string) => void;
-    userService.findUserIdByEmail.mockReturnValue(
-      new Promise((resolve) => (resolveLookup = resolve)),
-    );
-
-    const invite = store.inviteByEmail('new@example.com');
-    paramMap$.next(convertToParamMap({ officeId: 'other' }));
-    TestBed.flushEffects();
-    callbacks.get('offices/other')!(
-      docSnapshot('other', { ...office, memberIds: ['owner', 'new'] }),
-    );
-    resolveLookup('new');
-
-    await expect(invite).resolves.toBe('Added new@example.com to the office');
-    expect(officeService.addMember).toHaveBeenCalledWith('hq', 'new');
-  });
-
-  it('adds the person even if the office has not loaded yet', async () => {
-    const store = setUp();
-    userService.findUserIdByEmail.mockResolvedValue('new');
-
-    await store.inviteByEmail('new@example.com');
-
-    expect(officeService.addMember).toHaveBeenCalledWith('hq', 'new');
-  });
-
-  it('rejects an email with no Board account', async () => {
-    const store = setUp();
-    userService.findUserIdByEmail.mockResolvedValue(null);
-
-    await expect(store.inviteByEmail('nobody@example.com')).rejects.toThrow(
-      'No Board user found with email: nobody@example.com',
-    );
-  });
-
-  it('removes members, changes roles and leaves', async () => {
-    const store = setUp();
-
-    await store.removeMember('member');
-    await store.setRole('member', 'roomManager');
-    user.set({ uid: 'admin' });
-    await store.leaveOffice();
-
-    expect(officeService.removeMember).toHaveBeenCalledWith('hq', 'member');
-    expect(officeService.setRole).toHaveBeenCalledWith('hq', 'member', 'roomManager');
-    expect(officeService.removeMember).toHaveBeenCalledWith('hq', 'admin');
   });
 
   it("saves the office's facilities, taking removed ones off the rooms that had them", async () => {
@@ -378,13 +289,6 @@ describe('OfficeStore', () => {
     await store.updateFacilities(changes);
 
     expect(officeService.updateFacilities).toHaveBeenCalledWith('hq', changes, []);
-  });
-
-  it('refuses to leave when signed out', async () => {
-    user.set(null);
-    const store = setUp();
-
-    await expect(store.leaveOffice()).rejects.toThrow('Not authenticated');
   });
 
   it('adds rooms at the end of the list', async () => {

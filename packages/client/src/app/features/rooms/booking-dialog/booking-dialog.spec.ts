@@ -236,7 +236,7 @@ describe('BookingDialog', () => {
     await user.type(attendees, 'bui');
     await user.click(await screen.findByRole('option', { name: /Bob Builder/ }));
     await user.type(attendees, 'Guest@Example.com');
-    await user.click(await screen.findByRole('option', { name: 'Add guest@example.com' }));
+    await user.click(await screen.findByRole('option', { name: 'Add guest@example.com External' }));
     // A member's address finds the member, not a guest.
     await user.type(attendees, 'cat@example.com');
     expect(screen.queryByRole('option', { name: /^Add/ })).not.toBeInTheDocument();
@@ -400,7 +400,7 @@ describe('BookingDialog', () => {
       expect(startTime()).toHaveValue('10:00 AM');
       expect(endTime()).toHaveValue('10:30 AM');
       expect(startTime()).toBeEnabled();
-      expect(chips()).toEqual(['Bob Builder', 'guest@example.com']);
+      expect(chips()).toEqual(['Bob Builder', 'guest@example.com External']);
       expect(screen.getByLabelText('Description')).toHaveValue('Bring **numbers**');
       expect(close()).toBeEnabled();
       expect(hold()).toBeEnabled();

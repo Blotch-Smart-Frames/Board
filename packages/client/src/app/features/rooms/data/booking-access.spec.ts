@@ -20,7 +20,7 @@ function booking(
   } as unknown as Booking;
 }
 
-const alice = { userId: 'alice', canManage: false, now: NOW };
+const alice = { userId: 'alice', canManageBookings: false, now: NOW };
 
 describe('bookingAccess', () => {
   it('lets the organizer edit and move a booking that has yet to start', () => {
@@ -42,7 +42,7 @@ describe('bookingAccess', () => {
   it("lets admins change anyone's booking, and nobody else", () => {
     const bobs = booking(30, 60, { organizer: 'bob' });
     expect(bookingAccess(bobs, alice).canChange).toBe(false);
-    expect(bookingAccess(bobs, { ...alice, canManage: true }).canEdit).toBe(true);
+    expect(bookingAccess(bobs, { ...alice, canManageBookings: true }).canEdit).toBe(true);
     expect(bookingAccess(bobs, { ...alice, userId: null }).canEdit).toBe(false);
   });
 

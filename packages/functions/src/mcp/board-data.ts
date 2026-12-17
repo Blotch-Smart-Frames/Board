@@ -70,7 +70,7 @@ export async function loadMyOrganizations(
 }
 
 /** Firestore takes at most this many values in an `in` filter. */
-const IN_LIMIT = 30;
+export const IN_LIMIT = 30;
 
 /**
  * Boards the user owns, is shared, or can open as one of their organization's

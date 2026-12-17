@@ -43,28 +43,20 @@ export type SeededOffice = {
 };
 
 /**
- * Writes an office owned by `ownerId`, and its rooms, in one commit.
- *
- * @param members - Everyone else in the office, as joining leaves them. The owner is always one.
- * @param admins - Members who run the office alongside the owner.
- * @param roomManagers - Members who set up rooms without running the office.
+ * Writes an office run by the organization `orgId`, and its rooms, in one commit. Everyone in the
+ * organization sees it, and their role there says what else they may do with it. A test account's
+ * own organization has the account's UID for its id.
  */
 export async function seedOffice(
   request: APIRequestContext,
-  ownerId: string,
+  orgId: string,
   {
     name = `E2E Office ${newId().slice(0, 6)}`,
     timeZone = "UTC",
-    members = [],
-    admins = [],
-    roomManagers = [],
     rooms = [{ name: "Focus Room" }],
   }: {
     readonly name?: string;
     readonly timeZone?: string;
-    readonly members?: readonly string[];
-    readonly admins?: readonly string[];
-    readonly roomManagers?: readonly string[];
     readonly rooms?: readonly RoomSeed[];
   } = {},
 ): Promise<SeededOffice> {
@@ -72,11 +64,8 @@ export async function seedOffice(
   const now = new Date();
   const office: SeedData<Omit<Office, "id" | "google" | "facilities">> = {
     name,
+    orgId,
     timeZone,
-    ownerId,
-    memberIds: [...new Set([ownerId, ...members, ...admins, ...roomManagers])],
-    adminIds: [...admins],
-    ...(roomManagers.length > 0 ? { roomManagerIds: [...roomManagers] } : {}),
     createdAt: now,
     updatedAt: now,
   };

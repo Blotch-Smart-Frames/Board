@@ -24,6 +24,7 @@ vi.mock("../firebase", () => ({ getDb: vi.fn() }));
 import { getDb } from "../firebase";
 import { releaseMissedCheckIns } from "../scheduled/rooms-minute-tick";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { ORG_ID, seedOrganization, setRole } from "../testing/org-fixtures";
 import { roomsBooking, runRoomsBooking } from "./rooms-booking";
 
 const MINUTE = 60_000;
@@ -81,13 +82,12 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   db = createFakeFirestore();
   vi.mocked(getDb).mockReturnValue(db.asFirestore());
-  db.seed(OFFICE, {
-    name: "HQ",
-    ownerId: "u-owner",
-    memberIds: ["u-owner", "u-admin", "u-alice", "u-bob"],
-    adminIds: ["u-admin"],
-    timeZone: "Europe/London",
-  });
+  seedOrganization(
+    db,
+    { "u-owner": "owner", "u-admin": "admin", "u-alice": "member", "u-bob": "member" },
+    { roles: { "r-viewers": [], "r-insiders": ["rooms.book"] } },
+  );
+  db.seed(OFFICE, { name: "HQ", orgId: ORG_ID, timeZone: "Europe/London" });
   db.seed(`${OFFICE}/rooms/r1`, room(false));
   db.seed(`${OFFICE}/rooms/r2`, room(true));
 });
@@ -182,9 +182,20 @@ describe("roomsBooking", () => {
       await expect(call(as("u-alice", create({ start: NOW - 4 * MINUTE })))).resolves.toBeDefined();
     });
 
-    it("hides offices from non-members and reports missing ones the same way", async () => {
+    it("hides offices from people outside the organization and reports missing ones the same way", async () => {
       await expectError(call(as("u-stranger", create())), "not-found");
       await expectError(call(as("u-alice", create({ officeId: "missing" }))), "not-found");
+    });
+
+    it("refuses a role that can't book rooms", async () => {
+      setRole(db, "u-alice", "r-viewers");
+      await expectError(
+        call(as("u-alice", create())),
+        "permission-denied",
+        "Your role in the organization can't book rooms.",
+      );
+      setRole(db, "u-alice", "r-insiders");
+      await expect(call(as("u-alice", create()))).resolves.toBeDefined();
     });
 
     it("refuses a missing room", async () => {
@@ -218,7 +229,7 @@ describe("roomsBooking", () => {
     const seedProfiles = () => {
       db.seed("users/u-bob", { email: "bob@example.com", displayName: "Bob Builder" });
       db.seed("users/u-admin", { email: "admin@example.com", displayName: "" });
-      // Not in the office.
+      // Not in the organization.
       db.seed("users/u-eve", { email: "eve@example.com", displayName: "Eve" });
     };
 
@@ -237,7 +248,7 @@ describe("roomsBooking", () => {
       );
     });
 
-    it("names members from their profiles, and lists anyone else as a guest by email", async () => {
+    it("names people in the organization from their profiles, and lists anyone else as a guest by email", async () => {
       seedProfiles();
       const { bookingId } = await call(
         as(
@@ -246,9 +257,9 @@ describe("roomsBooking", () => {
             attendees: [
               { uid: "u-bob" },
               { email: " Guest@Example.com " },
-              // A member typed in by address is the member.
+              // Someone in the organization typed in by address is that person.
               { email: "ADMIN@example.com" },
-              // Someone outside the office is a guest, whatever their profile says.
+              // Someone outside the organization is a guest, whatever their profile says.
               { email: "eve@example.com" },
               // Each person once.
               { email: "bob@example.com" },
@@ -266,17 +277,17 @@ describe("roomsBooking", () => {
       ]);
     });
 
-    it("names a member without a profile as a Board user", async () => {
+    it("names someone without a profile as a Board user", async () => {
       const { bookingId } = await call(as("u-alice", create({ attendees: [{ uid: "u-bob" }] })));
       expect(booking(bookingId)["attendees"]).toEqual([{ uid: "u-bob", name: "Board user", email: null }]);
     });
 
-    it("only picks members by id, and checks addresses and the limit", async () => {
+    it("only picks people in the organization by id, and checks addresses and the limit", async () => {
       seedProfiles();
       await expectError(
         call(as("u-alice", create({ attendees: [{ uid: "u-eve" }] }))),
         "invalid-argument",
-        "Only people in the office can be picked by name. Add anyone else by email.",
+        "Only people in the organization can be picked by name. Add anyone else by email.",
       );
       await expectError(
         call(as("u-alice", create({ attendees: [{ email: "not an address" }] }))),
@@ -296,7 +307,40 @@ describe("roomsBooking", () => {
       );
     });
 
-    it("finds members by address across more than one lookup", async () => {
+    it("asks guests from outside only with a role that may add people from outside", async () => {
+      setRole(db, "u-alice", "r-insiders");
+      await expectError(
+        call(as("u-alice", create({ attendees: [{ email: "guest@example.com" }] }))),
+        "permission-denied",
+        "Your role can't ask people from outside the organization to meetings.",
+      );
+      const { bookingId } = await call(as("u-alice", create({ attendees: [{ uid: "u-bob" }] })));
+      expect(booking(bookingId)["attendees"]).toEqual([{ uid: "u-bob", name: "Board user", email: null }]);
+    });
+
+    it("keeps guests already asked when a role that can't add more changes who's coming", async () => {
+      const guest = { uid: null, name: "guest@example.com", email: "guest@example.com" };
+      seedBooking("b1", { attendees: [guest] });
+      setRole(db, "u-alice", "r-insiders");
+      const update = (attendees: unknown[]) => ({
+        action: "update",
+        officeId: "o1",
+        bookingId: "b1",
+        start: NOW + 60 * MINUTE,
+        end: NOW + 120 * MINUTE,
+        attendees,
+      });
+
+      await call(as("u-alice", update([{ email: "guest@example.com" }, { uid: "u-bob" }])));
+      expect(booking("b1")["attendees"]).toEqual([guest, { uid: "u-bob", name: "Board user", email: null }]);
+      await expectError(
+        call(as("u-alice", update([{ email: "new@example.com" }]))),
+        "permission-denied",
+        "Your role can't ask people from outside the organization to meetings.",
+      );
+    });
+
+    it("finds people in the organization by address across more than one lookup", async () => {
       const emails = Array.from({ length: 35 }, (_, i) => `p${i}@example.com`);
       db.seed("users/u-bob", { email: emails[34], displayName: "Bob" });
       const { bookingId } = await call(
@@ -335,7 +379,7 @@ describe("roomsBooking", () => {
       await expectError(
         call(as("u-alice", update({ attendees: [{ uid: "u-eve" }] }))),
         "invalid-argument",
-        "Only people in the office can be picked by name. Add anyone else by email.",
+        "Only people in the organization can be picked by name. Add anyone else by email.",
       );
     });
   });
@@ -359,12 +403,12 @@ describe("roomsBooking", () => {
     });
 
     it("doesn't let room managers cancel other people's bookings", async () => {
-      db.seed(OFFICE, { ...db.read(OFFICE), roomManagerIds: ["u-bob"] });
+      setRole(db, "u-bob", "roomManager");
       seedBooking("b1");
       await expectError(
         call(as("u-bob", cancel)),
         "permission-denied",
-        "Only the person who booked the room, or an office admin, can change this booking.",
+        "Only the person who booked the room, or someone whose role manages everyone's bookings, can change this booking.",
       );
     });
 
@@ -669,7 +713,7 @@ describe("roomsBooking", () => {
         await expectError(
           call(as("u-bob", setAgenda(agenda()))),
           "permission-denied",
-          "Only the person who booked the room, or an office admin, can change this booking.",
+          "Only the person who booked the room, or someone whose role manages everyone's bookings, can change this booking.",
         );
         seedBooking("past", { start: Timestamp.fromMillis(NOW - 60 * MINUTE), end: Timestamp.fromMillis(NOW) });
         await expectError(
@@ -680,7 +724,7 @@ describe("roomsBooking", () => {
         await expectError(
           call(as("u-stranger", setAgenda(agenda()))),
           "not-found",
-          "Office not found, or you're not one of its members.",
+          "Office not found, or you're not in its organization.",
         );
       });
 

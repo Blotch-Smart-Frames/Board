@@ -84,7 +84,9 @@ function makeStore() {
     timeZone: signal('Europe/London'),
     formatTime: signal(timeFormatter('en-US', 'Europe/London')),
     currentUserId: signal('alice'),
-    canManage: signal(false),
+    canManageBookings: signal(false),
+    canBook: signal(true),
+    canAskGuests: signal(true),
     attendeeOptions: signal([]),
     roomStatuses: signal(
       new Map<string, RoomStatus>([['r1', { tone: 'free', label: 'Free until 11:00 AM' }]]),
@@ -297,7 +299,7 @@ describe('RoomSchedule', () => {
 
   it('leaves moving and cancelling Google meetings to Google Calendar', async () => {
     const store = makeStore();
-    store.canManage.set(true);
+    store.canManageBookings.set(true);
     await setUp(store, [
       booking('later', 60, 90, { source: 'google' }),
       booking('now', -10, 20, { source: 'google' }),
@@ -318,10 +320,18 @@ describe('RoomSchedule', () => {
     ).toEqual(['End now', 'Agenda', 'Action items']);
   });
 
-  it("lets admins change anyone's bookings", async () => {
+  it("doesn't offer booking to a role that can't book", async () => {
+    const store = makeStore();
+    store.canBook.set(false);
+    await setUp(store, []);
+
+    expect(screen.queryByRole('button', { name: 'Book' })).not.toBeInTheDocument();
+  });
+
+  it("lets a role that manages bookings change anyone's", async () => {
     const store = makeStore();
     store.currentUserId.set('admin');
-    store.canManage.set(true);
+    store.canManageBookings.set(true);
     await setUp(store, [booking('later', 60, 90)]);
 
     expect(screen.getByRole('button', { name: 'Hold to cancel' })).toBeInTheDocument();

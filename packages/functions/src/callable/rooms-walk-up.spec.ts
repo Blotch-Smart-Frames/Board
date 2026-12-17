@@ -24,6 +24,7 @@ import type { WalkUpStatus } from "@blotch/model";
 import { getDb } from "../firebase";
 import { doorToken } from "../rooms/door-token";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { ORG_ID, seedOrganization } from "../testing/org-fixtures";
 import { ADDRESS_LIMIT, DOOR_CHANGE_LIMIT, roomsWalkUp, runRoomsWalkUp } from "./rooms-walk-up";
 
 const MINUTE = 60_000;
@@ -88,13 +89,8 @@ beforeEach(() => {
   ip = `203.0.113.${Math.floor(Math.random() * 250)}`;
   db = createFakeFirestore();
   vi.mocked(getDb).mockReturnValue(db.asFirestore());
-  db.seed(OFFICE, {
-    name: "HQ",
-    ownerId: "owner",
-    memberIds: ["owner", "member"],
-    adminIds: [],
-    timeZone: "Europe/London",
-  });
+  seedOrganization(db, { owner: "owner", member: "member", viewer: "r-viewers" }, { roles: { "r-viewers": [] } });
+  db.seed(OFFICE, { name: "HQ", orgId: ORG_ID, timeZone: "Europe/London" });
   seedRoom();
 });
 
@@ -178,10 +174,12 @@ describe("roomsWalkUp", () => {
       expect((await status()).bookOptions).toEqual([15, 30]);
     });
 
-    it("asks people to sign in when only members may book", async () => {
+    it("asks people to sign in when only people in the organization who book rooms may", async () => {
       seedRoom({ anonymous: false });
       expect(await status()).toMatchObject({ bookOptions: [], signInToBook: true });
       expect(await status("stranger")).toMatchObject({ bookOptions: [], signInToBook: true });
+      // In the organization, but in a role that can't book rooms.
+      expect(await status("viewer")).toMatchObject({ bookOptions: [], signInToBook: true });
       expect(await status("member")).toMatchObject({ bookOptions: [15, 30, 45, 60], signInToBook: false });
     });
 

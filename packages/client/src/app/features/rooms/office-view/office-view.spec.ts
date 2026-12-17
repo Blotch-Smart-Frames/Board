@@ -10,26 +10,21 @@ import {
   DEFAULT_ROOM_CHECK_IN,
   DEFAULT_ROOM_WALK_UP,
   facilityOptions,
+  rolePermissions,
+  type BuiltInRoleId,
   type Booking,
   type Office,
   type OfficeFacilities,
-  type OfficeRole,
+  type OrgPermission,
   type Room,
 } from '../../../shared/types/board';
-import { OfficeStore, type OfficeMember } from '../data/office.store';
+import { OfficeStore } from '../data/office.store';
 import type { RoomStatus } from '../data/room-time';
 import { OfficeView } from './office-view';
 
 vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
-const office = {
-  id: 'hq',
-  name: 'HQ',
-  timeZone: 'Europe/London',
-  ownerId: 'owner',
-  memberIds: ['owner', 'member'],
-  adminIds: [],
-} as unknown as Office;
+const office = { id: 'hq', name: 'HQ', orgId: 'acme', timeZone: 'Europe/London' } as Office;
 
 const room = {
   id: 'r1',
@@ -42,24 +37,28 @@ const room = {
   walkUp: DEFAULT_ROOM_WALK_UP,
 } as unknown as Room;
 
-const members: OfficeMember[] = [
-  { id: 'owner', name: 'Olive', email: 'olive@example.com', photoURL: null, role: 'owner' },
-  { id: 'member', name: 'Bea', email: 'bea@example.com', photoURL: null, role: 'member' },
-];
-
-function makeStore(role: OfficeRole = 'owner', facilities: OfficeFacilities = {}) {
+/**
+ * A stand-in for the office store, for someone in a built-in role in the
+ * office's organization, or in a custom role with these permissions.
+ */
+function makeStore(
+  access: BuiltInRoleId | readonly OrgPermission[] = 'owner',
+  facilities: OfficeFacilities = {},
+) {
+  const can = typeof access === 'string' ? rolePermissions(access) : new Set(access);
   return {
     office: signal<Office | null | undefined>(office),
     officeId: signal<string | null>('hq'),
     rooms: signal<Room[] | undefined>([room]),
-    role: signal<OfficeRole | null>(role),
-    canManage: signal(role === 'owner' || role === 'admin'),
-    canManageRooms: signal(role !== 'member'),
+    canManage: signal(can.has('offices.manage')),
+    canManageRooms: signal(can.has('rooms.manage')),
+    canBook: signal(can.has('rooms.book')),
+    canManageBookings: signal(can.has('bookings.manage')),
+    canAskGuests: signal(can.has('people.addExternal')),
     facilities: signal(facilities),
     facilityOptions: signal(facilityOptions(facilities)),
-    members: signal(members),
     attendeeOptions: signal([]),
-    currentUserId: signal<string | null>(role),
+    currentUserId: signal<string | null>('olive'),
     timeZone: signal('Europe/London'),
     today: signal('2026-10-13'),
     // 10:07 in London.
@@ -73,10 +72,6 @@ function makeStore(role: OfficeRole = 'owner', facilities: OfficeFacilities = {}
     bookRoom: vi.fn().mockResolvedValue('b1'),
     updateOffice: vi.fn().mockResolvedValue(undefined),
     deleteOffice: vi.fn().mockResolvedValue(undefined),
-    leaveOffice: vi.fn().mockResolvedValue(undefined),
-    inviteByEmail: vi.fn().mockResolvedValue('Added new@example.com to the office'),
-    removeMember: vi.fn().mockResolvedValue(undefined),
-    setRole: vi.fn().mockResolvedValue(undefined),
     updateFacilities: vi.fn().mockResolvedValue(undefined),
     createRoom: vi.fn().mockResolvedValue(undefined),
     updateRoom: vi.fn().mockResolvedValue(undefined),
@@ -127,7 +122,6 @@ describe('OfficeView', () => {
 
     expect(screen.getByRole('heading', { name: 'HQ' })).toBeInTheDocument();
     expect(screen.getByText('Europe/London')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Members (2)' })).toBeInTheDocument();
     const rooms = screen.getByRole('list', { name: 'Rooms' });
     expect(within(rooms).getByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
     expect(within(rooms).getByRole('link', { name: 'Boardroom' })).toHaveAttribute(
@@ -199,7 +193,7 @@ describe('OfficeView', () => {
     expect(screen.queryByText('No rooms yet')).not.toBeInTheDocument();
   });
 
-  it('invites admins to add the first room', async () => {
+  it('invites roles that manage rooms to add the first room', async () => {
     const store = makeStore();
     store.rooms.set([]);
     await setUp(store);
@@ -208,7 +202,7 @@ describe('OfficeView', () => {
     expect(screen.getByText(/Add the meeting rooms in this office/)).toBeInTheDocument();
   });
 
-  it('tells members no one has added rooms yet', async () => {
+  it('tells everyone else no one has added rooms yet', async () => {
     const store = makeStore('member');
     store.rooms.set([]);
     await setUp(store);
@@ -306,22 +300,7 @@ describe('OfficeView', () => {
     });
   });
 
-  it('manages members through the members dialog', async () => {
-    const user = userEvent.setup();
-    const { store } = await setUp();
-
-    await user.click(screen.getByRole('button', { name: 'Members (2)' }));
-    await user.click(await screen.findByRole('combobox', { name: 'Role for Bea' }));
-    await user.click(await screen.findByRole('option', { name: 'Room manager' }));
-    await user.click(screen.getByRole('button', { name: 'Remove Bea from the office' }));
-    await user.type(screen.getByLabelText('Invite by email'), 'new@example.com{Enter}');
-
-    expect(store.setRole).toHaveBeenCalledWith('member', 'roomManager');
-    expect(store.removeMember).toHaveBeenCalledWith('member');
-    expect(store.inviteByEmail).toHaveBeenCalledWith('new@example.com');
-  });
-
-  it('lets the owner delete the office, then goes back to the office list', async () => {
+  it('lets a role that manages offices delete one, then goes back to the office list', async () => {
     const { store, navigate } = await setUp();
 
     confirm('Hold to delete office');
@@ -351,7 +330,7 @@ describe('OfficeView', () => {
     expect(screen.getByRole('button', { name: 'Door display for Boardroom' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Google Calendar' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Hold to leave' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /delete office/i })).not.toBeInTheDocument();
   });
 
   it("edits the office's facilities", async () => {
@@ -449,31 +428,22 @@ describe('OfficeView', () => {
     });
   });
 
-  it('gives members a read-only view they can leave', async () => {
-    const { store, navigate } = await setUp(makeStore('member'));
+  it('lets members book rooms without setting anything up', async () => {
+    await setUp(makeStore('member'));
 
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add room' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Facilities' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
-
-    confirm('Hold to leave');
-
-    expect(store.leaveOffice).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith(['/rooms']));
+    expect(screen.queryByRole('button', { name: /leave/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book Boardroom' })).toBeInTheDocument();
   });
 
-  it('stays put when leaving fails', async () => {
-    const store = makeStore('admin');
-    store.leaveOffice.mockRejectedValueOnce(new Error('denied'));
-    const { navigate } = await setUp(store);
+  it("doesn't offer booking to a role that can't book", async () => {
+    await setUp(makeStore([]));
 
-    confirm('Hold to leave');
-
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(`Couldn't leave "HQ". Please try again.`),
-    );
-    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Boardroom' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Book Boardroom' })).not.toBeInTheDocument();
   });
 
   describe('Google Calendar', () => {
@@ -485,7 +455,7 @@ describe('OfficeView', () => {
       };
     }
 
-    it('lets admins open the Google Calendar settings', async () => {
+    it('lets roles that manage offices open the Google Calendar settings', async () => {
       const user = userEvent.setup();
       await setUp(makeStore('admin'));
 
@@ -515,7 +485,25 @@ describe('OfficeView', () => {
       expect(screen.queryByRole('button', { name: /disconnect/i })).not.toBeInTheDocument();
     });
 
-    /** Opens the office the way Google returns an admin to it. */
+    it('lets a role that runs offices but not rooms connect an account, but not link rooms', async () => {
+      const user = userEvent.setup();
+      const store = makeStore(['offices.manage', 'rooms.book']);
+      store.office.set({
+        ...office,
+        google: { email: 'rooms@example.com', status: 'connected' },
+      } as unknown as Office);
+      await setUp(store);
+
+      await user.click(screen.getByRole('button', { name: 'Google Calendar' }));
+
+      expect(await screen.findByRole('button', { name: /disconnect/i })).toBeInTheDocument();
+      expect(
+        screen.getByText('Someone whose role manages rooms links them to their calendars.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: 'Room calendars' })).not.toBeInTheDocument();
+    });
+
+    /** Opens the office the way Google returns someone to it. */
     async function returnFromGoogle(outcome: string, store = makeStore()) {
       TestBed.configureTestingModule({
         providers: [
@@ -574,7 +562,7 @@ describe('OfficeView', () => {
         'Board needs to see and edit calendar events and see your calendar list. Connect again and leave those boxes ticked.',
       ],
       ['expired', 'That sign-in took too long, or was already used. Try connecting again.'],
-      ['forbidden', 'Only office admins can connect a Google account.'],
+      ['forbidden', 'Only people whose role manages offices can connect a Google account.'],
       ['error', "Couldn't connect the Google account. Please try again."],
       ['made-up', "Couldn't connect the Google account. Please try again."],
     ])('explains a %s return', async (outcome, message) => {

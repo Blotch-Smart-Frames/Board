@@ -15,11 +15,9 @@ import {
   lucideCloudAlert,
   lucideDoorOpen,
   lucideListChecks,
-  lucideLogOut,
   lucidePlus,
   lucideSettings,
   lucideTrash2,
-  lucideUsers,
 } from '@ng-icons/lucide';
 import { toast } from '@spartan-ng/brain/sonner';
 import { HlmAlertImports } from '@spartan-ng/helm/alert';
@@ -42,10 +40,6 @@ import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-di
 import { OfficeFacilitiesDialog } from '../office-facilities-dialog/office-facilities-dialog';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
 import { OfficeGoogleDialog } from '../office-google-dialog/office-google-dialog';
-import {
-  OfficeMembersDialog,
-  type AssignableRole,
-} from '../office-members-dialog/office-members-dialog';
 import { OfficeSkeleton } from '../office-skeleton/office-skeleton';
 import { RoomCard } from '../room-card/room-card';
 import { RoomDoorDialog } from '../room-door-dialog/room-door-dialog';
@@ -57,7 +51,7 @@ const GOOGLE_CONNECT_ERRORS: Record<Exclude<GoogleConnectOutcome, 'connected'>, 
   scopes:
     'Board needs to see and edit calendar events and see your calendar list. Connect again and leave those boxes ticked.',
   expired: 'That sign-in took too long, or was already used. Try connecting again.',
-  forbidden: 'Only office admins can connect a Google account.',
+  forbidden: 'Only people whose role manages offices can connect a Google account.',
   error: "Couldn't connect the Google account. Please try again.",
 };
 
@@ -67,9 +61,10 @@ const FREE_NOW = 'free-now';
 const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFacilities ?? [])];
 
 /**
- * One office: its rooms, filtered by what's free and what they have. Admins
- * and room managers also set up rooms and the office's facilities; admins
- * manage members and settings.
+ * One office: its rooms, filtered by what's free and what they have. What
+ * else it offers follows the person's role in the office's organization:
+ * setting up rooms and the office's facilities, or running the office
+ * itself, its settings and Google account.
  */
 @Component({
   selector: 'app-office-view',
@@ -84,7 +79,6 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
     OfficeFacilitiesDialog,
     OfficeFormDialog,
     OfficeGoogleDialog,
-    OfficeMembersDialog,
     OfficeSkeleton,
     RoomCard,
     RoomDoorDialog,
@@ -96,11 +90,9 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
       lucideCloudAlert,
       lucideDoorOpen,
       lucideListChecks,
-      lucideLogOut,
       lucidePlus,
       lucideSettings,
       lucideTrash2,
-      lucideUsers,
     }),
   ],
   template: `
@@ -111,23 +103,20 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
           <p class="text-muted-foreground text-sm">{{ office.timeZone }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button hlmBtn variant="outline" type="button" (click)="membersDialog.open()">
-            <ng-icon name="lucideUsers" class="mr-2" />
-            Members ({{ office.memberIds.length }})
-          </button>
           @if (store.canManage()) {
             <button hlmBtn variant="outline" type="button" (click)="openSettings(office)">
               <ng-icon name="lucideSettings" class="mr-2" />
               Settings
             </button>
           }
+          <!-- Connecting an account runs the office; linking rooms to its calendars sets them up. -->
+          @if (store.canManage() || (store.canManageRooms() && office.google)) {
+            <button hlmBtn variant="outline" type="button" (click)="googleDialog.open()">
+              <ng-icon name="lucideCalendar" class="mr-2" />
+              Google Calendar
+            </button>
+          }
           @if (store.canManageRooms()) {
-            @if (store.canManage() || office.google) {
-              <button hlmBtn variant="outline" type="button" (click)="googleDialog.open()">
-                <ng-icon name="lucideCalendar" class="mr-2" />
-                Google Calendar
-              </button>
-            }
             <button hlmBtn variant="outline" type="button" (click)="facilitiesDialog.open()">
               <ng-icon name="lucideListChecks" class="mr-2" />
               Facilities
@@ -137,7 +126,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
               Add room
             </button>
           }
-          @if (store.role() === 'owner') {
+          @if (store.canManage()) {
             <button
               hlmBtn
               variant="destructive"
@@ -152,22 +141,6 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
               ></span>
               <ng-icon name="lucideTrash2" class="mr-2" />
               Hold to delete office
-            </button>
-          } @else {
-            <button
-              hlmBtn
-              variant="outline"
-              type="button"
-              class="relative isolate overflow-hidden"
-              appHoldToConfirm
-              (confirmed)="leaveOffice(office)"
-            >
-              <span
-                class="hold-to-confirm-fill bg-destructive/25 dark:bg-destructive/35 absolute inset-0 -z-10"
-                aria-hidden="true"
-              ></span>
-              <ng-icon name="lucideLogOut" class="mr-2" />
-              Hold to leave
             </button>
           }
         </div>
@@ -248,6 +221,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
                     [officeId]="office.id"
                     [status]="store.roomStatuses().get(room.id)"
                     [canManage]="store.canManageRooms()"
+                    [canBook]="store.canBook()"
                     [facilities]="store.facilities()"
                     (book)="openBooking(room)"
                     (door)="openDoor(room)"
@@ -279,7 +253,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
         <hlm-empty-header>
           <div hlmEmptyTitle>Office not found</div>
           <div hlmEmptyDescription>
-            It may have been deleted, or you're no longer one of its members.
+            It may have been deleted, or you're no longer in its organization.
           </div>
         </hlm-empty-header>
       </hlm-empty>
@@ -312,6 +286,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
       [google]="store.office()?.google"
       [rooms]="store.rooms()"
       [canConnect]="store.canManage()"
+      [canLink]="store.canManageRooms()"
     />
     <app-booking-dialog
       #bookingDialog
@@ -319,16 +294,8 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
       [timeZone]="store.timeZone()"
       [now]="store.now()"
       [people]="store.attendeeOptions()"
+      [allowGuests]="store.canAskGuests()"
       [saveHandler]="bookRoom"
-    />
-    <app-office-members-dialog
-      #membersDialog
-      [members]="store.members()"
-      [role]="store.role()"
-      [currentUserId]="store.currentUserId()"
-      [inviteHandler]="inviteMember"
-      [removeHandler]="removeMember"
-      [setRoleHandler]="setRole"
     />
   `,
 })
@@ -345,11 +312,11 @@ export class OfficeView {
   private readonly googleDialog = viewChild.required<OfficeGoogleDialog>('googleDialog');
   /* v8 ignore stop -- @preserve */
 
-  /** Set after Google sends an admin back, until the office loads and its Google settings open. */
+  /** Set after Google sends someone back, until the office loads and its Google settings open. */
   private readonly openGoogleOnLoad = signal(false);
 
   constructor() {
-    // Google sends an admin back here after they connect an account, saying how it went.
+    // Google sends whoever connected an account back here, saying how it went.
     const outcome = this.route.snapshot.queryParamMap.get('google');
     if (outcome) afterNextRender(() => void this.showGoogleOutcome(outcome));
     // The page has just loaded, so the office may not have yet. Until it has, the settings
@@ -473,15 +440,6 @@ export class OfficeView {
     return editing ? this.store.updateRoom(editing.id, room) : this.store.createRoom(room);
   };
 
-  protected readonly inviteMember = (email: string): Promise<string> =>
-    this.store.inviteByEmail(email);
-
-  protected readonly removeMember = (userId: string): Promise<void> =>
-    this.store.removeMember(userId);
-
-  protected readonly setRole = (userId: string, role: AssignableRole): Promise<void> =>
-    this.store.setRole(userId, role);
-
   protected readonly saveFacilities = (changes: OfficeFacilityChanges): Promise<void> =>
     this.store.updateFacilities(changes);
 
@@ -498,16 +456,6 @@ export class OfficeView {
       await this.store.deleteOffice();
     } catch {
       toast.error(`Couldn't delete "${office.name}". Please try again.`);
-      return;
-    }
-    await this.router.navigate(['/rooms']);
-  }
-
-  protected async leaveOffice(office: Office): Promise<void> {
-    try {
-      await this.store.leaveOffice();
-    } catch {
-      toast.error(`Couldn't leave "${office.name}". Please try again.`);
       return;
     }
     await this.router.navigate(['/rooms']);

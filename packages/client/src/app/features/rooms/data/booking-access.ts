@@ -2,7 +2,7 @@ import type { Booking } from '../../../shared/types/board';
 
 /** What the person looking may do to a booking. */
 export type BookingAccess = {
-  /** They booked it, or they're an office admin. */
+  /** They booked it, or their role manages everyone's bookings. */
   canChange: boolean;
   /** They can change its times and title: a Board booking that isn't over. */
   canEdit: boolean;
@@ -16,9 +16,9 @@ export type BookingAccess = {
  */
 export function bookingAccess(
   booking: Booking,
-  viewer: { userId: string | null; canManage: boolean; now: number },
+  viewer: { userId: string | null; canManageBookings: boolean; now: number },
 ): BookingAccess {
-  const canChange = viewer.canManage || booking.organizer.uid === viewer.userId;
+  const canChange = viewer.canManageBookings || booking.organizer.uid === viewer.userId;
   const canEdit =
     canChange &&
     booking.status === 'confirmed' &&

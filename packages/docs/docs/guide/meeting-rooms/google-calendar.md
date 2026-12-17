@@ -8,7 +8,7 @@ Link a room to a Google calendar, such as a Google Workspace room resource, and 
 
 ## Connect a Google account
 
-An office admin connects one Google account to the office, and Board reads and writes room calendars as that account.
+Someone whose role manages offices connects one Google account to the office, and Board reads and writes room calendars as that account.
 
 1. Open the office, and choose **Google Calendar**.
 2. Choose **Connect Google account**, and sign in to Google with the account that can see the rooms' calendars, such as a Workspace admin's.
@@ -16,11 +16,11 @@ An office admin connects one Google account to the office, and Board reads and w
 
 Board brings you back to the office, which says **Google account connected. Choose each room's calendar.**
 
-To stop, an admin holds **Hold to disconnect** in the same dialog. If Google stops accepting Board's access, the dialog says so, with **Connect again**.
+To stop, someone whose role manages offices holds **Hold to disconnect** in the same dialog. If Google stops accepting Board's access, the dialog says so, with **Connect again**.
 
 ## Link a room
 
-Admins and room managers choose each room's calendar under **Room calendars** in the **Google Calendar** dialog. The list shows every calendar the account can see, marked when it's a room, the account's main calendar, or one it can only read.
+People whose role manages rooms choose each room's calendar under **Room calendars** in the **Google Calendar** dialog. The list shows every calendar the account can see, marked when it's a room, the account's main calendar, or one it can only read.
 
 - A calendar can be linked to only one room.
 - A calendar shared with only free and busy times can't be linked: Board needs to see its events.

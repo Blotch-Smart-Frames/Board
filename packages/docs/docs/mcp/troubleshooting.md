@@ -33,7 +33,8 @@ Only a board's members can be assigned to its tasks. Share the board with them i
 
 ## The assistant can't find a room or book it
 
-- Rooms belong to offices, and an assistant sees only the offices you're a member of. Ask an office admin to add you.
+- Rooms belong to offices, and an assistant sees only the offices of organizations you're in. Ask someone who can add members to add you to the organization.
+- Booking takes a role that books rooms, and asking people from outside the organization takes one with **Add people from outside**. `list_offices` says whether you can book in each office.
 - A booking fails if any of its time is taken. Ask for another time or room.
 - Times without a time zone are read in the office's time zone. If you're elsewhere, say which time zone you mean.
 - A meeting that came from Google Calendar is changed in Google Calendar, not through Board.

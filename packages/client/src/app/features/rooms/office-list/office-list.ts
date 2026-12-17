@@ -6,7 +6,10 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { NavListSkeleton } from '../../../shared/components/nav-list-skeleton/nav-list-skeleton';
 import type { Office } from '../../../shared/types/board';
 
-/** The offices you belong to, linking to each, with a button to add one. */
+/**
+ * The organization's offices, linking to each, with a button to add one for
+ * a role that manages offices.
+ */
 @Component({
   selector: 'app-office-list',
   imports: [HlmButton, NavListSkeleton, NgIcon, RouterLink, RouterLinkActive],
@@ -15,16 +18,18 @@ import type { Office } from '../../../shared/types/board';
     <nav class="flex flex-col gap-2" aria-label="Offices">
       <div class="flex items-center justify-between">
         <h2 class="text-muted-foreground text-sm font-medium">Offices</h2>
-        <button
-          hlmBtn
-          variant="ghost"
-          size="icon"
-          type="button"
-          aria-label="New office"
-          (click)="create.emit()"
-        >
-          <ng-icon name="lucidePlus" />
-        </button>
+        @if (canCreate()) {
+          <button
+            hlmBtn
+            variant="ghost"
+            size="icon"
+            type="button"
+            aria-label="New office"
+            (click)="create.emit()"
+          >
+            <ng-icon name="lucidePlus" />
+          </button>
+        }
       </div>
       @if (loading()) {
         <app-nav-list-skeleton class="gap-1" label="Loading offices" [rows]="2" />
@@ -51,5 +56,6 @@ import type { Office } from '../../../shared/types/board';
 export class OfficeList {
   readonly offices = input.required<Office[]>();
   readonly loading = input(false);
+  readonly canCreate = input(true);
   readonly create = output<void>();
 }

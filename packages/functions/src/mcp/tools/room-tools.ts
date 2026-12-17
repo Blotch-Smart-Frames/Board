@@ -5,7 +5,6 @@ import {
   dayKeyBounds,
   MAX_ACTION_ITEMS,
   MAX_AGENDA_TASKS,
-  officeRoleOf,
   parseDayKey,
   MAX_FACILITY_LABEL_LENGTH,
   MAX_BOOKING_ATTENDEES,
@@ -38,7 +37,8 @@ import {
   type OfficeDoc,
   type RoomDoc,
 } from "../../rooms/room-data";
-import { ToolError } from "../board-data";
+import { IN_LIMIT, ToolError, loadMyOrganizations } from "../board-data";
+import { permissionsIn } from "../../util/org-access";
 import { boardUrl } from "../format";
 import { READ_ONLY, WRITE, runTool, type ToolContext } from "./shared";
 
@@ -141,7 +141,11 @@ function summarizeBooking(booking: BookingEntry, timeZone: string, rooms?: RoomE
     organizer: booking.organizer.name,
     ...(booking.attendees &&
       booking.attendees.length > 0 && {
-        attendees: booking.attendees.map(({ name, email }) => ({ name, email })),
+        attendees: booking.attendees.map(({ uid: attendeeId, name, email }) => ({
+          name,
+          email,
+          ...(attendeeId === null && { external: true }),
+        })),
       }),
     start: iso(start),
     end: iso(end),
@@ -172,11 +176,18 @@ function agendaFrom(args: { boardId?: string; taskIds?: string[]; showOnDisplay?
 export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
   const { db, uid, appUrl } = ctx;
 
+  /** The offices of every organization the user is in, by name. */
   async function listOffices(): Promise<OfficeEntry[]> {
-    const snapshot = await db.collection("offices").where("memberIds", "array-contains", uid).get();
-    return snapshot.docs
-      .map((doc) => ({ id: doc.id, office: doc.data() as OfficeDoc }))
-      .sort((a, b) => a.office.name.localeCompare(b.office.name));
+    const orgIds = [...(await loadMyOrganizations(db, uid)).keys()];
+    const offices: OfficeEntry[] = [];
+    for (let i = 0; i < orgIds.length; i += IN_LIMIT) {
+      const snapshot = await db
+        .collection("offices")
+        .where("orgId", "in", orgIds.slice(i, i + IN_LIMIT))
+        .get();
+      offices.push(...snapshot.docs.map((doc) => ({ id: doc.id, office: doc.data() as OfficeDoc })));
+    }
+    return offices.sort((a, b) => a.office.name.localeCompare(b.office.name));
   }
 
   async function officesInScope(officeId: string | undefined): Promise<OfficeEntry[]> {
@@ -191,11 +202,11 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     if (offices.length === 1) return offices[0]!;
     if (offices.length === 0) {
       throw new ToolError(
-        "You don't belong to any office yet. Create one on Board's Rooms page, or ask an office admin to add you.",
+        "Your organizations have no offices yet. Someone whose role manages offices can create one on Board's Rooms page.",
       );
     }
     const names = offices.map(({ id, office }) => `${office.name} (${id})`).join(", ");
-    throw new ToolError(`You belong to several offices, so pass officeId: ${names}.`);
+    throw new ToolError(`You can book rooms in several offices, so pass officeId: ${names}.`);
   }
 
   async function loadRooms(officeId: string): Promise<RoomEntry[]> {
@@ -239,18 +250,28 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "List offices",
       description:
-        "List the offices whose meeting rooms the signed-in user can see and book, with their time zones and the user's role: owner, admin, roomManager (sets up rooms) or member.",
+        "List the offices in the signed-in user's organizations, with their time zones, the organization that runs each, and whether the user's role there lets them book rooms (canBook) and set rooms up (canManageRooms).",
       annotations: READ_ONLY,
     },
     () =>
       runTool("list_offices", async () => {
-        const offices = await listOffices();
+        const [offices, organizations] = await Promise.all([
+          listOffices(),
+          loadMyOrganizations(db, uid),
+        ]);
+        const permissions = new Map(
+          await Promise.all(
+            [...organizations.keys()].map(async (orgId) => [orgId, await permissionsIn(db, orgId, uid)] as const),
+          ),
+        );
         return {
           offices: offices.map(({ id, office }) => ({
             id,
             name: office.name,
+            organization: organizations.get(office.orgId),
             timeZone: office.timeZone,
-            role: officeRoleOf(office, uid),
+            canBook: permissions.get(office.orgId)!.has("rooms.book"),
+            canManageRooms: permissions.get(office.orgId)!.has("rooms.manage"),
             googleCalendar: office.google?.status === "connected",
             url: `${appUrl}/rooms/${id}`,
           })),
@@ -429,7 +450,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
           .max(MAX_BOOKING_ATTENDEES)
           .optional()
           .describe(
-            "Email addresses of the people coming. Members of the office show by name; anyone else is listed as a guest. Nobody is sent an invitation.",
+            "Email addresses of the people coming. People in the office's organization show by name; anyone else is a guest from outside it, which takes a role that may add people from outside. Nobody is sent an invitation.",
           ),
         boardId: z
           .string()
@@ -473,7 +494,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Cancel a room booking",
       description:
-        "Cancel a meeting room booking that hasn't started. Only the person who booked it, or an office admin, can. Meetings from Google Calendar are cancelled there.",
+        "Cancel a meeting room booking that hasn't started. Only the person who booked it, or someone whose role manages everyone's bookings, can. Meetings from Google Calendar are cancelled there.",
       inputSchema: z.object({
         officeId: officeIdField.optional(),
         bookingId: bookingIdField,
@@ -512,7 +533,7 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Set a meeting's agenda",
       description:
-        "Set the Board tasks a booked meeting is about, replacing any agenda it has, or clear it by leaving out boardId. Only the person who booked it, or an office admin, can, before the meeting ends. Everyone in the office can see the agenda's task titles.",
+        "Set the Board tasks a booked meeting is about, replacing any agenda it has, or clear it by leaving out boardId. Only the person who booked it, or someone whose role manages everyone's bookings, can, before the meeting ends. Everyone in the office's organization can see the agenda's task titles.",
       inputSchema: z.object({
         officeId: officeIdField.optional(),
         bookingId: bookingIdField,

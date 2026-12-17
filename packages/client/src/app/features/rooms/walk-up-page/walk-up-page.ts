@@ -169,9 +169,10 @@ function savedToken(key: string): string | null {
           </section>
         } @else if (room.signInToBook) {
           @if (authStore.isAuthenticated()) {
-            <!-- Signed in, but not to an account in the office: signing in again won't help. -->
+            <!-- Signed in, but without a role that books rooms in the office's organization: signing in again won't help. -->
             <p class="text-sm">
-              Only members of this office can book this room here. Ask one of its admins to add you.
+              Only people in this office's organization whose role books rooms can book this room
+              here.
             </p>
           } @else {
             <section class="flex flex-col gap-3">

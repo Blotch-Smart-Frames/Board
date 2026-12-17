@@ -12,9 +12,9 @@ const PEOPLE: AttendeeChoice[] = [
   { uid: 'u-dee', name: 'Dee', email: null },
 ];
 
-async function setUp(value: AttendeeChoice[] = []) {
+async function setUp(value: AttendeeChoice[] = [], allowGuests = true) {
   const view = await render(AttendeePicker, {
-    inputs: { people: PEOPLE, value, ariaLabel: 'Attendees' },
+    inputs: { people: PEOPLE, value, ariaLabel: 'Attendees', allowGuests },
   });
   const picked = () => view.fixture.componentInstance.value();
   return { ...view, picked, input: screen.getByRole('combobox', { name: 'Attendees' }) };
@@ -39,17 +39,19 @@ describe('AttendeePicker', () => {
     expect(options()).toEqual([expect.stringContaining('Bob Builder')]);
   });
 
-  it('offers anyone else by address, and says how when nothing matches', async () => {
+  it('offers anyone from outside by address, marked external, and says how when nothing matches', async () => {
     const user = userEvent.setup();
     const { input, picked } = await setUp();
 
     await user.type(input, 'nobody');
     expect(options()).toEqual([]);
     expect(screen.getByRole('listbox')).toHaveAttribute('data-empty');
-    expect(screen.getByText('Type an email address to add someone else.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Type an email address to add someone from outside the organization.'),
+    ).toBeInTheDocument();
 
     await user.keyboard('@elsewhere.io');
-    expect(options()).toEqual(['Add nobody@elsewhere.io']);
+    expect(options()).toEqual(['Add nobody@elsewhere.io External']);
     await user.keyboard('{Enter}');
     expect(picked()).toEqual([
       { uid: null, name: 'nobody@elsewhere.io', email: 'nobody@elsewhere.io' },
@@ -63,14 +65,37 @@ describe('AttendeePicker', () => {
 
     await user.click(input);
     await user.keyboard('Guest@Example.com');
-    expect(options()).toEqual(['guest@example.com']);
-    expect(screen.getByRole('option', { name: 'guest@example.com' })).toHaveAttribute(
+    expect(options()).toEqual(['guest@example.com External']);
+    expect(screen.getByRole('option', { name: 'guest@example.com External' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
     // Choosing it again takes them off, as for a member.
     await user.keyboard('{Enter}');
     expect(picked()).toEqual([]);
+  });
+
+  it('marks a guest picked as from outside the organization', async () => {
+    const guest = { uid: null, name: 'guest@example.com', email: 'guest@example.com' };
+    await setUp([PEOPLE[0]!, guest]);
+
+    const chips = document.querySelectorAll('[data-slot="combobox-chip"]');
+    expect(chips[0]).toHaveTextContent(/^Bob Builder$/);
+    expect(chips[0]).toHaveAttribute('title', 'bob@example.com');
+    expect(chips[1]).toHaveTextContent('guest@example.com External');
+    expect(chips[1]).toHaveAttribute('title', 'guest@example.com, from outside the organization');
+  });
+
+  it("offers no one from outside to a role that can't add them", async () => {
+    const user = userEvent.setup();
+    const { input } = await setUp([], false);
+
+    await user.type(input, 'nobody@elsewhere.io');
+
+    expect(options()).toEqual([]);
+    expect(
+      screen.getByText('Your role can only add people in the organization.'),
+    ).toBeInTheDocument();
   });
 
   it('takes a list cleared as nobody picked', async () => {

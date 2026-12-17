@@ -8,7 +8,7 @@ A display key lets a display read one room's schedule. It's the only credential 
 
 ## Make a key
 
-Office owners, admins and room managers make keys in Board:
+People whose role in the office's organization manages rooms make keys in Board:
 
 1. Open **Rooms**, then the office the room is in.
 2. On the room's card, choose the QR code button. **Door display** opens.

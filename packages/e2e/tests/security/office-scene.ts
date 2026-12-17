@@ -1,13 +1,14 @@
 /**
- * An office with a person in every role, and a booking, for the specs that check what each role
- * may do with it: its owner, an admin, a room manager, a plain member who made the booking, and
- * someone outside it.
+ * An office in an organization with a person in every role, and a booking, for the specs that check
+ * what each role may do with it: the organization's owner, an admin, a room manager, a plain member
+ * who made the booking, and someone outside the organization.
  */
 import { DEFAULT_ROOM_CHECK_IN, DEFAULT_ROOM_PRIVACY, DEFAULT_ROOM_WALK_UP } from "@blotch/model";
 
 import { createTestUser, type TestUser, withFreshToken } from "../emulator/accounts";
 import { deleteDocumentTree } from "../emulator/firestore";
 import { bookRoom, seedOffice } from "../emulator/seed-office";
+import { addToOrganization } from "../emulator/seed-organization";
 import { test as base } from "../fixtures/test-fixtures";
 
 /**
@@ -56,7 +57,7 @@ export const test = base.extend<
   { scene: OfficeScene },
   {
     /**
-     * The people who run the office alongside its owner, made once per worker.
+     * The people who run the office alongside the organization's owner, made once per worker.
      */
     officeStaff: { readonly admin: TestUser; readonly roomManager: TestUser };
   }
@@ -79,11 +80,14 @@ export const test = base.extend<
       withFreshToken(request, officeStaff.admin),
       withFreshToken(request, officeStaff.roomManager),
     ]);
+    // The organization is the test account's own, whose id is its UID.
+    await Promise.all([
+      addToOrganization(request, testUser.uid, teammate.uid),
+      addToOrganization(request, testUser.uid, admin.uid, { role: "admin" }),
+      addToOrganization(request, testUser.uid, roomManager.uid, { role: "roomManager" }),
+    ]);
     const { officeId, rooms } = await seedOffice(request, testUser.uid, {
       name: OFFICE_NAME,
-      members: [teammate.uid],
-      admins: [admin.uid],
-      roomManagers: [roomManager.uid],
       rooms: [{ name: ROOM_NAME }],
     });
     const roomId = rooms[0]?.roomId as string;
@@ -110,7 +114,12 @@ export const test = base.extend<
       booking: `${office}/bookings/${bookingId}`,
     });
 
-    // The admin and room manager are accounts no fixture clears, so the office goes here.
-    await deleteDocumentTree(request, office);
+    // The admin and room manager are accounts no fixture clears, so the office and their places in
+    // the organization go here.
+    await Promise.all([
+      deleteDocumentTree(request, office),
+      deleteDocumentTree(request, `organizations/${testUser.uid}/members/${admin.uid}`),
+      deleteDocumentTree(request, `organizations/${testUser.uid}/members/${roomManager.uid}`),
+    ]);
   },
 });

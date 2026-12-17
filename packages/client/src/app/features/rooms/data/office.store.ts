@@ -1,4 +1,4 @@
-import { Injectable, LOCALE_ID, computed, inject, resource } from '@angular/core';
+import { Injectable, LOCALE_ID, computed, effect, inject, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { interval, map } from 'rxjs';
@@ -15,9 +15,10 @@ import {
 } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { OrganizationStore } from '../../../core/organization/organization.store';
+import { OrganizationSwitcher } from '../../../core/organization/organization-switcher';
 import { OfficeService } from '../../../core/services/office.service';
 import { RoomsBookingService } from '../../../core/services/rooms-booking.service';
-import { UserService } from '../../../core/services/user.service';
 import { collectionSignal, docSignal } from '../../../core/interop/signal-interop';
 import { getOrderAtEnd } from '../../../shared/utils/ordering';
 import {
@@ -26,7 +27,6 @@ import {
   dayKeyBounds,
   facilityOptions,
   namedFacilities,
-  officeRoleOf,
   type ActionItemsInput,
   type AgendaInput,
   type AttendeeInput,
@@ -35,7 +35,7 @@ import {
   type Office,
   type OfficeFacilities,
   type OfficeFacilityChanges,
-  type OfficeRole,
+  type OrgPermission,
   type Room,
   type UpdateOfficeInput,
   type UpdateRoomInput,
@@ -65,29 +65,23 @@ export type NewBooking = {
 /** A change to a booking: new times, and any details given. */
 export type BookingChange = Omit<NewBooking, 'title'> & { title?: string };
 
-export type OfficeMember = {
-  id: string;
-  name: string;
-  email: string;
-  photoURL: string | null;
-  role: OfficeRole;
-};
-
-const ROLE_RANK: Record<OfficeRole, number> = { owner: 0, admin: 1, roomManager: 2, member: 3 };
+const NO_PERMISSIONS: ReadonlySet<OrgPermission> = new Set();
 
 /**
  * Live data for the office on the current route (`rooms/:officeId`): the
- * office, its rooms and its members, plus the signed-in user's role in it.
- * Provided by the rooms page so its listeners close when you leave.
+ * office and its rooms, plus what the signed-in user's role in the office's
+ * organization lets them do there. Provided by the rooms page so its
+ * listeners close when you leave.
  */
 @Injectable()
 export class OfficeStore {
   private readonly db = inject(FIRESTORE_DB);
   private readonly route = inject(ActivatedRoute);
   private readonly authStore = inject(AuthStore);
+  private readonly organizationStore = inject(OrganizationStore);
+  private readonly switcher = inject(OrganizationSwitcher);
   private readonly officeService = inject(OfficeService);
   private readonly bookingService = inject(RoomsBookingService);
-  private readonly userService = inject(UserService);
   private readonly locale = inject(LOCALE_ID);
 
   readonly officeId = toSignal(this.route.paramMap.pipe(map((params) => params.get('officeId'))), {
@@ -122,16 +116,51 @@ export class OfficeStore {
   readonly office = docSignal<Office>(() => this.officeRef());
   readonly rooms = collectionSignal<Room>(() => this.roomsQuery());
 
-  readonly role = computed<OfficeRole | null>(() => {
-    const office = this.office();
-    const userId = this.currentUserId();
-    return office && userId ? officeRoleOf(office, userId) : null;
+  /**
+   * The office's organization, while it's the one being worked in. Only then
+   * are the person's permissions there and its members known.
+   */
+  readonly organization = computed(() => {
+    const orgId = this.office()?.orgId;
+    const org = this.organizationStore.currentOrg();
+    return orgId && org?.id === orgId ? org : null;
   });
 
-  /** Runs the office: its members, settings and Google account, and everyone's bookings. */
-  readonly canManage = computed(() => this.role() === 'owner' || this.role() === 'admin');
+  /** What the person's role in the office's organization lets them do. */
+  private readonly permissions = computed(() =>
+    this.organization() ? this.organizationStore.permissions() : NO_PERMISSIONS,
+  );
+
+  /** Runs the office: its settings and Google account, and deleting it. */
+  readonly canManage = computed(() => this.permissions().has('offices.manage'));
   /** Sets up rooms (their details, door displays and calendars) and the office's facilities. */
-  readonly canManageRooms = computed(() => this.canManage() || this.role() === 'roomManager');
+  readonly canManageRooms = computed(() => this.permissions().has('rooms.manage'));
+  /** Books rooms. */
+  readonly canBook = computed(() => this.permissions().has('rooms.book'));
+  /** Changes and cancels other people's bookings, not just their own. */
+  readonly canManageBookings = computed(() => this.permissions().has('bookings.manage'));
+  /** Asks people from outside the organization to meetings. */
+  readonly canAskGuests = computed(() => this.permissions().has('people.addExternal'));
+
+  private followedOfficeId: string | null = null;
+
+  // An office from another of the person's organizations, opened from a link,
+  // say, switches to that organization, so what they may do there and the
+  // people they can ask to meetings match the office. Once for each office, so
+  // a switch away from it afterwards, which leaves the page anyway, isn't undone.
+  private readonly followOrganization = effect(() => {
+    const office = this.office();
+    const organizations = this.organizationStore.organizations();
+    if (!office || !organizations || office.id === this.followedOfficeId) return;
+    this.followedOfficeId = office.id;
+    const orgId = office.orgId;
+    if (
+      orgId !== untracked(this.organizationStore.currentOrgId) &&
+      organizations.some((org) => org.id === orgId)
+    ) {
+      untracked(() => void this.switcher.switchTo(orgId, { stay: true }));
+    }
+  });
 
   /** The office's own facilities, by id, leaving out any stored without a name. */
   readonly facilities = computed<OfficeFacilities>(() =>
@@ -197,39 +226,15 @@ export class OfficeStore {
     return roomStatuses(roomIds, bookings, this.now(), this.formatTime());
   });
 
-  private readonly profiles = resource({
-    params: () => {
-      const memberIds = this.office()?.memberIds;
-      return memberIds?.length ? { memberIds } : undefined;
-    },
-    loader: ({ params }) => this.userService.getUsersByIds(params.memberIds),
-  });
-
-  /** Everyone in the office: owner first, then admins, room managers and members, by name. */
-  readonly members = computed<OfficeMember[]>(() => {
-    const office = this.office();
-    if (!office) return [];
-    // A failed profile read leaves the resource in its error state, where
-    // value() throws; fall back to the placeholder names instead.
-    const users = this.profiles.hasValue() ? this.profiles.value() : [];
-    return office.memberIds
-      .map((id): OfficeMember => {
-        const user = users.find((candidate) => candidate.id === id);
-        return {
-          id,
-          name: user?.displayName || user?.email || 'Unknown user',
-          email: user?.email ?? '',
-          photoURL: user?.photoURL ?? null,
-          role: officeRoleOf(office, id) as OfficeRole,
-        };
-      })
-      .sort((a, b) => ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name));
-  });
-
-  /** The people someone can ask to a meeting: everyone in the office but themselves. */
+  /**
+   * The people someone can ask to a meeting by name: everyone in the office's
+   * organization but themselves.
+   */
   readonly attendeeOptions = computed<AttendeeChoice[]>(() => {
+    if (!this.organization()) return [];
     const me = this.currentUserId();
-    return this.members()
+    return this.organizationStore
+      .members()
       .filter((member) => member.id !== me)
       .map(({ id, name, email, photoURL }) => ({ uid: id, name, email: email || null, photoURL }));
   });
@@ -242,26 +247,6 @@ export class OfficeStore {
     return this.officeService.deleteOffice(this.requireOfficeId());
   }
 
-  /** Adds the Board user with this email and resolves with a message to show. */
-  async inviteByEmail(email: string): Promise<string> {
-    const officeId = this.requireOfficeId();
-    // Read before the lookup: by the time it returns, the route may show another office.
-    const memberIds = this.office()?.memberIds ?? [];
-    const userId = await this.userService.findUserIdByEmail(email);
-    if (!userId) throw new Error(`No Board user found with email: ${email}`);
-    if (memberIds.includes(userId)) return `${email} is already in this office`;
-    await this.officeService.addMember(officeId, userId);
-    return `Added ${email} to the office`;
-  }
-
-  removeMember(userId: string): Promise<void> {
-    return this.officeService.removeMember(this.requireOfficeId(), userId);
-  }
-
-  setRole(userId: string, role: Exclude<OfficeRole, 'owner'>): Promise<void> {
-    return this.officeService.setRole(this.requireOfficeId(), userId, role);
-  }
-
   /** Saves an edit to the office's own facilities, taking any removed off the rooms that had them. */
   updateFacilities(changes: OfficeFacilityChanges): Promise<void> {
     const officeId = this.requireOfficeId();
@@ -269,12 +254,6 @@ export class OfficeStore {
       .filter((room) => room.customFacilities?.some((id) => changes.removed.includes(id)))
       .map((room) => room.id);
     return this.officeService.updateFacilities(officeId, changes, roomIds);
-  }
-
-  leaveOffice(): Promise<void> {
-    const userId = this.currentUserId();
-    if (!userId) return Promise.reject(new Error('Not authenticated'));
-    return this.officeService.removeMember(this.requireOfficeId(), userId);
   }
 
   async createRoom(input: RoomSettingsInput): Promise<void> {

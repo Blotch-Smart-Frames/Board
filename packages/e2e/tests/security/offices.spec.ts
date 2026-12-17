@@ -1,7 +1,8 @@
 /**
- * Security boundaries around offices and their meeting rooms: someone outside an office can never
- * read or change anything in it, each member can do what their role lets them and no more, and
- * nobody writes a booking except through the functions, which check it for clashes.
+ * Security boundaries around offices and their meeting rooms: someone outside an office's
+ * organization can never read or change anything in it, everyone in it can do what their role
+ * there lets them and no more, and nobody writes a booking except through the functions, which
+ * check it for clashes.
  *
  * The checks call Firestore directly with each person's ID token, since the app only ever asks for
  * what its user may have. Each refusal is paired with someone allowed making the same call
@@ -14,7 +15,7 @@ import { expect } from "../fixtures/test-fixtures";
 import { BOOKING_TITLE, HOUR, newRoom, OFFICE_NAME, ROOM_NAME, test } from "./office-scene";
 
 test.describe("Security - Office access", () => {
-  test("lets every member read the office, its rooms and its bookings", async ({
+  test("lets everyone in the organization read the office, its rooms and its bookings", async ({
     request,
     scene,
   }) => {
@@ -29,7 +30,10 @@ test.describe("Security - Office access", () => {
     }
   });
 
-  test("refuses someone outside the office everything in it", async ({ request, scene }) => {
+  test("refuses someone outside the organization everything in the office", async ({
+    request,
+    scene,
+  }) => {
     const outsider = firestoreAs(request, scene.outsider.idToken);
 
     for (const path of [scene.office, scene.room, scene.booking]) {
@@ -40,14 +44,16 @@ test.describe("Security - Office access", () => {
     }
   });
 
-  test("refuses someone outside the office any change to it, joining it included", async ({
+  test("refuses someone outside the organization any change to the office, taking it included", async ({
     request,
     scene,
   }) => {
     const outsider = firestoreAs(request, scene.outsider.idToken);
 
     expect(
-      (await outsider.arrayUnion(scene.office, "memberIds", [scene.outsider.uid])).status(),
+      (
+        await outsider.update(scene.office, { orgId: scene.outsider.uid, updatedAt: new Date() })
+      ).status(),
     ).toBe(403);
     expect((await outsider.update(scene.office, { name: "Taken over" })).status()).toBe(403);
     expect((await outsider.update(scene.room, { capacity: 99 })).status()).toBe(403);
@@ -56,12 +62,15 @@ test.describe("Security - Office access", () => {
     ).toBe(403);
     expect((await outsider.delete(scene.room)).status()).toBe(403);
 
-    expect(await readDocument(request, scene.office)).toMatchObject({ name: OFFICE_NAME });
+    expect(await readDocument(request, scene.office)).toMatchObject({
+      name: OFFICE_NAME,
+      orgId: scene.owner.uid,
+    });
     expect(await readDocument(request, scene.room)).toMatchObject({ name: ROOM_NAME, capacity: 6 });
     expect(await readDocument(request, `${scene.office}/rooms/planted`)).toBeUndefined();
   });
 
-  test("lets nobody write a booking directly, not even the office's owner", async ({
+  test("lets nobody write a booking directly, not even the organization's owner", async ({
     request,
     scene,
   }) => {
@@ -87,7 +96,10 @@ test.describe("Security - Office access", () => {
     });
   });
 
-  test("shows someone outside the office nothing of it in the app", async ({ pageAs, scene }) => {
+  test("shows someone outside the organization nothing of the office in the app", async ({
+    pageAs,
+    scene,
+  }) => {
     const page = await pageAs(scene.outsider);
 
     await page.goto(`/rooms/${scene.officeId}`);
@@ -113,52 +125,34 @@ test.describe("Security - Office access", () => {
 });
 
 test.describe("Security - Office roles", () => {
-  test("lets only the owner and admins run the office", async ({ request, scene }) => {
+  test("lets only roles that manage offices run one, and nobody move it to another organization", async ({
+    request,
+    scene,
+  }) => {
     for (const person of [scene.member, scene.roomManager]) {
       const session = firestoreAs(request, person.idToken);
-      expect((await session.update(scene.office, { name: "Renamed" })).status(), person.name).toBe(
-        403,
-      );
       expect(
-        (await session.arrayUnion(scene.office, "memberIds", [scene.outsider.uid])).status(),
+        (await session.update(scene.office, { name: "Renamed", updatedAt: new Date() })).status(),
+        person.name,
+      ).toBe(403);
+      expect(
+        (
+          await session.update(scene.office, { timeZone: "Asia/Tokyo", updatedAt: new Date() })
+        ).status(),
         person.name,
       ).toBe(403);
     }
-    // Nobody makes themselves an admin.
-    expect(
-      (
-        await firestoreAs(request, scene.member.idToken).arrayUnion(scene.office, "adminIds", [
-          scene.member.uid,
-        ])
-      ).status(),
-    ).toBe(403);
     expect(await readDocument(request, scene.office)).toMatchObject({ name: OFFICE_NAME });
 
     const admin = firestoreAs(request, scene.admin.idToken);
     expect(
       (
-        await admin.update(scene.office, { name: "Renamed by the admin", updatedAt: new Date() })
-      ).status(),
-    ).toBe(200);
-    expect((await admin.arrayUnion(scene.office, "memberIds", [scene.outsider.uid])).status()).toBe(
-      200,
-    );
-  });
-
-  test("lets only the owner choose the admins", async ({ request, scene }) => {
-    expect(
-      (
-        await firestoreAs(request, scene.admin.idToken).arrayUnion(scene.office, "adminIds", [
-          scene.member.uid,
-        ])
+        await admin.update(scene.office, { orgId: scene.admin.uid, updatedAt: new Date() })
       ).status(),
     ).toBe(403);
-
     expect(
       (
-        await firestoreAs(request, scene.owner.idToken).arrayUnion(scene.office, "adminIds", [
-          scene.member.uid,
-        ])
+        await admin.update(scene.office, { name: "Renamed by the admin", updatedAt: new Date() })
       ).status(),
     ).toBe(200);
   });
@@ -188,64 +182,53 @@ test.describe("Security - Office roles", () => {
     ).toBe(200);
   });
 
-  test("lets a member leave, taking only themselves out", async ({ request, scene }) => {
-    const office = await readDocument<{
-      memberIds: string[];
-      adminIds: string[];
-      roomManagerIds: string[];
-    }>(request, scene.office);
-    const without = (uid: string) => office?.memberIds.filter((id) => id !== uid) ?? [];
+  test("takes the office from someone who leaves the organization", async ({ request, scene }) => {
     const member = firestoreAs(request, scene.member.idToken);
-
-    // Taking someone else out is running the office, not leaving it.
-    expect(
-      (
-        await member.update(scene.office, {
-          memberIds: without(scene.roomManager.uid),
-          roomManagerIds: [],
-          updatedAt: new Date(),
-        })
-      ).status(),
-    ).toBe(403);
+    expect((await member.get(scene.office)).status()).toBe(200);
 
     expect(
       (
-        await member.update(scene.office, {
-          memberIds: without(scene.member.uid),
-          updatedAt: new Date(),
-        })
+        await member.delete(`organizations/${scene.owner.uid}/members/${scene.member.uid}`)
       ).status(),
     ).toBe(200);
-    expect((await member.get(scene.office)).status()).toBe(403);
+    for (const path of [scene.office, scene.room, scene.booking]) {
+      expect((await member.get(path)).status(), path).toBe(403);
+    }
   });
 
-  test("refuses an office made with other people already in it", async ({
+  test("lets only a role that manages offices make one in its organization", async ({
     request,
     scene,
     leftovers,
   }) => {
-    const outsider = firestoreAs(request, scene.outsider.idToken);
-    const office = {
-      name: "Made by the outsider",
+    const office = (orgId: string) => ({
+      name: "A new office",
+      orgId,
       timeZone: "UTC",
-      ownerId: scene.outsider.uid,
-      adminIds: [],
       createdAt: new Date(),
       updatedAt: new Date(),
-    };
+    });
 
-    const crowded = `offices/e2e-crowded-${randomUUID()}`;
-    leftovers.push(crowded);
-    expect(
-      (
-        await outsider.set(crowded, { ...office, memberIds: [scene.outsider.uid, scene.owner.uid] })
-      ).status(),
-    ).toBe(403);
+    const planted = `offices/e2e-planted-${randomUUID()}`;
+    leftovers.push(planted);
+    for (const person of [scene.outsider, scene.member, scene.roomManager]) {
+      const session = firestoreAs(request, person.idToken);
+      expect((await session.set(planted, office(scene.owner.uid))).status(), person.name).toBe(403);
+    }
+    expect(await readDocument(request, planted)).toBeUndefined();
 
+    // The outsider owns an organization of their own, where they may.
     const own = `offices/e2e-own-${randomUUID()}`;
     leftovers.push(own);
-    expect((await outsider.set(own, { ...office, memberIds: [scene.outsider.uid] })).status()).toBe(
-      200,
-    );
+    expect(
+      (
+        await firestoreAs(request, scene.outsider.idToken).set(own, office(scene.outsider.uid))
+      ).status(),
+    ).toBe(200);
+    const made = `offices/e2e-made-${randomUUID()}`;
+    leftovers.push(made);
+    expect(
+      (await firestoreAs(request, scene.admin.idToken).set(made, office(scene.owner.uid))).status(),
+    ).toBe(200);
   });
 });

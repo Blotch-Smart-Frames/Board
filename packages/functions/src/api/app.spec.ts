@@ -11,6 +11,7 @@ import { createDisplayKey } from "../rooms/display-keys";
 import { FRAME_HOOKS, MAX_HOOKS_PER_ROOM } from "../rooms/frame-hooks";
 import { verifyDoorToken } from "../rooms/door-token";
 import { Timestamp, createFakeFirestore } from "../testing/fake-firestore";
+import { ORG_ID, seedOrganization, setRole } from "../testing/org-fixtures";
 import { randomBytes } from "node:crypto";
 import { GOOGLE_CALLBACK_PATH, GOOGLE_CONNECTIONS, GOOGLE_TOKEN_URL, REQUIRED_GOOGLE_SCOPES, startGoogleConnect } from "../google/oauth";
 import { CALENDAR_CHANNELS, GOOGLE_NOTIFY_PATH } from "../google/watch";
@@ -51,11 +52,10 @@ const display = (extra: Record<string, string> = {}) =>
 beforeEach(async () => {
   now = NOW;
   db = createFakeFirestore();
+  seedOrganization(db, { owner: "owner" });
   db.seed("offices/o1", {
     name: "HQ",
-    ownerId: "owner",
-    memberIds: ["owner"],
-    adminIds: [],
+    orgId: ORG_ID,
     timeZone: "Europe/London",
     updatedAt: Timestamp.fromMillis(NOW - HOUR),
   });
@@ -242,7 +242,7 @@ describe("GET /api/google/oauth/callback", () => {
   );
 
   beforeEach(() => {
-    db.seed("offices/o1", { ...db.read("offices/o1"), adminIds: ["admin"], memberIds: ["owner", "admin"] });
+    setRole(db, "admin", "admin");
     app = createApiApp({
       db: db.asFirestore(),
       appUrl: "https://board.test",

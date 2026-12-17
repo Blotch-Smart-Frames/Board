@@ -1,46 +1,20 @@
 import type { FirestoreTimestamp } from './index';
 
 /**
- * Meeting rooms. Rooms belong to an {@link Office}: a shared space with its own
- * members, separate from boards, so a company's rooms aren't tied to any one
- * project board.
+ * Meeting rooms. Rooms belong to an {@link Office}, and an office to an
+ * organization, whose roles decide who sees its rooms, books them and sets
+ * them up (see `ORG_PERMISSIONS`).
  *
  * Firestore layout:
  * - `offices/{officeId}`: {@link Office}
  * - `offices/{officeId}/rooms/{roomId}`: {@link Room}
  */
 
-/**
- * A member's role in an office.
- * - `owner`: everything an admin can do, plus deleting the office and choosing admins.
- * - `admin`: runs the office: its members, settings and Google account, its
- *   rooms, and everyone's bookings.
- * - `roomManager`: sets up rooms (their details, facilities, door displays and
- *   calendars) and the office's own facilities, but not members or the office itself.
- * - `member`: sees the rooms and books them.
- */
-export type OfficeRole = 'owner' | 'admin' | 'roomManager' | 'member';
-
-export const OFFICE_ROLE_LABELS: Record<OfficeRole, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  roomManager: 'Room manager',
-  member: 'Member',
-};
-
 export type Office = {
   id: string;
   name: string;
-  ownerId: string;
-  /** Everyone who belongs to the office, the owner included. */
-  memberIds: string[];
-  /** Members who can manage the office. The owner is always an admin and is not listed. */
-  adminIds: string[];
-  /**
-   * Members who set up rooms without running the office. Never an admin or
-   * the owner. Absent until someone is first made a room manager.
-   */
-  roomManagerIds?: string[];
+  /** The organization that runs it. Everyone in it sees the office's rooms. */
+  orgId: string;
   /** Facilities the office added to the built-in {@link ROOM_AMENITIES}. Absent until the first. */
   facilities?: OfficeFacilities;
   /** IANA time zone, e.g. `Europe/London`. Room schedules and day views use it. */
@@ -52,7 +26,7 @@ export type Office = {
 };
 
 /**
- * The Google account an admin connected to an office. Its refresh token is
+ * The Google account someone who manages offices connected to one. Its refresh token is
  * kept apart, where only the functions can read it.
  */
 export type OfficeGoogleConnection = {
@@ -63,7 +37,7 @@ export type OfficeGoogleConnection = {
    * until an admin connects again.
    */
   status: 'connected' | 'reauth_required';
-  /** The admin who connected it. */
+  /** Who connected it. */
   connectedBy: string;
   connectedAt: FirestoreTimestamp;
 };
@@ -260,31 +234,6 @@ export const DEFAULT_ROOM_WALK_UP: RoomWalkUpPolicy = {
   maxMinutes: 60,
 };
 
-type OfficeAccess = Pick<Office, 'ownerId' | 'memberIds' | 'adminIds' | 'roomManagerIds'>;
-
-/** The role `uid` holds in `office`, or `null` when they don't belong to it. */
-export function officeRoleOf(office: OfficeAccess, uid: string): OfficeRole | null {
-  if (office.ownerId === uid) return 'owner';
-  if (!office.memberIds.includes(uid)) return null;
-  if (office.adminIds.includes(uid)) return 'admin';
-  return office.roomManagerIds?.includes(uid) ? 'roomManager' : 'member';
-}
-
-/**
- * Whether `uid` runs the office: its members, settings and Google account,
- * and everyone's bookings.
- */
-export function canManageOffice(office: OfficeAccess, uid: string): boolean {
-  const role = officeRoleOf(office, uid);
-  return role === 'owner' || role === 'admin';
-}
-
-/** Whether `uid` can set up the office's rooms and its own facilities. */
-export function canManageRooms(office: OfficeAccess, uid: string): boolean {
-  const role = officeRoleOf(office, uid);
-  return role === 'owner' || role === 'admin' || role === 'roomManager';
-}
-
 /**
  * The office's own facilities that have a name. The rules can't check every
  * value in a map, so a stored label that isn't a non-empty string is left out
@@ -352,8 +301,9 @@ export type BookingOrganizer = {
 };
 
 /**
- * Someone asked to a meeting: a member of the office, by their profile, or a
- * guest known only by email, whose `uid` is null and whose name is the address.
+ * Someone asked to a meeting: someone in the office's organization, by their
+ * profile, or a guest from outside it, known only by email, whose `uid` is
+ * null and whose name is the address.
  */
 export type BookingAttendee = {
   uid: string | null;
@@ -361,7 +311,7 @@ export type BookingAttendee = {
   email: string | null;
 };
 
-/** Someone to ask to a meeting: a member of the office by id, or anyone by email. */
+/** Someone to ask to a meeting: someone in the office's organization by id, or anyone by email. */
 export type AttendeeInput = { uid: string } | { email: string };
 
 /** The most people one meeting can list. */
@@ -407,7 +357,7 @@ export type Booking = {
 
 /**
  * A Board task a meeting links to. The title is copied when the link is made,
- * so door displays and office members who can't open the board see it without
+ * so door displays and people in the office who can't open the board see it without
  * reading the task.
  */
 export type MeetingTask = { taskId: string; title: string };
@@ -598,7 +548,7 @@ export type RoomApiError = {
   error: { code: 'invalid_key' | 'rate_limited' | 'not_found' | 'server_error'; message: string };
 };
 
-/** Requests to the `roomsAdmin` callable, for office admins. */
+/** Requests to the `roomsAdmin` callable, for people who manage offices and rooms. */
 export type RoomsAdminRequest =
   | { action: 'createDisplayKey'; officeId: string; roomId: string; label: string }
   | { action: 'revokeDisplayKey'; officeId: string; roomId: string; keyId: string }
@@ -649,7 +599,7 @@ export type WalkUpStatus = {
   checkIn: number | null;
   /** Booking lengths, in minutes, that fit before the next meeting. Empty when you can't book here. */
   bookOptions: number[];
-  /** Walk-up booking is on, but only for office members who sign in. */
+  /** Walk-up booking is on, but only for people in the office's organization who sign in. */
   signInToBook: boolean;
 };
 

@@ -61,7 +61,7 @@ async function open(
   google: OfficeGoogleConnection | null = connected,
   rooms: Room[] = ROOMS,
   admin = adminService(),
-  { settle = true, canConnect = true } = {},
+  { settle = true, canConnect = true, canLink = true } = {},
 ) {
   const assign = vi.fn();
   // Only the dialog's `location` is faked; everything else is the real document.
@@ -73,7 +73,7 @@ async function open(
     },
   });
   const view = await render(OfficeGoogleDialog, {
-    inputs: { officeId: 'hq', google, rooms, canConnect },
+    inputs: { officeId: 'hq', google, rooms, canConnect, canLink },
     providers: [{ provide: RoomsAdminService, useValue: admin }],
     componentProviders: [{ provide: DOCUMENT, useValue: fakeDocument }],
   });
@@ -314,7 +314,7 @@ describe('OfficeGoogleDialog', () => {
     });
   });
 
-  describe('for a room manager', () => {
+  describe('for a role that manages rooms but not offices', () => {
     const asManager = { canConnect: false };
 
     it('links rooms to calendars without offering to disconnect the account', async () => {
@@ -324,22 +324,38 @@ describe('OfficeGoogleDialog', () => {
       expect(screen.queryByRole('button', { name: /disconnect/i })).not.toBeInTheDocument();
     });
 
-    it('says an admin connects the account', async () => {
+    it('says who connects the account', async () => {
       await open(null, ROOMS, adminService(), asManager);
 
-      expect(screen.getByText(/An office admin can connect one/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Someone whose role manages offices can connect one/),
+      ).toBeInTheDocument();
       expect(
         screen.queryByRole('button', { name: 'Connect Google account' }),
       ).not.toBeInTheDocument();
     });
 
-    it('asks an admin to connect the account again when Google stopped accepting it', async () => {
+    it('asks for the account to be connected again when Google stopped accepting it', async () => {
       await open({ ...connected, status: 'reauth_required' }, ROOMS, adminService(), asManager);
 
       expect(screen.getByRole('alert')).toHaveTextContent(
-        'Ask an office admin to connect the account again.',
+        'Ask someone whose role manages offices to connect the account again.',
       );
       expect(screen.queryByRole('button', { name: 'Connect again' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('for a role that manages offices but not rooms', () => {
+    it('connects the account, but leaves linking rooms to roles that manage them', async () => {
+      const admin = adminService();
+      await open(connected, ROOMS, admin, { canLink: false });
+
+      expect(screen.getByRole('button', { name: /disconnect/i })).toBeInTheDocument();
+      expect(
+        screen.getByText('Someone whose role manages rooms links them to their calendars.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByLabelText('Huddle')).not.toBeInTheDocument();
+      expect(admin.listGoogleCalendars).not.toHaveBeenCalled();
     });
   });
 

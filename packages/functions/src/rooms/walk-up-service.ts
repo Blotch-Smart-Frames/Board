@@ -7,7 +7,6 @@ import {
 import {
   MAX_BOOKING_MINUTES,
   WALK_UP_MINUTES,
-  officeRoleOf,
   roomStateAt,
   zonedDayBounds,
   type WalkUpBooking,
@@ -25,6 +24,7 @@ import {
   type UserActor,
 } from "./booking-service";
 import { toPublicBooking } from "./projection";
+import { permissionsIn } from "../util/org-access";
 import {
   bookingsRef,
   officeRef,
@@ -89,8 +89,11 @@ export async function checkDoorLink(deps: WalkUpDeps, link: DoorLink): Promise<v
   await openDoor(deps, link);
 }
 
-const isMember = (office: OfficeDoc, caller: DoorCaller) =>
-  caller.user !== null && officeRoleOf(office, caller.user.uid) !== null;
+/** Whether the person at the door signed in with a role that books the office's rooms. */
+async function canBookAsMember(db: Firestore, office: OfficeDoc, caller: DoorCaller): Promise<boolean> {
+  if (caller.user === null) return false;
+  return (await permissionsIn(db, office.orgId, caller.user.uid)).has("rooms.book");
+}
 
 /** The room's confirmed bookings still to finish today (and at least the next hour). */
 async function remainingBookings(
@@ -126,7 +129,8 @@ export async function walkUpStatus(
     }),
   );
   const state = roomStateAt(bookings, now);
-  const canBook = room.walkUp.enabled && (room.walkUp.anonymous || isMember(office, caller));
+  const asMember = await canBookAsMember(deps.db, office, caller);
+  const canBook = room.walkUp.enabled && (room.walkUp.anonymous || asMember);
   const freeUntil = state.status === "free" ? (state.until ?? Infinity) : now;
   const opens = room.checkIn.opensMinutesBefore * MINUTE;
   // The same window walkUpCheckIn accepts, for meetings that need checking in.
@@ -156,7 +160,7 @@ export async function walkUpStatus(
           (minutes) => minutes <= room.walkUp.maxMinutes && now + minutes * MINUTE <= freeUntil,
         )
       : [],
-    signInToBook: room.walkUp.enabled && !room.walkUp.anonymous && !isMember(office, caller),
+    signInToBook: room.walkUp.enabled && !room.walkUp.anonymous && !asMember,
   };
 }
 
@@ -171,7 +175,7 @@ export async function walkUpBook(
   if (!room.walkUp.enabled) {
     throw new RoomsError("failed-precondition", "Booking at the door is turned off for this room.");
   }
-  if (!room.walkUp.anonymous && !isMember(office, caller)) {
+  if (!room.walkUp.anonymous && !(await canBookAsMember(db, office, caller))) {
     throw new RoomsError("permission-denied", "Sign in with your Board account to book this room.");
   }
   if (
