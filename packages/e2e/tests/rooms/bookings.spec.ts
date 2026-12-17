@@ -24,6 +24,7 @@ import {
   MINUTE,
   officeBookings,
   onlyBooking,
+  openRoom,
   quarterHourFromNow,
   todayLabel,
 } from "./rooms-helpers";
@@ -121,7 +122,7 @@ test.describe("Bookings", () => {
     const timeZone = midMorningTimeZone();
     const office = await seedOffice(request, testUser.uid, { timeZone });
     const { roomId } = office.rooms[0]!;
-    await page.goto(`/rooms/${office.officeId}/${roomId}`);
+    await openRoom(page, office.officeId, roomId);
 
     // Today's column, clicked inside the quarter hour two hours from now.
     const start = quarterHourFromNow(120);

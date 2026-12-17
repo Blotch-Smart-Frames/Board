@@ -21,6 +21,7 @@ import {
   minutesIntoToday,
   MINUTE,
   officeBookings,
+  openRoom,
   quarterHourFromNow,
   todayLabel,
 } from "./rooms-helpers";
@@ -96,7 +97,7 @@ test.describe("Room calendar", () => {
       start: meeting,
       end: meeting + 60 * MINUTE,
     });
-    await page.goto(`/rooms/${office.officeId}/${room.roomId}`);
+    await openRoom(page, office.officeId, room.roomId);
     await expect(calendarBlock(page, "Planning")).toBeVisible();
     const { column, at } = today(page, timeZone);
     const ghost = column.locator("[data-slot-ghost]");
@@ -133,7 +134,7 @@ test.describe("Room calendar", () => {
   }) => {
     const timeZone = midMorningTimeZone();
     const office = await seedOffice(request, testUser.uid, { timeZone });
-    await page.goto(`/rooms/${office.officeId}/${office.rooms[0]!.roomId}`);
+    await openRoom(page, office.officeId, office.rooms[0]!.roomId);
     const { column, at } = today(page, timeZone);
     const ghost = column.locator("[data-slot-ghost]");
     const free = quarterHourFromNow(60);
@@ -177,7 +178,7 @@ test.describe("Room calendar", () => {
       start: meeting,
       end: meeting + 30 * MINUTE,
     });
-    await page.goto(`/rooms/${office.officeId}/${room.roomId}`);
+    await openRoom(page, office.officeId, room.roomId);
     await expect(calendarBlock(page, "Standup")).toBeVisible();
     const { column, at, onPage } = today(page, timeZone);
 
@@ -213,7 +214,7 @@ test.describe("Room calendar", () => {
   }) => {
     const timeZone = midMorningTimeZone();
     const office = await seedOffice(request, testUser.uid, { timeZone });
-    await page.goto(`/rooms/${office.officeId}/${office.rooms[0]!.roomId}`);
+    await openRoom(page, office.officeId, office.rooms[0]!.roomId);
     const { column, at } = today(page, timeZone);
     const region = page.getByRole("region", { name: /^Bookings from/ });
     const scrollTop = () => region.evaluate((element) => element.scrollTop);
@@ -272,7 +273,7 @@ test.describe("Room calendar", () => {
       start,
       end: start + 60 * MINUTE,
     });
-    await page.goto(`/rooms/${office.officeId}/${room.roomId}`);
+    await openRoom(page, office.officeId, room.roomId);
     const block = calendarBlock(page, "Team sync");
     const endEdge = block.locator('[data-edge="end"]');
     const grip = endEdge.locator("span");
@@ -351,7 +352,7 @@ test.describe("Room calendar", () => {
     });
 
     const teammatePage = await pageAs(teammate);
-    await teammatePage.goto(`/rooms/${office.officeId}/${room.roomId}`);
+    await openRoom(teammatePage, office.officeId, room.roomId);
     const { column } = today(teammatePage, timeZone);
     const block = calendarBlock(teammatePage, "Board meeting");
     await block.hover();
