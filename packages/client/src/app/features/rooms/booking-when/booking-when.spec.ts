@@ -112,6 +112,39 @@ describe('BookingWhen', () => {
     expect(startTime()).toHaveValue('10:30 AM');
   });
 
+  it('highlights the time that a time typed in full will be, and Enter takes it as Tab does', async () => {
+    const user = userEvent.setup();
+    // Tomorrow, so midnight hasn't gone by.
+    const times = await setUp({ start: at(34, 30), end: at(35) });
+
+    await user.clear(startTime());
+    // "12" is noon, not the 12:00 AM that comes first in the list.
+    await user.type(startTime(), '12');
+    expect(active()).toHaveTextContent('12:00 PM');
+    await user.keyboard('{Enter}');
+
+    expect(times.start()).toBe(at(36));
+    expect(times.end()).toBe(at(36, 30));
+  });
+
+  it('keeps the times it has when they are typed again, on the night the clocks go back', async () => {
+    const user = userEvent.setup();
+    // 1:00 to 1:30 AM British Summer Time, before the clocks go back and 1:00 to 2:00 AM comes round again.
+    const start = Date.UTC(2026, 9, 25, 0, 0);
+    const end = Date.UTC(2026, 9, 25, 0, 30);
+    const times = await setUp({ start, end, now: Date.UTC(2026, 9, 24, 12) });
+    expect(endTime()).toHaveValue('1:30 AM');
+
+    await user.clear(endTime());
+    await user.type(endTime(), '1:30');
+    await user.tab();
+    await user.clear(startTime());
+    await user.type(startTime(), '1:00{Enter}');
+
+    expect(times.start()).toBe(start);
+    expect(times.end()).toBe(end);
+  });
+
   it("takes Enter in a time box with its list closed as the box's, not the form's", async () => {
     const times = await setUp();
 

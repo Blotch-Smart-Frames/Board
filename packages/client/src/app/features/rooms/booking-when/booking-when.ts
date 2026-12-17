@@ -303,14 +303,25 @@ export class BookingWhen {
     this.active.set(-1);
   }
 
-  /** Typing opens the list, on the first time that reads like what's typed so far. */
+  /**
+   * Typing opens the list. A time typed in full is on the time it will be, as
+   * Enter or Tab takes it ("12" is noon); one still being typed is on the
+   * first time that reads like it so far.
+   */
   protected type(edge: Edge, text: string): void {
     this.typed.set({ edge, text });
     this.open.set(`${edge}-time`);
+    const options = this.options();
+    const minutes = parseClock(text);
+    if (minutes !== null) {
+      const instant = this.typedInstant(edge, minutes);
+      this.active.set(options.findIndex((option) => option.instant === instant));
+      return;
+    }
     const typed = text.trim().toLowerCase().replace(/\s+/g, '');
     this.active.set(
       typed
-        ? this.options().findIndex((option) =>
+        ? options.findIndex((option) =>
             option.label.toLowerCase().replace(/\s+/g, '').startsWith(typed),
           )
         : -1,
@@ -354,26 +365,35 @@ export class BookingWhen {
     }
   }
 
-  /**
-   * Takes a time typed by hand, if it is one and not a start gone by. An
-   * end before the start is the next day's, as long as the meeting would
-   * still fit.
-   */
+  /** Takes a time typed by hand, if it is one and not a start gone by. */
   protected commitTyped(edge: Edge): void {
     const typed = this.typed();
     if (typed?.edge !== edge) return;
     this.typed.set(null);
     const minutes = parseClock(typed.text);
     if (minutes === null) return;
-    const zone = this.timeZone();
-    const day = dayKeyAt(zone, this.start());
-    let instant = instantAt(day, minutes, zone);
-    if (edge === 'end' && instant <= this.start()) {
-      const next = instantAt(addDays(day, 1), minutes, zone);
-      if (next - this.start() <= MAX_BOOKING_MINUTES * MINUTE) instant = next;
-    }
+    const instant = this.typedInstant(edge, minutes);
     if (this.isGone(edge, instant)) return;
     this.set(edge, instant);
+  }
+
+  /**
+   * When a time typed by hand is: on the start's day, and for an end before
+   * the start, the next day's, as long as the meeting would still fit. The
+   * time a row shows already stays as it is: on the night the clocks go
+   * back, the hour they repeat reads the same twice.
+   */
+  private typedInstant(edge: Edge, minutes: number): number {
+    const zone = this.timeZone();
+    const current = this.value(edge);
+    if (minutes === minutesIntoDay(dayKeyAt(zone, current), current, zone)) return current;
+    const day = dayKeyAt(zone, this.start());
+    const instant = instantAt(day, minutes, zone);
+    if (edge === 'end' && instant <= this.start()) {
+      const next = instantAt(addDays(day, 1), minutes, zone);
+      if (next - this.start() <= MAX_BOOKING_MINUTES * MINUTE) return next;
+    }
+    return instant;
   }
 
   /** Anything open closes once focus leaves the rows. */
