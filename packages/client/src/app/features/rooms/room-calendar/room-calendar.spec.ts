@@ -54,6 +54,8 @@ function booking(
 const mine = booking('mine', at(14, 9), at(14, 10));
 const theirs = booking('theirs', at(14, 11), at(14, 12), { organizer: 'bob' });
 const started = booking('now', at(13, 9, 30), at(13, 10, 30));
+/** Drawn at the least height a booking takes, which reaches past its quarter hour, to 4:23 PM. */
+const short = booking('short', at(15, 16), at(15, 16, 15));
 
 function makeStore() {
   return {
@@ -332,7 +334,7 @@ describe('RoomCalendar', () => {
   });
 
   it('shows what a click books under the mouse, where there is something to book', async () => {
-    await setUp();
+    await setUp([mine, theirs, started, short]);
     const thursday = day('Thursday, October 15');
 
     fireEvent.pointerMove(thursday, pointer(3, 14, 7));
@@ -347,10 +349,12 @@ describe('RoomCalendar', () => {
     expect(slotGhost()).toHaveStyle({ top: '516px', height: '12px' });
     expect(thursday).not.toHaveClass('cursor-pointer');
 
-    // Nothing in the past, on a booking, over the hours down the side, or for a touch.
+    // Nothing in the past, on a booking, over the hours down the side, or for a touch. Nor over
+    // the bottom of a short booking, drawn over free time, where a click opens the booking.
     const nowhere = [
       [day('Monday, October 12'), pointer(0, 14)],
       [block('mine'), pointer(2, 9, 30)],
+      [block('short'), pointer(3, 16, 20)],
       [grid().firstElementChild!, pointer(0, 14)],
       [thursday, pointer(3, 14, 0, { pointerType: 'touch' })],
     ] as const;
@@ -427,9 +431,12 @@ describe('RoomCalendar', () => {
   });
 
   it('keeps a hover and a drag on the grid as the calendar scrolls under the pointer', async () => {
-    const { slotPicked } = await setUp([]);
+    const { slotPicked } = await setUp([short]);
     const region = screen.getByRole('region');
     const thursday = day('Thursday, October 15');
+    // What's under the pointer, as jsdom can't tell.
+    const under = vi.fn<Document['elementFromPoint']>(() => thursday);
+    document.elementFromPoint = under;
     const scrollBy = (top: number) => {
       rect.mockReturnValue({ left: 56, top, width: 700, height: 1152 } as DOMRect);
       fireEvent.scroll(region);
@@ -443,6 +450,14 @@ describe('RoomCalendar', () => {
     fireEvent.pointerMove(thursday, pointer(3, 14, 7));
     scrollBy(-48);
     expect(slotGhost()).toHaveTextContent('3:00 PM');
+    expect(under).toHaveBeenLastCalledWith(x(3), y(14, 7));
+    // Until a booking scrolls in under it, or it's off the page and over nothing.
+    for (const target of [block('short'), null]) {
+      fireEvent.pointerMove(thursday, pointer(3, 14, 7));
+      under.mockReturnValueOnce(target);
+      scrollBy(-48);
+      expect(slotGhost()).toBeNull();
+    }
 
     scrollBy(0);
     drag(thursday, [3, 13], [3, 14, 20]);

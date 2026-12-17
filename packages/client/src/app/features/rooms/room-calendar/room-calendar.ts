@@ -1,5 +1,6 @@
 import {
   Component,
+  DOCUMENT,
   DestroyRef,
   ElementRef,
   LOCALE_ID,
@@ -334,6 +335,7 @@ const TONES = {
 export class RoomCalendar {
   private readonly store = inject(OfficeStore);
   private readonly locale = inject(LOCALE_ID);
+  private readonly document = inject(DOCUMENT);
 
   /** The days on show, as `YYYY-MM-DD`: a week, or one day on a phone. */
   readonly days = input.required<readonly string[]>();
@@ -575,10 +577,9 @@ export class RoomCalendar {
       this.followEdges(event.clientY);
       return;
     }
-    // A touch has no hover, and the hours down the side aren't a day.
-    const overDay =
-      event.pointerType !== 'touch' && (event.target as Element).closest('[role="group"]');
-    this.hover.set(overDay ? this.locate(event) : null);
+    // A touch has no hover.
+    const hovering = event.pointerType !== 'touch' && this.overSlot(event.target);
+    this.hover.set(hovering ? this.locate(event) : null);
   }
 
   protected onPointerLeave(): void {
@@ -587,9 +588,13 @@ export class RoomCalendar {
 
   /** The calendar moved under a pointer that didn't: a drag or a hover follows the grid. */
   protected onScroll(): void {
-    if (!this.pointer) return;
-    this.drag.move(this.pointer, this.locate(this.pointer));
-    if (this.hover()) this.hover.set(this.locate(this.pointer));
+    const pointer = this.pointer;
+    if (!pointer) return;
+    this.drag.move(pointer, this.locate(pointer));
+    if (!this.hover()) return;
+    // A booking may have scrolled in under it.
+    const under = this.document.elementFromPoint(pointer.clientX, pointer.clientY);
+    this.hover.set(this.overSlot(under) ? this.locate(pointer) : null);
   }
 
   protected onPointerUp(event: PointerEvent): void {
@@ -623,6 +628,18 @@ export class RoomCalendar {
     if (this.drag.moved()) this.dragged = true;
     this.stopAutoScroll();
     this.drag.cancel();
+  }
+
+  /**
+   * Whether a pointer over `target` is where a click picks a slot: over a day,
+   * not the hours down the side, and not over a booking, which a click opens.
+   * A short booking is drawn taller than its time, so the time under the
+   * bottom of it can be free.
+   */
+  private overSlot(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element && !!target.closest('[role="group"]') && !target.closest('button')
+    );
   }
 
   /** A press begins a drag: the hover gives way to it. */
