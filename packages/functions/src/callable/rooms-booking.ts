@@ -5,7 +5,13 @@ import {
   type CallableRequest,
 } from "firebase-functions/v2/https";
 import { z } from "zod";
-import { MAX_ACTION_ITEMS, MAX_AGENDA_TASKS, type RoomsBookingResult } from "@blotch/model";
+import {
+  MAX_ACTION_ITEMS,
+  MAX_AGENDA_TASKS,
+  MAX_BOOKING_ATTENDEES,
+  MAX_BOOKING_DESCRIPTION_LENGTH,
+  type RoomsBookingResult,
+} from "@blotch/model";
 import { getDb } from "../firebase";
 import { RoomsError } from "../rooms/errors";
 import {
@@ -29,6 +35,11 @@ const agenda = z.object({
   taskIds: z.array(id).max(MAX_AGENDA_TASKS * 5),
   showOnDisplay: z.boolean(),
 });
+// The service gives friendlier messages past the real limits.
+const description = z.string().max(MAX_BOOKING_DESCRIPTION_LENGTH * 2);
+const attendees = z
+  .array(z.union([z.object({ uid: id }), z.object({ email: z.string().min(1).max(500) })]))
+  .max(MAX_BOOKING_ATTENDEES * 2);
 
 const requestSchema = z.discriminatedUnion("action", [
   z.object({
@@ -38,6 +49,8 @@ const requestSchema = z.discriminatedUnion("action", [
     title: z.string().max(500),
     start: time,
     end: time,
+    description: description.optional(),
+    attendees: attendees.optional(),
   }),
   z.object({ action: z.literal("cancel"), officeId: id, bookingId: id }),
   z.object({ action: z.literal("extend"), officeId: id, bookingId: id, end: time }),
@@ -48,6 +61,8 @@ const requestSchema = z.discriminatedUnion("action", [
     start: time,
     end: time,
     title: z.string().max(500).optional(),
+    description: description.optional(),
+    attendees: attendees.optional(),
   }),
   z.object({ action: z.literal("end"), officeId: id, bookingId: id }),
   z.object({ action: z.literal("checkIn"), officeId: id, bookingId: id }),

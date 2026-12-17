@@ -61,6 +61,31 @@ describe("mirrorBooking", () => {
     expect(db.read("offices/o1/bookings/b1")?.["google"]).toEqual(link);
   });
 
+  it("puts a booking's description on its event, above who booked it", async () => {
+    const booking = bookingDoc({ description: "## Agenda\n- Roadmap" });
+    db.seed("offices/o1/bookings/b1", booking);
+    await mirror(undefined, booking);
+    expect(google.event(CALENDAR_ID, EVENT_ID)?.description).toBe(
+      "## Agenda\n- Roadmap\n\nBooked by Ada in Board.",
+    );
+  });
+
+  it("sends a new description, but leaves one written in Google when only the time moves", async () => {
+    const before = linked();
+    google.addEvent(CALENDAR_ID, { ...google.event(CALENDAR_ID, EVENT_ID)!, description: "Edited in Google" });
+    const moved = bookingDoc({ google: link, end: NOW + 3 * HOUR });
+    db.seed("offices/o1/bookings/b1", moved);
+    await expect(mirror(before, moved)).resolves.toBe("patched");
+    expect(google.event(CALENDAR_ID, EVENT_ID)?.description).toBe("Edited in Google");
+
+    const described = bookingDoc({ google: link, end: NOW + 3 * HOUR, description: "Bring the numbers" });
+    db.seed("offices/o1/bookings/b1", described);
+    await expect(mirror(moved, described)).resolves.toBe("patched");
+    expect(google.event(CALENDAR_ID, EVENT_ID)?.description).toBe(
+      "Bring the numbers\n\nBooked by Ada in Board.",
+    );
+  });
+
   it("names an untitled booking after Board", async () => {
     const booking = bookingDoc({ title: "" });
     db.seed("offices/o1/bookings/b1", booking);

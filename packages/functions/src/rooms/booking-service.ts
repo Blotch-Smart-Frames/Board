@@ -7,11 +7,16 @@ import {
 } from "firebase-admin/firestore";
 import {
   MAX_ACTION_ITEMS,
+  MAX_BOOKING_ATTENDEES,
+  MAX_BOOKING_DESCRIPTION_LENGTH,
   MAX_BOOKING_MINUTES,
   type ActionItemsInput,
   type AgendaInput,
+  type AttendeeInput,
+  type BookingAttendee,
   type MeetingActionItem,
   type OfficeRole,
+  type User,
 } from "@blotch/model";
 import { RoomsError } from "./errors";
 import { createActionItemTasks, removeActionItemTasks, resolveAgenda } from "./meeting-tasks";
@@ -20,6 +25,7 @@ import {
   requireMembership,
   roomRef,
   type BookingDoc,
+  type OfficeDoc,
   type RoomDoc,
 } from "./room-data";
 
@@ -50,6 +56,9 @@ export type CreateBookingInput = {
   title: string;
   start: number;
   end: number;
+  /** Markdown. */
+  description?: string;
+  attendees?: AttendeeInput[];
   agenda?: AgendaInput | null;
 };
 
@@ -128,6 +137,103 @@ function cleanTitle(title: string): string {
   return trimmed;
 }
 
+function cleanDescription(description: string): string {
+  const trimmed = description.trim();
+  if (trimmed.length > MAX_BOOKING_DESCRIPTION_LENGTH) {
+    throw new RoomsError(
+      "invalid-argument",
+      `Keep the description under ${MAX_BOOKING_DESCRIPTION_LENGTH.toLocaleString("en-US")} characters.`,
+    );
+  }
+  return trimmed;
+}
+
+/** Firestore's limit on the values of one `in` query. */
+const IN_QUERY_LIMIT = 30;
+/** Something, an @, something, a dot, something: enough to catch a typo, as Board's other email fields do. */
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_EMAIL_LENGTH = 254;
+
+type Picked = { kind: "member"; uid: string } | { kind: "email"; email: string };
+
+/**
+ * The people asked to a meeting, as the booking keeps them. Members of the
+ * office come with the name and address on their profile, whether they were
+ * picked by id or typed in by address; anyone else is a guest, known by the
+ * address alone. Each person once, in the order given. Only members can be
+ * picked by id, so ids can't be used to learn the names of people outside it.
+ */
+export async function resolveAttendees(
+  db: Firestore,
+  office: Pick<OfficeDoc, "memberIds">,
+  inputs: readonly AttendeeInput[],
+): Promise<BookingAttendee[]> {
+  if (inputs.length > MAX_BOOKING_ATTENDEES) {
+    throw new RoomsError(
+      "invalid-argument",
+      `A meeting can have at most ${MAX_BOOKING_ATTENDEES} attendees.`,
+    );
+  }
+  const members = new Set(office.memberIds);
+  const picked = inputs.map((input): Picked =>
+    "uid" in input
+      ? { kind: "member", uid: input.uid }
+      : { kind: "email", email: input.email.trim().toLowerCase() },
+  );
+  for (const person of picked) {
+    if (person.kind === "member" && !members.has(person.uid)) {
+      throw new RoomsError(
+        "invalid-argument",
+        "Only people in the office can be picked by name. Add anyone else by email.",
+      );
+    }
+    if (person.kind === "email" && (person.email.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.test(person.email))) {
+      throw new RoomsError("invalid-argument", `"${person.email}" isn't an email address.`);
+    }
+  }
+
+  const users = db.collection("users");
+  const profiles = new Map<string, Partial<User>>();
+  const pickedIds = [...new Set(picked.flatMap((person) => (person.kind === "member" ? [person.uid] : [])))];
+  if (pickedIds.length > 0) {
+    for (const snapshot of await db.getAll(...pickedIds.map((uid) => users.doc(uid)))) {
+      profiles.set(snapshot.id, (snapshot.data() as Partial<User> | undefined) ?? {});
+    }
+  }
+  // Profiles keep addresses in lower case, so a typed address finds its member.
+  const memberByEmail = new Map<string, string>();
+  const emails = [...new Set(picked.flatMap((person) => (person.kind === "email" ? [person.email] : [])))];
+  for (let i = 0; i < emails.length; i += IN_QUERY_LIMIT) {
+    const found = await users.where("email", "in", emails.slice(i, i + IN_QUERY_LIMIT)).get();
+    for (const doc of found.docs) {
+      if (!members.has(doc.id)) continue;
+      const profile = doc.data() as Partial<User>;
+      profiles.set(doc.id, profile);
+      if (profile.email) memberByEmail.set(profile.email, doc.id);
+    }
+  }
+
+  const seen = new Set<string>();
+  const attendees: BookingAttendee[] = [];
+  for (const person of picked) {
+    const uid = person.kind === "member" ? person.uid : memberByEmail.get(person.email);
+    if (uid === undefined) {
+      const { email } = person as { email: string };
+      if (seen.has(`email:${email}`)) continue;
+      seen.add(`email:${email}`);
+      attendees.push({ uid: null, name: email, email });
+      continue;
+    }
+    if (seen.has(uid)) continue;
+    seen.add(uid);
+    const profile = profiles.get(uid) ?? {};
+    const email = profile.email || null;
+    if (email) seen.add(`email:${email}`);
+    attendees.push({ uid, name: profile.displayName || email || "Board user", email });
+  }
+  return attendees;
+}
+
 /** Books a room and resolves with the new booking's id. */
 export async function createBooking(
   deps: BookingDeps,
@@ -138,8 +244,10 @@ export async function createBooking(
   const now = deps.now();
   validateSpan(input.start, input.end, now);
   const title = cleanTitle(input.title);
-  await requireMembership(db, input.officeId, actor.uid);
+  const description = cleanDescription(input.description ?? "");
+  const { office } = await requireMembership(db, input.officeId, actor.uid);
   const agenda = input.agenda ? await resolveAgenda(db, actor.uid, input.agenda) : null;
+  const attendees = input.attendees ? await resolveAttendees(db, office, input.attendees) : [];
 
   const room = roomRef(db, input.officeId, input.roomId);
   const booking = bookingsRef(db, input.officeId).doc();
@@ -153,7 +261,9 @@ export async function createBooking(
     tx.create(booking, {
       roomId: input.roomId,
       title,
+      ...(description && { description }),
       organizer: { uid: actor.uid, name: actor.name, email: actor.email },
+      ...(attendees.length > 0 && { attendees }),
       start: Timestamp.fromMillis(input.start),
       end: Timestamp.fromMillis(input.end),
       status: "confirmed",
@@ -308,14 +418,28 @@ export function extendBooking(
   });
 }
 
-export type UpdateBookingInput = BookingRef & { start: number; end: number; title?: string };
+export type UpdateBookingInput = BookingRef & {
+  start: number;
+  end: number;
+  title?: string;
+  /** Markdown. */
+  description?: string;
+  attendees?: AttendeeInput[];
+};
 
 /**
- * Moves a booking, changes how long it is, or renames it. A meeting that's
- * on now keeps its start: only its end can move, as with extending it.
+ * Moves a booking, changes how long it is, or renames it, describes it again
+ * or changes who's asked; details left out stay as they were. A meeting
+ * that's on now keeps its start: only its end can move, as with extending it.
  */
-export function updateBooking(deps: BookingDeps, actor: UserActor, input: UpdateBookingInput) {
+export async function updateBooking(deps: BookingDeps, actor: UserActor, input: UpdateBookingInput) {
   const title = input.title === undefined ? undefined : cleanTitle(input.title);
+  const description = input.description === undefined ? undefined : cleanDescription(input.description);
+  let attendees: BookingAttendee[] | undefined;
+  if (input.attendees !== undefined) {
+    const { office } = await requireMembership(deps.db, input.officeId, actor.uid);
+    attendees = await resolveAttendees(deps.db, office, input.attendees);
+  }
   return changeBooking(deps, actor, input, async (change) => {
     requireOrganizerOrAdmin(actor, change);
     requireBoardBooking(change);
@@ -353,6 +477,8 @@ export function updateBooking(deps: BookingDeps, actor: UserActor, input: Update
       start: Timestamp.fromMillis(input.start),
       end: Timestamp.fromMillis(input.end),
       ...(title !== undefined && { title }),
+      ...(description !== undefined && { description }),
+      ...(attendees !== undefined && { attendees }),
       ...(booking.checkInDeadline && {
         checkInDeadline: Timestamp.fromMillis(
           movedDeadline(booking.checkInDeadline.toMillis(), { start, end }, input, room),

@@ -37,7 +37,7 @@ import type {
   RoomSettingsInput,
 } from '../../../shared/types/board';
 import { OfficeStore } from '../data/office.store';
-import { suggestedSlot } from '../data/room-time';
+import { draftSpan, suggestedSlot } from '../data/room-time';
 import { BookingDialog, type BookingRequest } from '../booking-dialog/booking-dialog';
 import { OfficeFacilitiesDialog } from '../office-facilities-dialog/office-facilities-dialog';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
@@ -317,6 +317,8 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
       #bookingDialog
       [roomName]="bookingRoom()?.name ?? 'room'"
       [timeZone]="store.timeZone()"
+      [now]="store.now()"
+      [people]="store.attendeeOptions()"
       [saveHandler]="bookRoom"
     />
     <app-office-members-dialog
@@ -430,13 +432,15 @@ export class OfficeView {
     this.bookingRoom.set(room);
     const today = this.store.today();
     const bookings = (this.store.todayBookings() ?? []).filter(({ roomId }) => roomId === room.id);
+    const zone = this.store.timeZone();
     this.bookingDialog().open(
-      suggestedSlot(today, today, this.store.now(), this.store.timeZone(), bookings),
+      draftSpan(suggestedSlot(today, today, this.store.now(), zone, bookings), zone),
     );
   }
 
-  protected readonly bookRoom = ({ title, start, end }: BookingRequest): Promise<string> =>
-    this.store.bookRoom(this.bookingRoom()!.id, title, start, end);
+  /** Only ever makes a booking: edits happen on the room's page. */
+  protected readonly bookRoom = (booking: BookingRequest): Promise<string> =>
+    this.store.bookRoom(this.bookingRoom()!.id, booking);
 
   protected openSettings(office: Office): void {
     this.officeDialog().open({ name: office.name, timeZone: office.timeZone });

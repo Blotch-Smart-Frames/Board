@@ -20,10 +20,16 @@ export const summaryFor = (booking: Pick<BookingDoc, "title">) => booking.title 
  */
 export const boardEventId = (bookingId: string) => hashSecret(`board:${bookingId}`);
 
+/** The event's description: the meeting's own, then who booked it. */
+export const descriptionFor = (booking: Pick<BookingDoc, "description" | "organizer">) =>
+  [booking.description?.trim(), `Booked by ${booking.organizer.name} in Board.`]
+    .filter(Boolean)
+    .join("\n\n");
+
 function eventFor(bookingId: string, booking: BookingDoc): EventInput {
   return {
     summary: summaryFor(booking),
-    description: `Booked by ${booking.organizer.name} in Board.`,
+    description: descriptionFor(booking),
     start: booking.start.toMillis(),
     end: booking.end.toMillis(),
     boardBookingId: bookingId,
@@ -46,6 +52,7 @@ export type MirrorOutcome = "inserted" | "patched" | "ended" | "deleted" | null;
 
 const sameDetails = (a: BookingDoc, b: BookingDoc) =>
   a.title === b.title &&
+  (a.description ?? "") === (b.description ?? "") &&
   a.start.toMillis() === b.start.toMillis() &&
   a.end.toMillis() === b.end.toMillis();
 
@@ -100,11 +107,13 @@ export async function mirrorBooking(
     const current = (await bookingsRef(deps.db, officeId).doc(bookingId).get()).data() as BookingDoc | undefined;
     if (current?.status !== "confirmed" || !current.google) return null;
     // The title only when this change renamed it, so moving a meeting doesn't overwrite one made
-    // private in Google (which the sync keeps out of Board).
-    const { summary, start, end } = eventFor(bookingId, current);
+    // private in Google (which the sync keeps out of Board). The description likewise.
+    const { summary, description, start, end } = eventFor(bookingId, current);
     const renamed = before.title !== after.title;
+    const redescribed = (before.description ?? "") !== (after.description ?? "");
     await (await client()).patchEvent(current.google.calendarId, current.google.eventId, {
       ...(renamed && { summary }),
+      ...(redescribed && { description }),
       start,
       end,
     });

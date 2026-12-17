@@ -16,8 +16,8 @@ import { getDialog } from "../fixtures/util";
 import {
   calendarBlock,
   clockTime,
+  enterTime,
   holdUntil,
-  inputTime,
   midMorningTimeZone,
   millis,
   minutesIntoToday,
@@ -52,9 +52,9 @@ test.describe("Bookings", () => {
     await expect(dialog.getByRole("heading", { name: "Book Focus Room" })).toBeVisible();
     await expect(dialog.getByText(`Times are in ${timeZone}.`)).toBeVisible();
     // The suggestion is the next free quarter hour, for half an hour.
-    const suggestedStart = await dialog.getByLabel("Start").inputValue();
-    const suggestedEnd = await dialog.getByLabel("End").inputValue();
-    expect(suggestedStart).toMatch(/^\d\d:\d\d$/);
+    const suggestedStart = await dialog.getByLabel("Start time", { exact: true }).inputValue();
+    const suggestedEnd = await dialog.getByLabel("End time", { exact: true }).inputValue();
+    expect(suggestedStart).toMatch(/^\d{1,2}:\d\d [AP]M$/);
 
     await dialog.getByLabel("What's it for?").fill("Design review");
     await dialog.getByRole("button", { name: "Book" }).click();
@@ -71,7 +71,7 @@ test.describe("Bookings", () => {
       organizer: { uid: testUser.uid, name: testUser.name, email: testUser.email },
       checkInDeadline: null,
     });
-    expect([inputTime(start, timeZone), inputTime(end, timeZone)]).toEqual([
+    expect([clockTime(start, timeZone), clockTime(end, timeZone)]).toEqual([
       suggestedStart,
       suggestedEnd,
     ]);
@@ -100,8 +100,8 @@ test.describe("Bookings", () => {
     await page.getByRole("button", { name: "Book", exact: true }).click();
     const dialog = getDialog(page);
     await dialog.getByLabel("What's it for?").fill("Sprint planning");
-    await dialog.getByLabel("Start").fill(inputTime(start, timeZone));
-    await dialog.getByLabel("End").fill(inputTime(end, timeZone));
+    await enterTime(dialog.getByLabel("Start time", { exact: true }), start, timeZone);
+    await enterTime(dialog.getByLabel("End time", { exact: true }), end, timeZone);
     await dialog.getByRole("button", { name: "Book" }).click();
     await expect(dialog).toBeHidden();
 
@@ -112,6 +112,64 @@ test.describe("Bookings", () => {
 
     const { data: booking } = await onlyBooking(request, office.officeId);
     expect([millis(booking.start), millis(booking.end)]).toEqual([start, end]);
+  });
+
+  test("lists who's coming and an agenda, for everyone who opens the booking", async ({
+    authenticatedPage: page,
+    pageAs,
+    request,
+    testUser,
+    teammate,
+  }) => {
+    const timeZone = midMorningTimeZone();
+    const office = await seedOffice(request, testUser.uid, { timeZone, members: [teammate.uid] });
+    const { roomId } = office.rooms[0]!;
+    await page.goto(`/rooms/${office.officeId}/${roomId}`);
+
+    await page.getByRole("button", { name: "Book", exact: true }).click();
+    const dialog = getDialog(page);
+    await dialog.getByLabel("What's it for?").fill("Quarterly review");
+    // Members by name; anyone else by address. The list opens outside the dialog.
+    const attendees = dialog.getByLabel("Attendees");
+    await attendees.fill("Tess");
+    await page.getByRole("option", { name: new RegExp(teammate.name) }).click();
+    await attendees.fill("Guest@Example.com");
+    await page.getByRole("option", { name: "Add guest@example.com" }).click();
+    await dialog.getByLabel("Description").fill("## Agenda\n\n- Numbers\n- **Hiring**");
+    await dialog.getByRole("button", { name: "Book" }).click();
+    await expect(dialog).toBeHidden();
+
+    const { data: booking } = await onlyBooking(request, office.officeId);
+    expect(booking).toMatchObject({
+      title: "Quarterly review",
+      description: "## Agenda\n\n- Numbers\n- **Hiring**",
+      attendees: [
+        { uid: teammate.uid, name: teammate.name, email: teammate.email },
+        { uid: null, name: "guest@example.com", email: "guest@example.com" },
+      ],
+    });
+
+    // A member who can't change it sees who's coming, and the agenda as Markdown.
+    const teammatePage = await pageAs(teammate);
+    await teammatePage.goto(`/rooms/${office.officeId}/${roomId}`);
+    await calendarBlock(teammatePage, "Quarterly review").click();
+    const details = getDialog(teammatePage);
+    await expect(
+      details.getByRole("region", { name: "Attendees" }).getByRole("listitem"),
+    ).toHaveText([teammate.name, "guest@example.com"]);
+    const agenda = details.getByRole("region", { name: "Description" });
+    await expect(agenda.getByRole("heading", { name: "Agenda" })).toBeVisible();
+    await expect(agenda.locator("strong")).toHaveText("Hiring");
+
+    // The organizer takes the guest off.
+    await calendarBlock(page, "Quarterly review").click();
+    await expect(dialog.getByRole("heading", { name: "Edit booking" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Remove guest@example.com" }).click();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(async () => (await onlyBooking(request, office.officeId)).data.attendees)
+      .toEqual([{ uid: teammate.uid, name: teammate.name, email: teammate.email }]);
   });
 
   test("books a slot clicked on the room's calendar", async ({
@@ -135,8 +193,12 @@ test.describe("Bookings", () => {
     // The click that picked the slot doesn't count as one outside the form, so the form stays open.
     const dialog = getDialog(page);
     await expect(dialog.getByRole("heading", { name: "Book Focus Room" })).toBeVisible();
-    await expect(dialog.getByLabel("Start")).toHaveValue(inputTime(start, timeZone));
-    await expect(dialog.getByLabel("End")).toHaveValue(inputTime(start + 30 * MINUTE, timeZone));
+    await expect(dialog.getByLabel("Start time", { exact: true })).toHaveValue(
+      clockTime(start, timeZone),
+    );
+    await expect(dialog.getByLabel("End time", { exact: true })).toHaveValue(
+      clockTime(start + 30 * MINUTE, timeZone),
+    );
     await dialog.getByLabel("What's it for?").fill("Design sync");
     await dialog.getByRole("button", { name: "Book" }).click();
     await expect(dialog).toBeHidden();
@@ -166,8 +228,12 @@ test.describe("Bookings", () => {
     await page.getByRole("button", { name: "Book", exact: true }).click();
     const dialog = getDialog(page);
     await dialog.getByLabel("What's it for?").fill("Overlapping chat");
-    await dialog.getByLabel("Start").fill(inputTime(taken + 30 * MINUTE, timeZone));
-    await dialog.getByLabel("End").fill(inputTime(taken + 90 * MINUTE, timeZone));
+    await enterTime(
+      dialog.getByLabel("Start time", { exact: true }),
+      taken + 30 * MINUTE,
+      timeZone,
+    );
+    await enterTime(dialog.getByLabel("End time", { exact: true }), taken + 90 * MINUTE, timeZone);
     await dialog.getByRole("button", { name: "Book" }).click();
 
     await expect(dialog.getByRole("alert")).toHaveText(
@@ -198,7 +264,7 @@ test.describe("Bookings", () => {
     await expect(dialog.getByRole("heading", { name: "Edit booking" })).toBeVisible();
     await expect(dialog.getByLabel("What's it for?")).toHaveValue("Retro");
     await dialog.getByLabel("What's it for?").fill("Retrospective");
-    await dialog.getByLabel("End").fill(inputTime(start + 90 * MINUTE, timeZone));
+    await enterTime(dialog.getByLabel("End time", { exact: true }), start + 90 * MINUTE, timeZone);
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
 

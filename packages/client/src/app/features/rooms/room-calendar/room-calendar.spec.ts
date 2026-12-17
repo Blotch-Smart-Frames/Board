@@ -5,7 +5,7 @@ import { toast } from '@spartan-ng/brain/sonner';
 import type { Booking, BookingStatus } from '../../../shared/types/board';
 import { OfficeStore } from '../data/office.store';
 import { timeFormatter } from '../data/room-time';
-import { RoomCalendar } from './room-calendar';
+import { HOLD_MS, RoomCalendar } from './room-calendar';
 
 vi.mock('@spartan-ng/brain/sonner', () => ({ toast: { error: vi.fn() } }));
 
@@ -197,12 +197,7 @@ describe('RoomCalendar', () => {
       within(day('Wednesday, October 14')).getByRole('button', { name: /^Meeting mine,/ }),
     ).toBeInTheDocument();
     expect(block('mine')).toHaveAccessibleName('Meeting mine, 9:00 AM – 10:00 AM, booked by Alice');
-    expect(block('mine')).toHaveClass(
-      'bg-primary',
-      'cursor-grab',
-      'pointer-fine:touch-none',
-      'flex-col',
-    );
+    expect(block('mine')).toHaveClass('bg-primary', 'cursor-grab', 'flex-col');
     expect(block('mine').style.top).toBe('433px');
     expect(block('mine').style.height).toBe('46px');
     expect(block('mine').querySelector('[data-edge="start"]')).toBeInTheDocument();
@@ -751,5 +746,144 @@ describe('RoomCalendar', () => {
     expect(ghost(container)).toBeNull();
     fireEvent.pointerUp(block('mine'), pointer(4, 11, 10));
     expect(store.updateBooking).not.toHaveBeenCalled();
+  });
+
+  describe('on a touch screen', () => {
+    const touch = (column: number, hour: number, minute = 0) =>
+      pointer(column, hour, minute, { pointerType: 'touch' });
+    /** Holds a finger still for as long as a drag needs, and lets the calendar show it. */
+    const holdStill = async (fixture: { whenStable(): Promise<unknown> }) => {
+      await new Promise((resolve) => setTimeout(resolve, HOLD_MS + 20));
+      await fixture.whenStable();
+    };
+    /** Whether a swipe across the calendar would scroll the page. */
+    const scrolls = () => fireEvent.touchMove(day('Thursday, October 15'));
+    let vibrate: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vibrate = vi.fn();
+      Object.defineProperty(navigator, 'vibrate', { value: vibrate, configurable: true });
+    });
+
+    afterEach(() => {
+      delete (navigator as { vibrate?: unknown }).vibrate;
+    });
+
+    it('books a slot tapped', async () => {
+      const { slotPicked, fixture } = await setUp([]);
+
+      fireEvent.pointerDown(day('Thursday, October 15'), touch(3, 14, 7));
+      // Nothing shows pressed: it may be a swipe.
+      expect(slotGhost()).toBeNull();
+      expect(scrolls()).toBe(true);
+      fireEvent.pointerUp(day('Thursday, October 15'), touch(3, 14, 7));
+      fireEvent.click(day('Thursday, October 15'), touch(3, 14, 7));
+
+      expect(slotPicked).toHaveBeenCalledExactlyOnceWith({
+        start: at(15, 14),
+        end: at(15, 14, 30),
+      });
+      await holdStill(fixture);
+      expect(vibrate).not.toHaveBeenCalled();
+    });
+
+    it('lets a finger that moves before it is held scroll the page', async () => {
+      const { slotPicked, fixture } = await setUp([]);
+
+      fireEvent.pointerDown(day('Thursday, October 15'), touch(3, 14));
+      // 20 minutes is 16px: further than a held finger drifts.
+      fireEvent.pointerMove(day('Thursday, October 15'), touch(3, 14, 20));
+      await holdStill(fixture);
+
+      expect(vibrate).not.toHaveBeenCalled();
+      expect(slotGhost()).toBeNull();
+      expect(scrolls()).toBe(true);
+      fireEvent.pointerUp(day('Thursday, October 15'), touch(3, 15));
+      fireEvent.click(day('Thursday, October 15'), touch(3, 15));
+      expect(slotPicked).not.toHaveBeenCalled();
+    });
+
+    it('drags out a slot once a finger is held, holding the page still', async () => {
+      const { slotPicked, fixture } = await setUp([]);
+
+      fireEvent.pointerDown(day('Thursday, October 15'), touch(3, 14));
+      // A drift under 10px doesn't let go.
+      fireEvent.pointerMove(day('Thursday, October 15'), touch(3, 14, 10));
+      await holdStill(fixture);
+
+      expect(vibrate).toHaveBeenCalledWith(10);
+      expect(slotGhost()).toBeInTheDocument();
+      expect(scrolls()).toBe(false);
+      fireEvent.pointerMove(day('Thursday, October 15'), touch(3, 15, 30));
+      expect(within(day('Thursday, October 15')).getByText('1 hr 30 min')).toBeInTheDocument();
+      fireEvent.pointerUp(day('Thursday, October 15'), touch(3, 15, 30));
+
+      // The phone sends no click after a long press: the slot is booked anyway.
+      await waitFor(() =>
+        expect(slotPicked).toHaveBeenCalledExactlyOnceWith({
+          start: at(15, 14),
+          end: at(15, 15, 30),
+        }),
+      );
+      expect(scrolls()).toBe(true);
+    });
+
+    it('books a slot held once, when the phone does send its click', async () => {
+      const { slotPicked, fixture } = await setUp([]);
+
+      fireEvent.pointerDown(day('Thursday, October 15'), touch(3, 14));
+      await holdStill(fixture);
+      fireEvent.pointerUp(day('Thursday, October 15'), touch(3, 14));
+      fireEvent.click(day('Thursday, October 15'), touch(3, 14));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(slotPicked).toHaveBeenCalledExactlyOnceWith({
+        start: at(15, 14),
+        end: at(15, 14, 30),
+      });
+    });
+
+    it('opens a booking tapped, and lifts one held to move it', async () => {
+      const { store, bookingOpened, fixture } = await setUp();
+
+      fireEvent.pointerDown(block('mine'), touch(2, 9, 10));
+      fireEvent.pointerUp(block('mine'), touch(2, 9, 10));
+      fireEvent.click(block('mine'));
+      expect(bookingOpened).toHaveBeenCalledExactlyOnceWith(mine);
+
+      fireEvent.pointerDown(block('mine'), touch(2, 9, 10));
+      expect(block('mine')).not.toHaveClass('motion-safe:scale-[1.02]');
+      await holdStill(fixture);
+      expect(block('mine')).toHaveClass('motion-safe:scale-[1.02]');
+      expect(scrolls()).toBe(false);
+
+      fireEvent.pointerMove(block('mine'), touch(4, 11, 10));
+      expect(ghost(document.body)).toHaveTextContent('11:00 AM – 12:00 PM');
+      fireEvent.pointerUp(block('mine'), touch(4, 11, 10));
+      expect(store.updateBooking).toHaveBeenCalledWith('mine', {
+        start: at(16, 11),
+        end: at(16, 12),
+      });
+      expect(bookingOpened).toHaveBeenCalledOnce();
+    });
+
+    it("picks up a slot held on a phone that can't buzz", async () => {
+      delete (navigator as { vibrate?: unknown }).vibrate;
+      const { fixture } = await setUp([]);
+
+      fireEvent.pointerDown(day('Thursday, October 15'), touch(3, 14));
+      await holdStill(fixture);
+
+      expect(slotGhost()).toBeInTheDocument();
+    });
+
+    it("keeps the phone's long-press menu away only while something is held", async () => {
+      const { fixture } = await setUp([]);
+
+      expect(fireEvent.contextMenu(day('Thursday, October 15'))).toBe(true);
+      fireEvent.pointerDown(day('Thursday, October 15'), touch(3, 14));
+      await holdStill(fixture);
+      expect(fireEvent.contextMenu(day('Thursday, October 15'))).toBe(false);
+    });
   });
 });

@@ -40,6 +40,7 @@ import {
   dayKeysFrom,
   formatDay,
   formatDayRange,
+  draftSpan,
   slotDraft,
   suggestedSlot,
   weekStartKey,
@@ -330,6 +331,8 @@ function noteFor(booking: Booking): string | null {
       #bookingDialog
       [roomName]="room()?.name ?? 'room'"
       [timeZone]="store.timeZone()"
+      [now]="store.now()"
+      [people]="store.attendeeOptions()"
       [saveHandler]="book"
       [cancelHandler]="cancelFromDialog"
     />
@@ -427,20 +430,24 @@ export class RoomSchedule {
   }
 
   protected openBooking(): void {
+    const zone = this.store.timeZone();
     this.bookingDialog().open(
-      suggestedSlot(
-        this.day(),
-        this.store.today(),
-        this.store.now(),
-        this.store.timeZone(),
-        this.bookings() ?? [],
+      draftSpan(
+        suggestedSlot(
+          this.day(),
+          this.store.today(),
+          this.store.now(),
+          zone,
+          this.bookings() ?? [],
+        ),
+        zone,
       ),
     );
   }
 
   /** Books a slot picked on the calendar. */
   protected openBookingAt({ start, end }: PickedSlot): void {
-    this.bookingDialog().open(slotDraft(start, end, this.store.timeZone()));
+    this.bookingDialog().open({ start, end });
   }
 
   /** Edits a booking the person can change; otherwise shows who has the room. */
@@ -459,6 +466,8 @@ export class RoomSchedule {
         title: booking.title,
         start,
         end,
+        description: booking.description,
+        attendees: booking.attendees,
         startLocked: !access.canMove,
         canCancel: access.canMove,
       });
@@ -469,11 +478,12 @@ export class RoomSchedule {
     this.detailsDialog().open({ booking, when: `${day}, ${time(start)} – ${time(end)}` });
   }
 
-  protected readonly book = async ({ bookingId, title, start, end }: BookingRequest) => {
+  protected readonly book = async ({ bookingId, ...booking }: BookingRequest) => {
     const shown = this.day();
+    const { start } = booking;
     await (bookingId
-      ? this.store.updateBooking(bookingId, { start, end, title })
-      : this.store.bookRoom(this.room()!.id, title, start, end));
+      ? this.store.updateBooking(bookingId, booking)
+      : this.store.bookRoom(this.room()!.id, booking));
     // Show the day it's booked for, unless someone picked another day while it was being saved.
     if (this.day() === shown) this.day.set(dayKeyAt(this.store.timeZone(), start));
   };

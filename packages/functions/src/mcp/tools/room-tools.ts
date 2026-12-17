@@ -8,6 +8,8 @@ import {
   officeRoleOf,
   parseDayKey,
   MAX_FACILITY_LABEL_LENGTH,
+  MAX_BOOKING_ATTENDEES,
+  MAX_BOOKING_DESCRIPTION_LENGTH,
   MAX_ROOM_CUSTOM_FACILITIES,
   namedFacilities,
   ROOM_AMENITIES,
@@ -135,7 +137,12 @@ function summarizeBooking(booking: BookingEntry, timeZone: string, rooms?: RoomE
     id: booking.id,
     ...(room && { room: room.room.name }),
     title: booking.title || "(no title)",
+    ...(booking.description && { description: booking.description }),
     organizer: booking.organizer.name,
+    ...(booking.attendees &&
+      booking.attendees.length > 0 && {
+        attendees: booking.attendees.map(({ name, email }) => ({ name, email })),
+      }),
     start: iso(start),
     end: iso(end),
     local: `${localTime(start, timeZone)} – ${localTime(end, timeZone).slice(11)}`,
@@ -405,13 +412,25 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Book a meeting room",
       description:
-        "Book a meeting room for the signed-in user. Fails if the room is taken for any of the time. Bookings are up to 12 hours, up to a year ahead. Optionally give the meeting an agenda of tasks from one board.",
+        "Book a meeting room for the signed-in user. Fails if the room is taken for any of the time. Bookings are up to 12 hours, up to a year ahead. Optionally describe the meeting, list who's coming, and give it an agenda of tasks from one board.",
       inputSchema: z.object({
         officeId: officeIdField.optional(),
         room: roomField,
         start: timeField,
         end: timeField,
         title: z.string().max(120).optional().describe("What the meeting is, shown to the office."),
+        description: z
+          .string()
+          .max(MAX_BOOKING_DESCRIPTION_LENGTH)
+          .optional()
+          .describe("What the meeting is about, in Markdown: notes, links, a written agenda. Shown to the office."),
+        attendees: z
+          .array(z.string().min(1).max(254))
+          .max(MAX_BOOKING_ATTENDEES)
+          .optional()
+          .describe(
+            "Email addresses of the people coming. Members of the office show by name; anyone else is listed as a guest. Nobody is sent an invitation.",
+          ),
         boardId: z
           .string()
           .min(1)
@@ -436,6 +455,8 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
           title: args.title ?? "",
           start,
           end,
+          ...(args.description !== undefined && { description: args.description }),
+          ...(args.attendees && { attendees: args.attendees.map((email) => ({ email })) }),
           agenda,
         });
         const booking = (await bookingsRef(db, officeId).doc(bookingId).get()).data() as BookingDoc;

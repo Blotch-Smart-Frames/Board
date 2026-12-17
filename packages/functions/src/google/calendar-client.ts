@@ -35,6 +35,7 @@ export type CalendarEvent = {
   id: string;
   status?: "confirmed" | "tentative" | "cancelled";
   summary?: string;
+  description?: string;
   visibility?: "default" | "public" | "private" | "confidential";
   transparency?: "opaque" | "transparent";
   start?: EventTime;

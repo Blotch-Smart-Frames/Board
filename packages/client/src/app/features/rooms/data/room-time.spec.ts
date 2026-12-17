@@ -5,6 +5,7 @@ import {
   dayKeysFrom,
   daysBetween,
   describeRoomState,
+  draftSpan,
   formatDay,
   formatDayRange,
   formatDuration,
@@ -138,6 +139,23 @@ describe('slotDraft', () => {
       start: '23:45',
       end: '00:00',
     });
+  });
+});
+
+describe('draftSpan', () => {
+  it("gives a draft's times as instants in the office's time zone", () => {
+    expect(
+      draftSpan({ date: '2026-10-13', start: '10:00', end: '11:30' }, 'Europe/London'),
+    ).toEqual({ start: NOW, end: NOW + 1.5 * HOUR });
+  });
+
+  it('ends a draft whose end is not after its start the next day', () => {
+    expect(
+      draftSpan({ date: '2026-10-13', start: '23:00', end: '01:00' }, 'Europe/London'),
+    ).toEqual({ start: NOW + 13 * HOUR, end: NOW + 15 * HOUR });
+    expect(
+      draftSpan({ date: '2026-10-13', start: '23:45', end: '00:00' }, 'Europe/London'),
+    ).toEqual({ start: NOW + 13.75 * HOUR, end: NOW + 14 * HOUR });
   });
 });
 

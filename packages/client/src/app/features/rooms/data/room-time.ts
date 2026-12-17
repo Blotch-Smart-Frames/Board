@@ -210,6 +210,26 @@ export function slotDraft(start: number, end: number, timeZone: string): Booking
   return { date: dayKeyAt(timeZone, start), start: clock(start), end: clock(end) };
 }
 
+/**
+ * A draft's times as instants. An end that isn't after the start is the next
+ * day's, as for a booking that runs past midnight.
+ */
+export function draftSpan(
+  draft: BookingSlotDraft,
+  timeZone: string,
+): { start: number; end: number } {
+  const minutes = (time: string) => {
+    const [hour, minute] = time.split(':').map(Number) as [number, number];
+    return hour * 60 + minute;
+  };
+  const start = instantAt(draft.date, minutes(draft.start), timeZone);
+  const end = instantAt(draft.date, minutes(draft.end), timeZone);
+  return {
+    start,
+    end: end > start ? end : instantAt(addDays(draft.date, 1), minutes(draft.end), timeZone),
+  };
+}
+
 /** Latest start the form suggests, so a 30-minute default still ends the same day. */
 const LAST_SUGGESTED_START = 23 * 60 + 15;
 const MORNING = 9 * 60;

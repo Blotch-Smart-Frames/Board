@@ -29,6 +29,7 @@ import {
   officeRoleOf,
   type ActionItemsInput,
   type AgendaInput,
+  type AttendeeInput,
   type Booking,
   type RoomSettingsInput,
   type Office,
@@ -47,9 +48,22 @@ import {
   type RoomStatus,
 } from './room-time';
 import { browserTimeZone } from './time-zones';
+import type { AttendeeChoice } from './attendees';
 
 /** How often room statuses are worked out again. */
 export const CLOCK_TICK_MS = 30_000;
+
+/** A new booking's details. Times are epoch milliseconds. */
+export type NewBooking = {
+  title: string;
+  start: number;
+  end: number;
+  description?: string;
+  attendees?: AttendeeInput[];
+};
+
+/** A change to a booking: new times, and any details given. */
+export type BookingChange = Omit<NewBooking, 'title'> & { title?: string };
 
 export type OfficeMember = {
   id: string;
@@ -212,6 +226,14 @@ export class OfficeStore {
       .sort((a, b) => ROLE_RANK[a.role] - ROLE_RANK[b.role] || a.name.localeCompare(b.name));
   });
 
+  /** The people someone can ask to a meeting: everyone in the office but themselves. */
+  readonly attendeeOptions = computed<AttendeeChoice[]>(() => {
+    const me = this.currentUserId();
+    return this.members()
+      .filter((member) => member.id !== me)
+      .map(({ id, name, email, photoURL }) => ({ uid: id, name, email: email || null, photoURL }));
+  });
+
   updateOffice(updates: UpdateOfficeInput): Promise<void> {
     return this.officeService.updateOffice(this.requireOfficeId(), updates);
   }
@@ -269,9 +291,9 @@ export class OfficeStore {
   }
 
   /** Books `roomId` and resolves with the booking's id. Times are epoch milliseconds. */
-  bookRoom(roomId: string, title: string, start: number, end: number): Promise<string> {
+  bookRoom(roomId: string, booking: NewBooking): Promise<string> {
     const officeId = this.requireOfficeId();
-    return this.bookingService.send({ action: 'create', officeId, roomId, title, start, end });
+    return this.bookingService.send({ action: 'create', officeId, roomId, ...booking });
   }
 
   cancelBooking(bookingId: string): Promise<string> {
@@ -291,11 +313,11 @@ export class OfficeStore {
     return this.bookingService.send({ action: 'extend', officeId, bookingId, end });
   }
 
-  /** Moves or resizes a booking, and renames it when given a title. Times are epoch milliseconds. */
-  updateBooking(
-    bookingId: string,
-    change: { start: number; end: number; title?: string },
-  ): Promise<string> {
+  /**
+   * Moves or resizes a booking, and changes its title, description or
+   * attendees when given them. Times are epoch milliseconds.
+   */
+  updateBooking(bookingId: string, change: BookingChange): Promise<string> {
     const officeId = this.requireOfficeId();
     return this.bookingService.send({ action: 'update', officeId, bookingId, ...change });
   }

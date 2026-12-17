@@ -351,12 +351,34 @@ export type BookingOrganizer = {
   email: string | null;
 };
 
+/**
+ * Someone asked to a meeting: a member of the office, by their profile, or a
+ * guest known only by email, whose `uid` is null and whose name is the address.
+ */
+export type BookingAttendee = {
+  uid: string | null;
+  name: string;
+  email: string | null;
+};
+
+/** Someone to ask to a meeting: a member of the office by id, or anyone by email. */
+export type AttendeeInput = { uid: string } | { email: string };
+
+/** The most people one meeting can list. */
+export const MAX_BOOKING_ATTENDEES = 50;
+/** The longest a meeting's description can be, in characters. */
+export const MAX_BOOKING_DESCRIPTION_LENGTH = 5000;
+
 export type Booking = {
   id: string;
   roomId: string;
   /** Empty when the organizer didn't give one. */
   title: string;
+  /** Markdown: what the meeting is about. Absent or empty when there's none. */
+  description?: string;
   organizer: BookingOrganizer;
+  /** Who's asked to the meeting, in the order they were added. */
+  attendees?: BookingAttendee[];
   start: FirestoreTimestamp;
   end: FirestoreTimestamp;
   status: BookingStatus;
@@ -446,10 +468,15 @@ export type RoomsBookingRequest =
       title: string;
       start: number;
       end: number;
+      description?: string;
+      attendees?: AttendeeInput[];
     }
   | { action: 'cancel'; officeId: string; bookingId: string }
   | { action: 'extend'; officeId: string; bookingId: string; end: number }
-  /** Moves or resizes a booking; renames it too when `title` is given. */
+  /**
+   * Moves or resizes a booking. A `title`, `description` or `attendees` given
+   * replaces what it had; one left out stays as it was.
+   */
   | {
       action: 'update';
       officeId: string;
@@ -457,6 +484,8 @@ export type RoomsBookingRequest =
       start: number;
       end: number;
       title?: string;
+      description?: string;
+      attendees?: AttendeeInput[];
     }
   | { action: 'end'; officeId: string; bookingId: string }
   | { action: 'checkIn'; officeId: string; bookingId: string }

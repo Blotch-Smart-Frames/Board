@@ -286,6 +286,8 @@ Books a room for the user. It fails if any of the time is taken. A booking lasts
 
 - `room`, `start`, `end`
 - `title` _optional_: what the meeting is, up to 120 characters. The office sees it.
+- `description` _optional_: what the meeting is about, in Markdown, up to 5,000 characters: notes, links, a written agenda. The office sees it.
+- `attendees` _optional_: email addresses of up to 50 people coming. Members of the office are listed by name, anyone else as a guest. Nobody is sent an invitation.
 - `boardId`, `taskIds` _optional_: an agenda of up to 10 tasks from one board, in the order to discuss them. Action items go to this board by default.
 - `showAgendaOnDisplay` _optional_: show the agenda's task titles on the room's door displays, if the room shows meeting titles. Default `false`.
 - `officeId` _optional_

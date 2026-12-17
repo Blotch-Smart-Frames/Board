@@ -315,4 +315,105 @@ describe('CalendarDrag', () => {
     expect(calendar.preview()).toBeNull();
     expect(calendar.end(pointer(point(0, 11)))).toBeNull();
   });
+
+  describe('held by a finger', () => {
+    const hold = (
+      calendar: CalendarDrag,
+      from: GridPoint,
+      target: Parameters<CalendarDrag['begin']>[3],
+    ) =>
+      calendar.begin('booking' in target ? 'move' : 'create', pointer(from), from, target, {
+        held: true,
+      });
+
+    it('waits to be held before it drags, showing nothing', () => {
+      const calendar = dragFrom();
+      hold(calendar, point(1, 9), { column: 1 });
+      // Under the slop, and well past the 4px a mouse drags after.
+      calendar.move(pointer(point(1, 9, 8)), point(1, 9, 8));
+
+      expect(calendar.active()).toBe(true);
+      expect(calendar.waiting()).toBe(true);
+      expect(calendar.moved()).toBe(false);
+      expect(calendar.dragging()).toBeNull();
+      expect(calendar.pressed()).toBeNull();
+      expect(calendar.preview()).toBeNull();
+    });
+
+    it('lets go of a finger that moves before it is held, so the page scrolls', () => {
+      const calendar = dragFrom();
+      hold(calendar, point(1, 9), { column: 1 });
+      calendar.move(pointer(point(1, 9, 11)), point(1, 9, 11));
+
+      expect(calendar.active()).toBe(false);
+      expect(calendar.end(pointer(point(1, 9, 11)))).toBeNull();
+    });
+
+    it('books a tap as it would a click, and leaves a tapped booking to open', () => {
+      const calendar = dragFrom();
+      hold(calendar, point(1, 9, 7), { column: 1 });
+      expect(calendar.end(pointer(point(1, 9, 7)))).toEqual({
+        kind: 'pick',
+        start: at(13, 9),
+        end: at(13, 9, 30),
+      });
+
+      hold(calendar, point(1, 9), { booking: booking(at(13, 9), at(13, 10)), column: 1 });
+      expect(calendar.end(pointer(point(1, 9)))).toBeNull();
+    });
+
+    it('drags from where the finger is once held', () => {
+      const calendar = dragFrom();
+      hold(calendar, point(1, 9), { column: 1 });
+      calendar.move(pointer(point(1, 9, 6)), point(1, 9, 6));
+
+      calendar.arm();
+      expect(calendar.waiting()).toBe(false);
+      expect(calendar.pressed()).toEqual({ start: at(13, 9), end: at(13, 9, 30) });
+      // Measured from where it was held, 3px is still a press.
+      calendar.move(pointer(point(1, 9, 9)), point(1, 9, 9));
+      expect(calendar.moved()).toBe(false);
+
+      calendar.move(pointer(point(1, 11)), point(1, 11));
+      expect(calendar.dragging()).toBe('create');
+      expect(calendar.preview()).toEqual({ booking: null, start: at(13, 9), end: at(13, 11) });
+      expect(calendar.end(pointer(point(1, 11)))).toEqual({
+        kind: 'pick',
+        start: at(13, 9),
+        end: at(13, 11),
+      });
+    });
+
+    it('lifts a held booking until it moves', () => {
+      const calendar = dragFrom();
+      const held = booking(at(13, 9), at(13, 10));
+      hold(calendar, point(1, 9), { booking: held, column: 1 });
+      expect(calendar.lifted()).toBeNull();
+
+      calendar.arm();
+      expect(calendar.lifted()).toBe(held);
+      calendar.move(pointer(point(1, 10)), point(1, 10));
+      expect(calendar.lifted()).toBeNull();
+      expect(calendar.dragging()).toBe('move');
+      expect(calendar.end(pointer(point(1, 10)))).toEqual({
+        kind: 'change',
+        booking: held,
+        start: at(13, 10),
+        end: at(13, 11),
+      });
+    });
+
+    it('arms only a finger waiting, and only once', () => {
+      const calendar = dragFrom();
+      calendar.arm();
+      expect(calendar.active()).toBe(false);
+
+      // A mouse's press is armed from the start: arming again doesn't move where it began.
+      calendar.begin('create', pointer(point(1, 9)), point(1, 9), { column: 1 });
+      calendar.move(pointer(point(1, 9, 2)), point(1, 9, 2));
+      calendar.arm();
+      calendar.move(pointer(point(1, 9, 5)), point(1, 9, 5));
+      expect(calendar.moved()).toBe(true);
+    });
+  });
 });
