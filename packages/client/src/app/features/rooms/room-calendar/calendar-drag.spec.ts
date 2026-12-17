@@ -384,6 +384,22 @@ describe('CalendarDrag', () => {
       });
     });
 
+    it('drags in the day the finger is on once held, when it drifted into the next one', () => {
+      const calendar = dragFrom();
+      hold(calendar, point(1, 9), { column: 1 });
+      // 10px to the right: still held, but over Wednesday now.
+      calendar.move(pointer(point(2, 9)), point(2, 9));
+
+      calendar.arm();
+      expect(calendar.pressed()).toEqual({ start: at(14, 9), end: at(14, 9, 30) });
+      calendar.move(pointer(point(2, 10)), point(2, 10));
+      expect(calendar.end(pointer(point(2, 10)))).toEqual({
+        kind: 'pick',
+        start: at(14, 9),
+        end: at(14, 10),
+      });
+    });
+
     it('lifts a held booking until it moves', () => {
       const calendar = dragFrom();
       const held = booking(at(13, 9), at(13, 10));

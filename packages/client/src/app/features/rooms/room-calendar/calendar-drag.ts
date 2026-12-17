@@ -150,11 +150,16 @@ export class CalendarDrag {
     });
   }
 
-  /** The finger has been held long enough: the press can drag now, from where it is. */
+  /**
+   * The finger has been held long enough: the press can drag now, from where
+   * it is. A new booking is made in the day it's on, which a finger can drift
+   * into while it's held; a booking's own day stays where it is.
+   */
   arm(): void {
     const state = this.state();
     if (!state || state.armed) return;
-    this.state.set({ ...state, armed: true, down: state.at });
+    const column = state.kind === 'create' ? state.at.point.column : state.column;
+    this.state.set({ ...state, armed: true, down: state.at, column });
   }
 
   move(event: PointerAt, point: GridPoint): void {
