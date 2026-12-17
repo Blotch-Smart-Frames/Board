@@ -24,6 +24,7 @@ import {
   roleName,
   rolePermissions,
   type Organization,
+  type OrganizationInvite,
   type OrganizationMember,
   type OrganizationRole,
   type OrgPermission,
@@ -215,6 +216,23 @@ export class OrganizationStore {
       })
       .sort((a, b) => roleRank(a.role) - roleRank(b.role) || a.name.localeCompare(b.name));
   });
+
+  private readonly invitesQuery = computed<Query | null>(() => {
+    const orgId = this.currentOrgId();
+    return orgId ? query(collection(this.db, 'organizations', orgId, 'invites')) : null;
+  });
+
+  private readonly inviteDocs = collectionSignal<OrganizationInvite>(() => this.invitesQuery());
+
+  /**
+   * Addresses invited to the current organization that haven't signed in yet,
+   * by address; undefined while they load.
+   */
+  readonly invites = computed<OrganizationInvite[] | undefined>(() =>
+    this.inviteDocs()
+      ?.slice()
+      .sort((a, b) => a.email.localeCompare(b.email)),
+  );
 
   /** The ids of everyone in the current organization. */
   readonly memberIds = computed<ReadonlySet<string>>(

@@ -7,6 +7,11 @@ import { BoardWorkspace } from './layout/board-workspace/board-workspace';
 export const loadRoomsPage = () =>
   import('./features/rooms/rooms-page/rooms-page').then((m) => m.RoomsPage);
 
+export const loadOrganizationSettingsPage = () =>
+  import('./features/organizations/organization-settings/organization-settings-page').then(
+    (m) => m.OrganizationSettingsPage,
+  );
+
 export const loadWalkUpPage = () =>
   import('./features/rooms/walk-up-page/walk-up-page').then((m) => m.WalkUpPage);
 
@@ -41,6 +46,8 @@ export const routes: Routes = [
   { matcher: boardPaths, component: BoardWorkspace },
   // Meeting rooms. `officeId` and `roomId` bind to OfficeStore via ActivatedRoute (see office.store.ts).
   { matcher: roomsPaths, loadComponent: loadRoomsPage },
+  // The current organization's settings, people and roles.
+  { path: 'organization', loadComponent: loadOrganizationSettingsPage },
   // The page behind a room's QR code. Public: see core/config/public-paths.ts.
   { path: 'r/:officeId/:roomId', loadComponent: loadWalkUpPage },
   // OAuth consent screen for AI apps connecting through the MCP server.

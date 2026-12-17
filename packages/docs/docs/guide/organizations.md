@@ -24,3 +24,59 @@ Board remembers the organization you last chose on each device, and opens in it 
 1. Choose your picture at the top right, then **New organization**.
 2. Name it, and pick its color. The color is its mark's, in the menu and as you switch to it.
 3. Choose **Create**. You own it, and Board switches you to it.
+
+## Organization settings
+
+Choose your picture at the top right, then **Organization settings**. Everyone in an organization can see its settings, its people and its roles. What you can change depends on your role.
+
+### Name and color
+
+On **General**, people whose role lets them edit the organization change its name and color, then choose **Save**.
+
+### Add people
+
+On **Members**, under **Add people**:
+
+1. Type their email address, and pick their role.
+2. Choose **Add**.
+
+Someone who has signed in to Board before joins straight away. Anyone else is invited: they join, in that role, the first time they sign in with that address. Invitations wait under **Invited** until then, and can be canceled there.
+
+### Change a role, or remove someone
+
+Next to each person on **Members** is their role. If yours lets you change roles or remove people, pick a new role from the list, or choose the remove button beside it.
+
+You can only give, change or take away a role whose permissions you have yourself. An admin can't touch the owner, and someone whose role can't manage rooms can't make anyone a room manager.
+
+## Roles and permissions
+
+Every organization has four built-in roles:
+
+| Role             | Can                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------- |
+| **Owner**        | Everything an admin can, and hand the organization over or delete it. There's one owner.       |
+| **Admin**        | Everything: change the organization, its members and roles, its boards, and its meeting rooms. |
+| **Room manager** | Set up rooms and their door displays, book rooms, create boards and add people from outside.   |
+| **Member**       | Book rooms, create boards, and share boards with, and ask to meetings, people from outside.    |
+
+**Roles** sets out every permission, and which roles hold it.
+
+### Custom roles
+
+People whose role lets them manage roles can make roles of the organization's own:
+
+1. On **Roles**, choose **New role**.
+2. Name it, and tick what it can do. You can only tick permissions you have.
+3. Choose **Create role**.
+
+The edit and delete buttons beside a custom role change or delete it. Hold delete for two seconds: anyone who held the role becomes a member. An organization has up to 20 custom roles.
+
+## Hand over, leave or delete
+
+On **General**:
+
+- **Hand over.** The owner picks someone, then holds **Hold to hand over**. They become the owner, and you become an admin.
+- **Leave.** Anyone but the owner holds **Hold to leave**. You lose the organization's boards and rooms until someone adds you again. The owner hands the organization over first.
+- **Delete.** The owner holds **Hold to delete**. Its boards, offices, rooms and bookings go too, for everyone in it, and it can't be undone.
+
+You can't leave or delete your only organization.

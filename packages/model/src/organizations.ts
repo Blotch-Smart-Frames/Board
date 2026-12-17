@@ -148,7 +148,10 @@ export const BUILT_IN_ROLE_INFO: Record<BuiltInRoleId, BuiltInRole> = {
   },
 };
 
-/** Roles the organization made itself. Firestore rules hold them to this many. */
+/**
+ * The most custom roles an organization makes. The settings page offers no
+ * more; Firestore rules can't count them, so they don't hold anyone to it.
+ */
 export const MAX_CUSTOM_ROLES = 20;
 export const MAX_ROLE_NAME_LENGTH = 40;
 export const MAX_ORG_NAME_LENGTH = 80;

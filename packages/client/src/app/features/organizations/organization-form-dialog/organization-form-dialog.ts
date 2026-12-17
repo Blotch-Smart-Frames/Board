@@ -1,22 +1,18 @@
 import { Component, input, signal, viewChild } from '@angular/core';
 import { FormField, form, maxLength, required, submit } from '@angular/forms/signals';
-import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucideCheck } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmLabel } from '@spartan-ng/helm/label';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
+import { OrgColorPicker } from '../../../shared/components/org-color-picker/org-color-picker';
 import { OrgMark } from '../../../shared/components/org-mark/org-mark';
 import {
   DEFAULT_ORG_COLOR,
   MAX_ORG_NAME_LENGTH,
-  ORG_COLORS,
-  orgColorName,
   type CreateOrganizationInput,
 } from '../../../shared/types/board';
-import { getContrastColor } from '../../../shared/utils/color-utils';
 
 /**
  * Names an organization and picks its color: a new one, or one being
@@ -33,10 +29,9 @@ import { getContrastColor } from '../../../shared/utils/color-utils';
     HlmSpinner,
     FormField,
     DialogBody,
-    NgIcon,
+    OrgColorPicker,
     OrgMark,
   ],
-  providers: [provideIcons({ lucideCheck })],
   template: `
     <hlm-dialog #dialog>
       <hlm-dialog-content *hlmDialogPortal class="sm:max-w-sm">
@@ -69,31 +64,11 @@ import { getContrastColor } from '../../../shared/utils/color-utils';
 
           <div class="flex flex-col gap-1.5">
             <span hlmLabel id="organization-color">Color</span>
-            <div
-              class="flex flex-wrap gap-1.5"
-              role="radiogroup"
-              aria-labelledby="organization-color"
-            >
-              @for (color of colors; track color) {
-                <button
-                  type="button"
-                  role="radio"
-                  class="focus-visible:ring-ring flex size-7 items-center justify-center rounded-md transition-transform outline-none hover:scale-110 focus-visible:ring-2 focus-visible:ring-offset-2"
-                  [style.background-color]="color"
-                  [style.color]="contrast(color)"
-                  [class.ring-2]="color === model().color"
-                  [class.ring-foreground]="color === model().color"
-                  [class.ring-offset-2]="color === model().color"
-                  [attr.aria-checked]="color === model().color"
-                  [attr.aria-label]="colorName(color)"
-                  (click)="pickColor(color)"
-                >
-                  @if (color === model().color) {
-                    <ng-icon name="lucideCheck" class="text-sm" />
-                  }
-                </button>
-              }
-            </div>
+            <app-org-color-picker
+              labelledBy="organization-color"
+              [value]="model().color"
+              (valueChange)="pickColor($event)"
+            />
           </div>
 
           @if (error()) {
@@ -132,7 +107,6 @@ export class OrganizationFormDialog {
 
   private readonly dialog = viewChild.required<HlmDialog>('dialog');
 
-  protected readonly colors = ORG_COLORS;
   protected readonly model = signal<CreateOrganizationInput>({
     name: '',
     color: DEFAULT_ORG_COLOR,
@@ -153,12 +127,6 @@ export class OrganizationFormDialog {
 
   close(): void {
     this.dialog().close(undefined);
-  }
-
-  protected readonly colorName = orgColorName;
-
-  protected contrast(color: string): string {
-    return getContrastColor(color);
   }
 
   protected pickColor(color: string): void {

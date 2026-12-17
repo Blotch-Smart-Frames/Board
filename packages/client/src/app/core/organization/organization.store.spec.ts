@@ -384,6 +384,26 @@ describe('OrganizationStore', () => {
     });
   });
 
+  describe('invitations', () => {
+    it("lists the current organization's invitations by address, once they load", async () => {
+      const store = await signedIn([['o1', 'admin']], { o1: org('Acme') });
+      expect(store.invites()).toBeUndefined();
+
+      emit('organizations/o1/invites', {
+        docs: [
+          plainDoc('zoe@example.com', { email: 'zoe@example.com', role: 'member' }),
+          plainDoc('al@example.com', { email: 'al@example.com', role: 'roomManager' }),
+        ],
+      });
+      await settle();
+
+      expect(store.invites()?.map((invite) => invite.email)).toEqual([
+        'al@example.com',
+        'zoe@example.com',
+      ]);
+    });
+  });
+
   describe('setting up at sign-in', () => {
     it('takes up invitations to a verified address, carrying on past one that fails', async () => {
       const failure = vi.spyOn(console, 'error').mockImplementation(() => {});
