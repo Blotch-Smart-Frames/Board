@@ -7,6 +7,7 @@ import {
   describeRoomState,
   formatDay,
   formatDayRange,
+  formatDuration,
   hourLabels,
   instantAt,
   minutesIntoDay,
@@ -143,6 +144,15 @@ describe('slotDraft', () => {
 describe('formatDay', () => {
   it('names the day in the office time zone', () => {
     expect(formatDay('en-US', 'Asia/Tokyo', '2026-10-13')).toBe('Tuesday, October 13');
+  });
+});
+
+describe('formatDuration', () => {
+  it('says how long a meeting lasts in hours and minutes', () => {
+    expect(formatDuration(NOW, NOW + HOUR / 4)).toBe('15 min');
+    expect(formatDuration(NOW, NOW + HOUR)).toBe('1 hr');
+    expect(formatDuration(NOW, NOW + 1.5 * HOUR)).toBe('1 hr 30 min');
+    expect(formatDuration(NOW, NOW + 12 * HOUR)).toBe('12 hr');
   });
 });
 

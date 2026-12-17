@@ -9,8 +9,11 @@ export const SNAP_MINUTES = 15;
 
 const MINUTE = 60_000;
 
+/** A stretch of time, in epoch milliseconds. */
+export type TimeSpan = { start: number; end: number };
+
 /** A booking at the times the calendar shows it, which a drag or a change on its way can move. */
-export type CalendarSpan = { booking: Booking; start: number; end: number };
+export type CalendarSpan = TimeSpan & { booking: Booking };
 
 /**
  * The part of a booking that falls on one day's column, in minutes into that
@@ -87,6 +90,26 @@ function inLanes(placed: readonly Placed[]): CalendarSegment[] {
   }
   flush();
   return out;
+}
+
+/**
+ * The free time around `instant` within `within`: from the end of the last
+ * of `taken` before it to the start of the first after it. Null when one of
+ * `taken` covers `instant`, or it's outside `within`.
+ */
+export function freeTimeAround(
+  instant: number,
+  taken: readonly TimeSpan[],
+  within: TimeSpan,
+): TimeSpan | null {
+  if (instant < within.start || instant >= within.end) return null;
+  let { start, end } = within;
+  for (const span of taken) {
+    if (span.start <= instant && instant < span.end) return null;
+    if (span.end <= instant) start = Math.max(start, span.end);
+    else end = Math.min(end, span.start);
+  }
+  return { start, end };
 }
 
 /**

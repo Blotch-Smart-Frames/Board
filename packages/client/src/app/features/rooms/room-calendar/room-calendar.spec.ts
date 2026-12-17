@@ -102,6 +102,10 @@ async function setUp(
 const day = (name: string) => screen.getByRole('group', { name });
 const block = (id: string) => screen.getByRole('button', { name: new RegExp(`^Meeting ${id},`) });
 const ghost = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-ghost]');
+/** What a click would book, drawn under the mouse or a press. */
+const slotGhost = () => document.querySelector<HTMLElement>('[data-slot-ghost]');
+/** The grid of days, with the hours down its side. */
+const grid = () => day('Monday, October 12').parentElement!;
 
 /** Presses on `target` at the first point and moves to the second, as a mouse would. */
 function drag(
@@ -282,9 +286,11 @@ describe('RoomCalendar', () => {
     const { slotPicked } = await setUp([]);
 
     fireEvent.pointerDown(day('Monday, October 12'), pointer(0, 9));
+    expect(slotGhost()).toBeNull();
     fireEvent.pointerUp(day('Monday, October 12'), pointer(0, 9));
     fireEvent.click(day('Monday, October 12'), pointer(0, 9));
     expect(slotPicked).not.toHaveBeenCalled();
+    expect(Element.prototype.setPointerCapture).not.toHaveBeenCalled();
 
     fireEvent.pointerDown(day('Tuesday, October 13'), pointer(1, 9, 50));
     fireEvent.pointerUp(day('Tuesday, October 13'), pointer(1, 9, 50));
@@ -311,12 +317,191 @@ describe('RoomCalendar', () => {
 
     drag(thursday, [3, 13], [3, 14, 20]);
     expect(within(thursday).getByText('1:00 PM – 2:30 PM')).toBeInTheDocument();
+    expect(within(thursday).getByText('1 hr 30 min')).toBeInTheDocument();
     expect(within(day('Friday, October 16')).queryByText(/PM – /)).toBeNull();
     fireEvent.pointerUp(thursday, pointer(3, 14, 20));
     fireEvent.click(thursday, pointer(3, 14, 20));
 
     expect(slotPicked).toHaveBeenCalledWith({ start: at(15, 13), end: at(15, 14, 30) });
     expect(within(thursday).queryByText('1:00 PM – 2:30 PM')).toBeNull();
+  });
+
+  it('shows what a click books under the mouse, where there is something to book', async () => {
+    await setUp();
+    const thursday = day('Thursday, October 15');
+
+    fireEvent.pointerMove(thursday, pointer(3, 14, 7));
+    expect(within(thursday).getByText('2:00 PM')).toBeInTheDocument();
+    expect(slotGhost()).toHaveStyle({ top: '672px', height: '24px' });
+    expect(slotGhost()).not.toHaveClass('bg-primary/15');
+    expect(thursday).toHaveClass('cursor-pointer');
+
+    // Cut short by the next meeting.
+    fireEvent.pointerMove(day('Wednesday, October 14'), pointer(2, 10, 50));
+    expect(slotGhost()).toHaveTextContent('10:45 AM');
+    expect(slotGhost()).toHaveStyle({ top: '516px', height: '12px' });
+    expect(thursday).not.toHaveClass('cursor-pointer');
+
+    // Nothing in the past, on a booking, over the hours down the side, or for a touch.
+    const nowhere = [
+      [day('Monday, October 12'), pointer(0, 14)],
+      [block('mine'), pointer(2, 9, 30)],
+      [grid().firstElementChild!, pointer(0, 14)],
+      [thursday, pointer(3, 14, 0, { pointerType: 'touch' })],
+    ] as const;
+    for (const [target, at] of nowhere) {
+      fireEvent.pointerMove(thursday, pointer(3, 14, 7));
+      expect(slotGhost()).not.toBeNull();
+      fireEvent.pointerMove(target, at);
+      expect(slotGhost()).toBeNull();
+    }
+
+    fireEvent.pointerMove(thursday, pointer(3, 14, 7));
+    fireEvent.pointerLeave(grid());
+    expect(slotGhost()).toBeNull();
+  });
+
+  it('presses in the slot pressed, then shows the time dragged out and how long it is', async () => {
+    await setUp([]);
+    const thursday = day('Thursday, October 15');
+
+    fireEvent.pointerMove(thursday, pointer(3, 14, 7));
+    fireEvent.pointerDown(thursday, pointer(3, 14, 7));
+    expect(slotGhost()).toHaveClass('bg-primary/15');
+    expect(slotGhost()).toHaveTextContent('2:00 PM');
+    expect(grid()).not.toHaveClass('cursor-ns-resize');
+
+    fireEvent.pointerMove(thursday, pointer(3, 14, 20));
+    expect(slotGhost()).toBeNull();
+    expect(within(thursday).getByText('2:00 PM – 2:30 PM · 30 min')).toBeInTheDocument();
+    expect(grid()).toHaveClass('cursor-ns-resize');
+
+    fireEvent.pointerMove(thursday, pointer(3, 15, 40));
+    expect(within(thursday).getByText('2:00 PM – 3:45 PM')).toBeInTheDocument();
+    expect(within(thursday).getByText('1 hr 45 min')).toBeInTheDocument();
+    fireEvent.pointerUp(thursday, pointer(3, 15, 40));
+    expect(grid()).not.toHaveClass('cursor-ns-resize');
+  });
+
+  it('stops a slot dragged out at the next booking', async () => {
+    const { slotPicked } = await setUp();
+    const wednesday = day('Wednesday, October 14');
+
+    drag(wednesday, [2, 10], [2, 13]);
+    expect(within(wednesday).getByText('10:00 AM – 11:00 AM')).toBeInTheDocument();
+    expect(within(wednesday).getByText('1 hr')).toBeInTheDocument();
+    fireEvent.pointerUp(wednesday, pointer(2, 13));
+    fireEvent.click(wednesday, pointer(2, 13));
+
+    expect(slotPicked).toHaveBeenCalledWith({ start: at(14, 10), end: at(14, 11) });
+  });
+
+  it('grabs a booking moved, and says how long it is while an edge is pulled', async () => {
+    await setUp();
+
+    // A press on a booking takes over from the hover.
+    fireEvent.pointerMove(day('Thursday, October 15'), pointer(3, 14));
+    fireEvent.pointerDown(block('mine'), pointer(2, 9, 10));
+    expect(slotGhost()).toBeNull();
+    fireEvent.pointerMove(block('mine'), pointer(3, 13, 10));
+    expect(grid()).toHaveClass('cursor-grabbing');
+    // Where it was keeps no grips to pull.
+    for (const grip of block('mine').querySelectorAll('[data-edge] > span')) {
+      expect(grip).not.toHaveClass('group-hover:opacity-60');
+    }
+    expect(ghost(document.body)).toHaveTextContent('1:00 PM – 2:00 PM');
+    expect(ghost(document.body)).not.toHaveTextContent('hr');
+    fireEvent.pointerCancel(block('mine'), pointer(3, 13, 10));
+    expect(grid()).not.toHaveClass('cursor-grabbing');
+
+    const end = block('mine').querySelector('[data-edge="end"]')!;
+    expect(end.firstElementChild).toHaveClass('group-hover:opacity-60');
+    drag(end, [2, 10], [2, 10, 45]);
+    expect(grid()).toHaveClass('cursor-ns-resize');
+    expect(ghost(document.body)).toHaveTextContent('1 hr 45 min');
+  });
+
+  it('keeps a hover and a drag on the grid as the calendar scrolls under the pointer', async () => {
+    const { slotPicked } = await setUp([]);
+    const region = screen.getByRole('region');
+    const thursday = day('Thursday, October 15');
+    const scrollBy = (top: number) => {
+      rect.mockReturnValue({ left: 56, top, width: 700, height: 1152 } as DOMRect);
+      fireEvent.scroll(region);
+    };
+
+    // Before the pointer comes, a scroll changes nothing.
+    scrollBy(0);
+    expect(slotGhost()).toBeNull();
+
+    // An hour down, the pointer that was over 2 PM is over 3 PM.
+    fireEvent.pointerMove(thursday, pointer(3, 14, 7));
+    scrollBy(-48);
+    expect(slotGhost()).toHaveTextContent('3:00 PM');
+
+    scrollBy(0);
+    drag(thursday, [3, 13], [3, 14, 20]);
+    scrollBy(-48);
+    expect(within(thursday).getByText('1:00 PM – 3:30 PM')).toBeInTheDocument();
+    fireEvent.pointerUp(thursday, pointer(3, 14, 20));
+    fireEvent.click(thursday, pointer(3, 14, 20));
+    expect(slotPicked).toHaveBeenCalledWith({ start: at(15, 13), end: at(15, 15, 30) });
+  });
+
+  it('scrolls while a drag is near the top or bottom, faster nearer the edge', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    try {
+      await setUp([]);
+      const region = screen.getByRole('region');
+      const header = region.firstElementChild;
+      // The days' headings end 60px down; the calendar runs past the bottom of the 768px window.
+      rect.mockImplementation(function (this: HTMLElement) {
+        if (this === region) return { top: 0, bottom: 2000 } as DOMRect;
+        if (this === header) return { bottom: 60 } as DOMRect;
+        return { left: 56, top: 0, width: 700, height: 1152 } as DOMRect;
+      });
+      const thursday = day('Thursday, October 15');
+      const toY = (clientY: number) =>
+        fireEvent.pointerMove(thursday, { ...pointer(3, 14), clientY });
+      const start = region.scrollTop;
+      const scrolled = () => region.scrollTop - start;
+
+      fireEvent.pointerDown(thursday, pointer(3, 14));
+      toY(700);
+      vi.advanceTimersToNextFrame();
+      expect(scrolled()).toBe(0);
+
+      // Halfway into the 40px at the bottom of the window.
+      toY(748);
+      vi.advanceTimersToNextFrame();
+      expect(scrolled()).toBe(8);
+      // Past it, as fast as it goes.
+      toY(900);
+      vi.advanceTimersToNextFrame();
+      expect(scrolled()).toBe(24);
+      // Up near the headings, the other way.
+      toY(70);
+      vi.advanceTimersToNextFrame();
+      expect(scrolled()).toBe(12);
+      // Away from the edges, it stops.
+      toY(400);
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+      expect(scrolled()).toBe(12);
+
+      // So does letting go, or Escape.
+      toY(748);
+      fireEvent.pointerUp(thursday, { ...pointer(3, 14), clientY: 748 });
+      vi.advanceTimersToNextFrame();
+      expect(scrolled()).toBe(12);
+      fireEvent.pointerDown(thursday, pointer(3, 14));
+      toY(748);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      vi.advanceTimersToNextFrame();
+      expect(scrolled()).toBe(12);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps a pointer off the grid inside it', async () => {

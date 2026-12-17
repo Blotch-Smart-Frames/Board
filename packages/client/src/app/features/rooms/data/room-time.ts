@@ -107,6 +107,15 @@ export function hourLabels(locale: string): string[] {
   );
 }
 
+/** How long a meeting from `start` to `end` (epoch milliseconds) lasts: "45 min", "1 hr" or "1 hr 30 min". */
+export function formatDuration(start: number, end: number): string {
+  const minutes = Math.round((end - start) / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${rest} min`;
+  return rest === 0 ? `${hours} hr` : `${hours} hr ${rest} min`;
+}
+
 /** The short weekday and the day of the month, "Mon" and "12", for a calendar's column. */
 export function dayHeading(
   locale: string,
