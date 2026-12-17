@@ -232,11 +232,16 @@ export class CalendarDrag {
     return Math.ceil(this.hooks.now() / MINUTE) * MINUTE;
   }
 
-  /** The part of `span` inside `free`, or null when they don't meet. */
+  /**
+   * The whole minutes of `span` inside `free`, or null when there are none.
+   * The booking form holds times to the minute, and a booking made at a
+   * room's door starts and ends on the second it was made: a slot starting
+   * when one of those ends would be booked from the minute before, and clash.
+   */
   private fit(span: TimeSpan, free: TimeSpan | null): TimeSpan | null {
     if (!free) return null;
-    const start = Math.max(span.start, free.start);
-    const end = Math.min(span.end, free.end);
+    const start = Math.ceil(Math.max(span.start, free.start) / MINUTE) * MINUTE;
+    const end = Math.floor(Math.min(span.end, free.end) / MINUTE) * MINUTE;
     return end > start ? { start, end } : null;
   }
 

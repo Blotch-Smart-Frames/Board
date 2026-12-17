@@ -151,7 +151,21 @@ describe('CalendarDrag', () => {
       start: at(13, 11, 7),
       end: at(13, 11, 30),
     });
+    // A booking made at a room's door ends on the second it was made, as one
+    // can start then too: the booking form holds whole minutes, so the slot
+    // keeps to them, or the form would book from the minute before and clash.
+    taken.set([{ start: at(13, 9), end: at(13, 11, 7) + 30_000 }]);
+    expect(calendar.slotAt(point(1, 11, 10))).toEqual({
+      start: at(13, 11, 8),
+      end: at(13, 11, 30),
+    });
+    taken.set([{ start: at(13, 11, 22) + 30_000, end: at(13, 12) }]);
+    expect(calendar.slotAt(point(1, 11, 10))).toEqual({
+      start: at(13, 11),
+      end: at(13, 11, 22),
+    });
     // A clock that has gone past the minute starts the slot at the next one.
+    taken.set([{ start: at(13, 9), end: at(13, 11, 7) }]);
     now.set(at(13, 11, 7) + 30_000);
     expect(calendar.slotAt(point(1, 11, 10))).toEqual({
       start: at(13, 11, 8),
