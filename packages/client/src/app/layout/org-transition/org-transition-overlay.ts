@@ -25,6 +25,24 @@ export const ORG_TRANSITION_SCENE = new InjectionToken<
   factory: () => () => import('./org-transition-scene'),
 });
 
+/**
+ * Whether the browser can draw the 3D scene, which needs WebGL 2. It asks on
+ * a canvas of its own and gives that context straight back, so a browser
+ * without WebGL 2, or whose graphics driver is blocked, fades instead without
+ * loading the scene or logging an error.
+ */
+export const CAN_DRAW_3D = new InjectionToken<() => boolean>('CAN_DRAW_3D', {
+  providedIn: 'root',
+  factory: () => {
+    const document = inject(DOCUMENT);
+    return () => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      return gl !== null;
+    };
+  },
+});
+
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -74,6 +92,7 @@ export class OrgTransitionOverlay {
   protected readonly transition = inject(OrgTransition);
   private readonly window = inject(DOCUMENT).defaultView!;
   private readonly loadScene = inject(ORG_TRANSITION_SCENE);
+  private readonly canDraw3d = inject(CAN_DRAW_3D);
   /* v8 ignore start -- Angular's viewChild signal getter is not tracked as invoked by V8 in tests @preserve */
   private readonly canvas = viewChild<ElementRef<HTMLCanvasElement>>('canvas');
   /* v8 ignore stop -- @preserve */
@@ -101,7 +120,7 @@ export class OrgTransitionOverlay {
     try {
       const canvas = this.canvas()?.nativeElement;
       const reduced = this.window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (canvas && !reduced) {
+      if (canvas && !reduced && this.canDraw3d()) {
         try {
           const { playOrgTransition } = await this.loadScene();
           await playOrgTransition(canvas, playing);

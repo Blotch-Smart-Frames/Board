@@ -47,11 +47,18 @@ test.describe("Switching organization", () => {
     ]);
     await expect(menu.getByRole("menuitemradio", { name: /Test's organization/ })).toBeChecked();
 
+    // The mark turns over in 3D where the browser has WebGL 2, and fades to the
+    // new name where it hasn't, as in Firefox on CI's runners.
+    const webgl2 = await page.evaluate(
+      () => document.createElement("canvas").getContext("webgl2") !== null,
+    );
     await menu.getByRole("menuitemradio", { name: /Acme Robotics/ }).click();
 
     const transition = page.getByTestId("org-transition");
     await expect(transition).toBeVisible();
-    await expect(transition.locator("canvas")).toBeVisible();
+    await expect(
+      webgl2 ? transition.locator("canvas") : transition.getByText("Acme Robotics"),
+    ).toBeVisible();
     await expect(transition).toBeHidden();
     await expect(accountButton(page)).toHaveAccessibleName("Account menu, in Acme Robotics");
     expect(errors.filter((error) => error.includes("organization transition"))).toEqual([]);
