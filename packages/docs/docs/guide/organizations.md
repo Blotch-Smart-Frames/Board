@@ -15,7 +15,7 @@ The first time you sign in, Board makes you an organization of your own, named f
 1. Choose your picture at the top right. The small square on it is the organization you're in.
 2. Under **Organizations**, choose the one to switch to. The one you're in has a tick.
 
-The new organization's mark turns over in front of you as you switch, so it's plain where you've landed. If your device is set to reduce motion, Board fades to the organization's name instead. A board or office page you had open belongs to the organization you left, so Board takes you back to the list of boards or offices.
+The new organization's mark turns over in front of you as you switch, so it's plain where you've landed. If your device is set to reduce motion, or your browser can't draw 3D graphics, Board fades to the organization's name instead. A board or office page you had open belongs to the organization you left, so Board takes you back to the list of boards or offices.
 
 Board remembers the organization you last chose on each device, and opens in it next time.
 
