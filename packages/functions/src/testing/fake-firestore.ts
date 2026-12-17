@@ -199,10 +199,17 @@ export class FakeDocumentSnapshot {
   constructor(
     readonly ref: FakeDocumentReference,
     private readonly stored: Data | undefined,
+    private readonly createdAt?: number,
   ) {}
 
   get id(): string {
     return this.ref.id;
+  }
+
+  /** When the document was made, as Firestore keeps it; undefined when absent. */
+  get createTime(): { toMillis(): number } | undefined {
+    const createdAt = this.createdAt;
+    return createdAt === undefined ? undefined : { toMillis: () => createdAt };
   }
 
   get exists(): boolean {
@@ -321,6 +328,14 @@ export class FakeCollectionReference extends FakeQuery {
     return this.path.split("/").pop() as string;
   }
 
+  /** The document this collection sits under; null for a top-level collection. */
+  get parent(): FakeDocumentReference | null {
+    const segments = this.path.split("/");
+    return segments.length > 1
+      ? new FakeDocumentReference(this.firestore, segments.slice(0, -1).join("/"))
+      : null;
+  }
+
   doc(id?: string): FakeDocumentReference {
     return new FakeDocumentReference(this.firestore, `${this.path}/${id ?? nextId()}`);
   }
@@ -414,6 +429,8 @@ export class FakeFirestoreError extends Error {
 
 export class FakeFirestore {
   private readonly docs = new Map<string, Data>();
+  /** When each document was made, in milliseconds. */
+  private readonly createTimes = new Map<string, number>();
 
   collection(path: string): FakeCollectionReference {
     return new FakeCollectionReference(this, path);
@@ -447,14 +464,20 @@ export class FakeFirestore {
     for (const path of [...this.docs.keys()]) {
       if (path === ref.path || path.startsWith(`${ref.path}/`)) {
         this.docs.delete(path);
+        this.createTimes.delete(path);
       }
     }
   }
 
   // --- Test helpers ---------------------------------------------------------
 
-  /** Seed (or overwrite) a document directly, bypassing sentinels. */
-  seed(path: string, data: Data): void {
+  /**
+   * Seed (or overwrite) a document directly, bypassing sentinels. A new one
+   * is made now, unless `createTime` says when.
+   */
+  seed(path: string, data: Data, { createTime }: { createTime?: Date } = {}): void {
+    if (createTime) this.createTimes.set(path, createTime.getTime());
+    else if (!this.docs.has(path)) this.createTimes.set(path, Date.now());
     this.docs.set(path, clone(data));
   }
 
@@ -485,7 +508,7 @@ export class FakeFirestore {
   // --- Internals used by references -----------------------------------------
 
   snapshot(ref: FakeDocumentReference): FakeDocumentSnapshot {
-    return new FakeDocumentSnapshot(ref, this.docs.get(ref.path));
+    return new FakeDocumentSnapshot(ref, this.docs.get(ref.path), this.createTimes.get(ref.path));
   }
 
   runQuery(
@@ -511,7 +534,11 @@ export class FakeFirestore {
     const limited = max === undefined ? docs : docs.slice(0, max);
     return new FakeQuerySnapshot(
       limited.map(({ docPath, data }) =>
-        new FakeDocumentSnapshot(new FakeDocumentReference(this, docPath), data),
+        new FakeDocumentSnapshot(
+          new FakeDocumentReference(this, docPath),
+          data,
+          this.createTimes.get(docPath),
+        ),
       ),
     );
   }
@@ -537,9 +564,11 @@ export class FakeFirestore {
       switch (write.type) {
         case "delete":
           this.docs.delete(path);
+          this.createTimes.delete(path);
           break;
         case "set":
         case "create":
+          if (!this.docs.has(path)) this.createTimes.set(path, Date.now());
           this.docs.set(
             path,
             write.type === "set" && write.merge

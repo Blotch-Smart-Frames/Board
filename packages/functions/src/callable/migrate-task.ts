@@ -8,6 +8,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import type { Board, Task } from "@blotch/model";
 import { getDb } from "../firebase";
 import { getOrderAtEnd } from "../util/ordering";
+import { boardRole } from "../util/board-access";
 
 // Same 500-writes-per-batch limit Firestore enforces on the client SDK.
 const BATCH_LIMIT = 500;
@@ -34,20 +35,22 @@ function requireString(value: unknown, field: string): string {
   return value;
 }
 
-function assertMember(
+async function assertMember(
+  db: Firestore,
   board: Board | undefined,
   uid: string,
   kind: "source" | "target",
-): asserts board is Board {
+): Promise<Board> {
   if (!board) {
     throw new HttpsError("not-found", `The ${kind} board no longer exists.`);
   }
-  if (board.ownerId !== uid && !(board.collaborators ?? []).includes(uid)) {
+  if (!(await boardRole(db, board, uid))) {
     throw new HttpsError(
       "permission-denied",
       `You are not a member of the ${kind} board.`,
     );
   }
+  return board;
 }
 
 /**
@@ -59,7 +62,8 @@ function assertMember(
  *     board's owner.
  *
  * Membership on both boards is enforced server-side by reading each board doc
- * and matching the caller's uid to `ownerId` or `collaborators`. Labels and
+ * and checking the caller can open it, as the Firestore rules do: its owner,
+ * a collaborator, or in its organization when it's open to that. Labels and
  * sprints are per-board references and are dropped; attachments keep their
  * source storage path (the user is assumed to remain a member of the source
  * board's storage bucket).
@@ -129,14 +133,18 @@ export async function migrateTaskAsUser(
     targetTasksRef.where("listId", "==", targetListId).get(),
   ]);
 
-  const sourceBoard = sourceBoardSnap.exists
-    ? (sourceBoardSnap.data() as Board)
-    : undefined;
-  const targetBoard = targetBoardSnap.exists
-    ? (targetBoardSnap.data() as Board)
-    : undefined;
-  assertMember(sourceBoard, uid, "source");
-  assertMember(targetBoard, uid, "target");
+  const sourceBoard = await assertMember(
+    db,
+    sourceBoardSnap.exists ? (sourceBoardSnap.data() as Board) : undefined,
+    uid,
+    "source",
+  );
+  const targetBoard = await assertMember(
+    db,
+    targetBoardSnap.exists ? (targetBoardSnap.data() as Board) : undefined,
+    uid,
+    "target",
+  );
 
   if (!taskSnap.exists) {
     throw new HttpsError("not-found", "Task not found.");

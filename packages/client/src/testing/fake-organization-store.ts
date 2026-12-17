@@ -62,6 +62,7 @@ export function fakeOrganizationStore({
   const membersSignal = signal<OrgPerson[]>(members);
   return {
     userId,
+    organizations: signal<Organization[] | undefined>(org ? [org] : []),
     currentOrg,
     currentOrgId: computed(() => currentOrg()?.id ?? null),
     role: roleSignal,

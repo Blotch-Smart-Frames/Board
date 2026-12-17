@@ -1,4 +1,12 @@
-import { Injectable, inject, computed, linkedSignal, signal } from '@angular/core';
+import {
+  Injectable,
+  inject,
+  computed,
+  effect,
+  linkedSignal,
+  signal,
+  untracked,
+} from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { Observable, combineLatest, distinctUntilChanged, map, of, switchMap } from 'rxjs';
@@ -15,6 +23,8 @@ import {
 } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { OrganizationStore } from '../../../core/organization/organization.store';
+import { OrganizationSwitcher } from '../../../core/organization/organization-switcher';
 import { BoardService } from '../../../core/services/board.service';
 import { SyncService } from '../../../core/services/sync.service';
 import { docSignal, collectionSignal } from '../../../core/interop/signal-interop';
@@ -25,6 +35,7 @@ import { compareOrder, getOrderAtIndex, getOrderAtEnd } from '../../../shared/ut
 import { MAX_TASKS_PER_LIST } from '../list-limit';
 import type {
   Board,
+  Collaborator,
   List,
   Task,
   Label,
@@ -56,6 +67,8 @@ export class BoardStore {
   private readonly db = inject(FIRESTORE_DB);
   private readonly route = inject(ActivatedRoute);
   private readonly authStore = inject(AuthStore);
+  private readonly organizationStore = inject(OrganizationStore);
+  private readonly switcher = inject(OrganizationSwitcher);
   private readonly boardService = inject(BoardService);
   private readonly syncService = inject(SyncService);
 
@@ -108,10 +121,87 @@ export class BoardStore {
   readonly labels = collectionSignal<Label>(() => this.labelsQuery());
   readonly sprints = collectionSignal<Sprint>(() => this.sprintsQuery());
 
-  readonly collaborators = collaboratorsResource(
+  /** The board's owner and the people it's shared with. */
+  private readonly boardPeople = collaboratorsResource(
     () => this.board(),
     () => this.authStore.user(),
   );
+
+  /**
+   * The board's organization, while it's the one being worked in. Only then
+   * have its members loaded, to tell who's from outside it.
+   */
+  readonly organization = computed(() => {
+    const orgId = this.board()?.orgId;
+    const org = this.organizationStore.currentOrg();
+    return orgId && org?.id === orgId ? org : null;
+  });
+
+  /**
+   * Whether the person owns the board or it's shared with them, so manages it:
+   * not someone who opens it because it's open to their whole organization.
+   */
+  readonly isOnBoard = computed(() => {
+    const board = this.board();
+    const uid = this.authStore.user()?.uid;
+    return !!board && !!uid && (board.ownerId === uid || board.collaborators.includes(uid));
+  });
+
+  /** Whether the board's organization's members have loaded, to tell who's from outside it. */
+  private readonly knowsOrganization = computed(
+    () => !!this.organization() && this.organizationStore.membersLoaded(),
+  );
+
+  /**
+   * The board's owner and the people it's shared with. People from outside
+   * its organization are marked external, which is known only once its
+   * members have loaded.
+   */
+  readonly people = computed<Collaborator[]>(() => {
+    const people = this.boardPeople();
+    if (!this.knowsOrganization()) return people;
+    const memberIds = this.organizationStore.memberIds();
+    return people.map((person) =>
+      memberIds.has(person.id) ? person : { ...person, isExternal: true },
+    );
+  });
+
+  /**
+   * Everyone who can be given the board's tasks: its {@link people}, and,
+   * once it's open to its organization, everyone in that.
+   */
+  readonly collaborators = computed<Collaborator[]>(() => {
+    const people = this.people();
+    if (this.board()?.visibility !== 'organization' || !this.knowsOrganization()) return people;
+    const onBoard = new Set(people.map((person) => person.id));
+    return [
+      ...people,
+      ...this.organizationStore
+        .members()
+        .filter((member) => !onBoard.has(member.id))
+        .map(({ id, email, name, photoURL }) => ({ id, email, name, photoURL, isOwner: false })),
+    ];
+  });
+
+  private followedBoardId: string | null = null;
+
+  // A board from another of the person's organizations, opened from a link,
+  // say, switches to that organization, so the sidebar and the people offered
+  // match the board. Once for each board, so a switch away from it afterwards,
+  // which leaves the page anyway, isn't undone.
+  private readonly followOrganization = effect(() => {
+    const board = this.board();
+    const organizations = this.organizationStore.organizations();
+    if (!board?.orgId || !organizations || board.id === this.followedBoardId) return;
+    this.followedBoardId = board.id;
+    const orgId = board.orgId;
+    if (
+      orgId !== untracked(this.organizationStore.currentOrgId) &&
+      organizations.some((org) => org.id === orgId)
+    ) {
+      untracked(() => void this.switcher.switchTo(orgId, { stay: true }));
+    }
+  });
 
   /** IDs of the board's archival lists (empty when none configured). */
   readonly archivalListIds = computed<string[]>(() => this.board()?.archivalListIds ?? []);

@@ -28,6 +28,7 @@ import {
   type BoardWithOrder,
   type SidebarNode,
 } from '../data/user-boards.store';
+import { OrganizationStore } from '../../../core/organization/organization.store';
 import { BoardListItem } from '../board-list-item/board-list-item';
 import { BoardFolderHeader } from '../board-folder-header/board-folder-header';
 import { BoardFormDialog } from '../board-form-dialog/board-form-dialog';
@@ -208,6 +209,7 @@ const folderListId = (folderId: string) => FOLDER_LIST_PREFIX + folderId;
                           [canMoveUp]="j > 0"
                           [canMoveDown]="j < size - 1"
                           [isOwner]="child.board.ownerId === store.currentUserId()"
+                          [manageable]="isOnBoard(child.board)"
                           [dragDisabled]="dragDisabled()"
                           [folders]="store.folders()"
                           [folderId]="node.id"
@@ -235,6 +237,7 @@ const folderListId = (folderId: string) => FOLDER_LIST_PREFIX + folderId;
                   [canMoveUp]="i > 0"
                   [canMoveDown]="i < count - 1"
                   [isOwner]="node.board.ownerId === store.currentUserId()"
+                  [manageable]="isOnBoard(node.board)"
                   [dragDisabled]="dragDisabled()"
                   [folders]="store.folders()"
                   (rename)="openRename(node.board)"
@@ -252,6 +255,28 @@ const folderListId = (folderId: string) => FOLDER_LIST_PREFIX + folderId;
               No boards yet. Create your first board to get started.
             </p>
           }
+
+          @if (store.sharedWithYou().length > 0) {
+            <div role="group" aria-labelledby="boards-shared-with-you" class="space-y-0.5 pt-3">
+              <p
+                id="boards-shared-with-you"
+                class="text-muted-foreground px-2 pb-1 text-xs font-medium"
+                title="Boards from organizations you aren't in"
+              >
+                Shared with you
+              </p>
+              @for (board of store.sharedWithYou(); track board.id) {
+                <app-board-list-item
+                  [board]="board"
+                  [isOwner]="false"
+                  [arrangeable]="false"
+                  [dragDisabled]="true"
+                  (rename)="openRename(board)"
+                  (leave)="leaveBoard(board)"
+                />
+              }
+            </div>
+          }
         </nav>
       }
     } @else {
@@ -266,13 +291,22 @@ const folderListId = (folderId: string) => FOLDER_LIST_PREFIX + folderId;
           size="icon"
           aria-label="Create board"
           class="w-full"
+          [disabled]="!canCreate()"
+          [title]="canCreate() ? '' : cantCreate"
           (click)="createDialog.open()"
         >
           <ng-icon name="lucidePlus" />
         </button>
       } @else {
         <div class="sidebar-reveal flex gap-2">
-          <button hlmBtn variant="outline" class="flex-1" (click)="createDialog.open()">
+          <button
+            hlmBtn
+            variant="outline"
+            class="flex-1"
+            [disabled]="!canCreate()"
+            [title]="canCreate() ? '' : cantCreate"
+            (click)="createDialog.open()"
+          >
             <ng-icon name="lucidePlus" class="mr-2" />
             Create board
           </button>
@@ -319,6 +353,7 @@ const folderListId = (folderId: string) => FOLDER_LIST_PREFIX + folderId;
 })
 export class BoardsSidebar {
   protected readonly store = inject(UserBoardsStore);
+  private readonly organizationStore = inject(OrganizationStore);
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
 
@@ -389,6 +424,17 @@ export class BoardsSidebar {
       await this.store.renameFolder(this.renameFolderTargetId, name);
     }
   };
+
+  protected readonly cantCreate = "Your role in this organization can't create boards";
+
+  /** Whether the person's role in the organization lets them make boards. */
+  protected readonly canCreate = computed(() => this.organizationStore.can('boards.create'));
+
+  /** Whether the person owns the board or it's shared with them, rather than open to their whole organization. */
+  protected isOnBoard(board: BoardWithOrder): boolean {
+    const uid = this.store.currentUserId();
+    return !!uid && (board.ownerId === uid || board.collaborators.includes(uid));
+  }
 
   protected openRename(board: BoardWithOrder): void {
     this.renameTargetId = board.id;

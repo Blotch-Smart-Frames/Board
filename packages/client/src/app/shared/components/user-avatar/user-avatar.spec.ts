@@ -29,4 +29,15 @@ describe('UserAvatar', () => {
 
     expect(screen.getByText('JD')).toBeInTheDocument();
   });
+
+  it('outlines someone from outside the organization, and says so in their name', async () => {
+    const { container } = await render(UserAvatar, {
+      inputs: { name: 'Gil Guest', photoURL: 'https://example.com/gil.png', external: true },
+    });
+
+    const avatar = container.querySelector('hlm-avatar')!;
+    expect(avatar).toHaveClass('outline-dashed');
+    expect(container.querySelector('img')).toHaveAttribute('alt', 'Gil Guest (external)');
+    expect(screen.getByText('GG')).toBeInTheDocument();
+  });
 });

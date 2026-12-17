@@ -41,6 +41,20 @@ describe('AssigneeFilter', () => {
     expect(screen.getByRole('option', { name: /john smith/i })).toBeInTheDocument();
   });
 
+  it('marks someone from outside the organization', async () => {
+    const user = userEvent.setup();
+    const collaborators = [
+      fakeCollaborator(),
+      fakeCollaborator({ id: 'u2', name: 'Gil Guest', isExternal: true }),
+    ];
+    await render(AssigneeFilter, { inputs: { collaborators } });
+
+    await user.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: /Gil Guest/ })).toHaveTextContent('External');
+    expect(screen.getByRole('option', { name: /Jane Doe/ })).not.toHaveTextContent('External');
+  });
+
   it('emits the collaborator id added to the array when an option is clicked', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

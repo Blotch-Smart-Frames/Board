@@ -1,11 +1,12 @@
 import { Component, computed, input, output } from '@angular/core';
+import { HlmBadge } from '@spartan-ng/helm/badge';
 import { HlmCheckbox } from '@spartan-ng/helm/checkbox';
 import { UserAvatar } from '../../../shared/components/user-avatar/user-avatar';
 import type { Collaborator } from '../../../shared/types/board';
 
 @Component({
   selector: 'app-assignee-picker',
-  imports: [HlmCheckbox, UserAvatar],
+  imports: [HlmBadge, HlmCheckbox, UserAvatar],
   template: `
     @if (collaborators().length > 0) {
       <div class="flex flex-col gap-1">
@@ -19,15 +20,21 @@ import type { Collaborator } from '../../../shared/types/board';
             <hlm-checkbox
               [checked]="isSelected(collaborator.id)"
               class="pointer-events-none"
-              [aria-label]="'Assign ' + collaborator.name"
+              [aria-label]="
+                'Assign ' + collaborator.name + (collaborator.isExternal ? ', from outside' : '')
+              "
             />
             <app-user-avatar
               [name]="collaborator.name"
               [photoURL]="collaborator.photoURL"
+              [external]="!!collaborator.isExternal"
               size="small"
               [showTooltip]="false"
             />
             <span class="text-sm">{{ collaborator.name }}</span>
+            @if (collaborator.isExternal) {
+              <span hlmBadge variant="outline" class="ms-auto">External</span>
+            }
           </button>
         }
       </div>

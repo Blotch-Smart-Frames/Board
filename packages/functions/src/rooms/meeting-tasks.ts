@@ -13,18 +13,18 @@ import {
   createTasksInList,
   findList,
   isArchivalList,
-  isMember,
   loadLists,
   taskDoc,
 } from "../mcp/board-data";
 import { escapeHtml } from "../mcp/format";
 import { RoomsError } from "./errors";
+import { boardRole } from "../util/board-access";
 
 // The board side of meetings: agendas made of a board's tasks, and action
 // items added to a board as new tasks. Everything here checks the person can
 // open the board, since office members needn't share boards.
 
-/** The board, if `uid` owns it or collaborates on it. */
+/** The board, if `uid` can open it: as its owner, a collaborator, or in its organization when it's open to that. */
 export async function requireBoardAccess(
   db: Firestore,
   uid: string,
@@ -32,7 +32,7 @@ export async function requireBoardAccess(
 ): Promise<Board> {
   const snapshot = await boardDoc(db, boardId).get();
   const board = snapshot.exists ? ({ id: snapshot.id, ...snapshot.data() } as Board) : null;
-  if (!board || !isMember(board, uid)) {
+  if (!board || !(await boardRole(db, board, uid))) {
     throw new RoomsError("not-found", "Board not found, or you're not one of its members.");
   }
   return board;

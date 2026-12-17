@@ -1,7 +1,7 @@
 import { computed, signal } from '@angular/core';
 import type { Timestamp } from 'firebase/firestore';
 import { provideRouter, Router } from '@angular/router';
-import { fireEvent, render, screen, waitFor } from '@testing-library/angular';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import {
   UserBoardsStore,
@@ -13,6 +13,8 @@ import {
 import { BoardsSidebar } from './boards-sidebar';
 import { toast } from '@spartan-ng/brain/sonner';
 import type { Subject } from 'rxjs';
+import { OrganizationStore } from '../../../core/organization/organization.store';
+import { fakeOrganizationStore } from '../../../../testing/fake-organization-store';
 
 vi.mock('@spartan-ng/brain/sonner', () => ({
   toast: { error: vi.fn(), success: vi.fn() },
@@ -47,6 +49,7 @@ function setup(items: (BoardWithOrder | SidebarNode)[], isLoading = false) {
   const sidebar = signal<SidebarNode[]>(
     items.map((item) => ('kind' in item ? item : boardNode(item))),
   );
+  const organizationStore = fakeOrganizationStore({ role: 'member' });
   const store = {
     sidebar,
     folders: computed(() =>
@@ -56,6 +59,7 @@ function setup(items: (BoardWithOrder | SidebarNode)[], isLoading = false) {
     ),
     isLoading: signal(isLoading),
     currentUserId: signal<string | null>('u1'),
+    sharedWithYou: signal<BoardWithOrder[]>([]),
     createBoard: vi.fn().mockResolvedValue(fakeBoard('new-board', 'New Board')),
     renameBoard: vi.fn().mockResolvedValue(undefined),
     deleteBoard: vi.fn().mockResolvedValue(undefined),
@@ -70,7 +74,12 @@ function setup(items: (BoardWithOrder | SidebarNode)[], isLoading = false) {
   };
   return {
     store,
-    providers: [provideRouter([]), { provide: UserBoardsStore, useValue: store }],
+    organizationStore,
+    providers: [
+      provideRouter([]),
+      { provide: UserBoardsStore, useValue: store },
+      { provide: OrganizationStore, useValue: organizationStore },
+    ],
   };
 }
 
@@ -188,7 +197,7 @@ describe('BoardsSidebar', () => {
 
   it('offers "Leave board" (not Delete) for a board the user does not own, and leaves it', async () => {
     const user = userEvent.setup();
-    const foreign = { ...fakeBoard('9', 'Shared'), ownerId: 'someone-else' };
+    const foreign = { ...fakeBoard('9', 'Shared'), ownerId: 'someone-else', collaborators: ['u1'] };
     const { store, providers } = setup([foreign]);
     await render(BoardsSidebar, { providers });
 
@@ -197,6 +206,68 @@ describe('BoardsSidebar', () => {
     await user.click(await screen.findByRole('menuitem', { name: /leave board/i }));
 
     expect(store.leaveBoard).toHaveBeenCalledWith('9');
+  });
+
+  it('offers no renaming or leaving for a board open to the organization but not shared with them', async () => {
+    const user = userEvent.setup();
+    const open = {
+      ...fakeBoard('8', 'Open'),
+      ownerId: 'someone-else',
+      visibility: 'organization' as const,
+    };
+    const { providers } = setup([open]);
+    await render(BoardsSidebar, { providers });
+
+    await user.click(screen.getByRole('button', { name: /options for open/i }));
+
+    expect(await screen.findByRole('menuitem', { name: /move to folder/i })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /rename/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /leave board/i })).not.toBeInTheDocument();
+  });
+
+  it('lists boards shared from outside the organization apart, to rename or leave', async () => {
+    const user = userEvent.setup();
+    const { store, providers } = setup([fakeBoard('1', 'Alpha')]);
+    const outside = {
+      ...fakeBoard('7', 'Their plans'),
+      ownerId: 'u3',
+      collaborators: ['u1'],
+      orgId: 'outside',
+    };
+    store.sharedWithYou.set([outside]);
+    await render(BoardsSidebar, { providers });
+
+    const shared = screen.getByRole('group', { name: 'Shared with you' });
+    expect(within(shared).getByRole('link', { name: /their plans/i })).toHaveAttribute(
+      'href',
+      '/board/7',
+    );
+    expect(
+      within(shared).queryByRole('button', { name: /drag to reorder/i }),
+    ).not.toBeInTheDocument();
+
+    await user.click(within(shared).getByRole('button', { name: /options for their plans/i }));
+    expect(screen.queryByRole('menuitem', { name: /move to folder/i })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: /leave board/i }));
+    expect(store.leaveBoard).toHaveBeenCalledWith('7');
+
+    await user.click(within(shared).getByRole('button', { name: /options for their plans/i }));
+    await user.click(await screen.findByRole('menuitem', { name: /rename/i }));
+    expect(await screen.findByRole('heading', { name: /rename board/i })).toBeInTheDocument();
+  });
+
+  it("doesn't offer to create boards to a role that can't", async () => {
+    const user = userEvent.setup();
+    const { organizationStore, providers } = setup([]);
+    organizationStore.role.set('r-guests');
+    await render(BoardsSidebar, { providers });
+
+    const create = screen.getByRole('button', { name: 'Create board' });
+    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute('title', "Your role in this organization can't create boards");
+
+    await user.click(screen.getByRole('button', { name: /menu/i }));
+    expect(screen.getByRole('button', { name: 'Create board' })).toBeDisabled();
   });
 
   it('shows an error toast and stays put when deleting a board fails', async () => {
@@ -217,7 +288,7 @@ describe('BoardsSidebar', () => {
 
   it('shows an error toast when leaving a board fails', async () => {
     const user = userEvent.setup();
-    const foreign = { ...fakeBoard('9', 'Shared'), ownerId: 'someone-else' };
+    const foreign = { ...fakeBoard('9', 'Shared'), ownerId: 'someone-else', collaborators: ['u1'] };
     const { store, providers } = setup([foreign]);
     store.leaveBoard.mockRejectedValue(new Error('offline'));
     await render(BoardsSidebar, { providers });
@@ -534,7 +605,11 @@ describe('BoardsSidebar', () => {
 
     it('renames, deletes and leaves boards inside a folder', async () => {
       const user = userEvent.setup();
-      const foreign = { ...fakeBoard('2', 'Shared'), ownerId: 'someone-else' };
+      const foreign = {
+        ...fakeBoard('2', 'Shared'),
+        ownerId: 'someone-else',
+        collaborators: ['u1'],
+      };
       const { store, providers } = setup([
         folderNode('f1', 'Work', [fakeBoard('1', 'Alpha'), foreign]),
       ]);

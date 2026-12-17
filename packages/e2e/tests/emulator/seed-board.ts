@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { type Board, type Label, type List, type Task } from "@blotch/model";
+import { type Board, type BoardVisibility, type Label, type List, type Task } from "@blotch/model";
 import { type APIRequestContext } from "@playwright/test";
 import { generateNKeysBetween } from "fractional-indexing";
 
@@ -75,8 +75,13 @@ const newTaskFields = (createdBy: string, now: Date): Record<string, unknown> =>
 /**
  * Writes a board owned by `ownerId`, with its lists, their tasks and its labels, in one commit.
  *
- * @param collaborators - The UIDs it is shared with, as sharing leaves them.
+ * @param collaborators - The UIDs it is shared with, as sharing leaves them. Someone not in its
+ *   organization is from outside it, and the app marks them so.
  * @param labels - Its labels. The app gives a new board a default set; a seeded one has only these.
+ * @param orgId - The organization it belongs to: by default its owner's own, which every test
+ *   account has, with the account's UID for an id.
+ * @param visibility - Who can open it: only its people, as a new board starts, or everyone in its
+ *   organization.
  */
 export async function seedBoard(
   request: APIRequestContext,
@@ -87,6 +92,8 @@ export async function seedBoard(
     labels = [],
     collaborators = [],
     archivalListTitles = [],
+    orgId = ownerId,
+    visibility = "private",
   }: {
     readonly title?: string;
     readonly lists?: readonly ListSeed[];
@@ -94,6 +101,8 @@ export async function seedBoard(
     readonly collaborators?: readonly string[];
     /** Lists, by title, that archive a task dragged into them. */
     readonly archivalListTitles?: readonly string[];
+    readonly orgId?: string;
+    readonly visibility?: BoardVisibility;
   } = {},
 ): Promise<SeededBoard> {
   const boardId = newId();
@@ -142,6 +151,8 @@ export async function seedBoard(
   const board: SeedData<Omit<Board, "id">> = {
     title,
     ownerId,
+    orgId,
+    visibility,
     collaborators: [...collaborators],
     archivalListIds: seededLists
       .filter((list) => archivalListTitles.includes(list.title))

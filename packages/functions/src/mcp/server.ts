@@ -10,7 +10,7 @@ const INSTRUCTIONS = `Board is a kanban app. Boards have lists (columns, e.g. "T
 - Start with list_boards, list_my_tasks or get_board. Use ids from earlier results; lists, labels and people can also be given by name.
 - Tasks live on a board, so task tools need both boardId and taskId.
 - A non-archival list holds at most 20 active tasks. Moving a task into a list marked "archival" archives it; moving it out restores it.
-- Only board members can be assigned. Dates are ISO 8601; a plain YYYY-MM-DD date is fine.
+- Only board members can be assigned: the people a board is shared with, and everyone in its organization when it's open to them. Members marked external are from outside the organization. Dates are ISO 8601; a plain YYYY-MM-DD date is fine.
 - Every change is made as the signed-in user and shows in the task's history.
 - Confirm with the user before deleting tasks or comments.
 

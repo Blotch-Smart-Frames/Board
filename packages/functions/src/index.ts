@@ -20,6 +20,7 @@ export { roomsMinuteTick } from "./scheduled/rooms-minute-tick";
 export { cleanupDeletedBoard } from "./triggers/cleanup-deleted-board";
 export { cleanupDeletedOffice } from "./triggers/cleanup-deleted-office";
 export { cleanupDeletedOrganization } from "./triggers/cleanup-deleted-organization";
+export { offboardOrganizationMember } from "./triggers/offboard-organization-member";
 export { cleanupDeletedRoom } from "./triggers/cleanup-deleted-room";
 export { mirrorBookingToGoogle } from "./triggers/mirror-booking-to-google";
 export { pingOnRoomUpdate } from "./triggers/ping-on-room-update";

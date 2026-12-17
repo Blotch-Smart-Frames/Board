@@ -45,10 +45,15 @@ import type { Collaborator } from '../../../../shared/types/board';
                   @if (person.isOwner) {
                     <span hlmBadge>Owner</span>
                   }
+                  @if (person.isExternal) {
+                    <span hlmBadge variant="outline" title="From outside the board's organization">
+                      External
+                    </span>
+                  }
                 </div>
                 <p class="text-muted-foreground truncate text-xs">{{ person.email }}</p>
               </div>
-              @if (!person.isOwner) {
+              @if (!person.isOwner && canRemove()) {
                 <button
                   hlmBtn
                   variant="ghost"
@@ -74,6 +79,8 @@ import type { Collaborator } from '../../../../shared/types/board';
 })
 export class ShareCollaboratorList {
   readonly collaborators = input.required<Collaborator[]>();
+  /** Whether the person may take others off the board. */
+  readonly canRemove = input(true);
   readonly removeHandler = input.required<(userId: string) => Promise<void>>();
   readonly error = output<string>();
 

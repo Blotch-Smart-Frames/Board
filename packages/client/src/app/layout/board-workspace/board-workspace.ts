@@ -99,9 +99,12 @@ import { LoadError } from '../../shared/components/load-error/load-error';
         #settingsDialog
         [boardId]="store.boardId()!"
         [boardTitle]="board.title"
-        [collaborators]="store.collaborators()"
+        [collaborators]="store.people()"
         [lists]="store.lists() ?? []"
         [archivalListIds]="board.archivalListIds ?? []"
+        [visibility]="board.visibility ?? 'private'"
+        [organization]="store.organization()"
+        [canManage]="store.isOnBoard()"
       />
     }
   `,

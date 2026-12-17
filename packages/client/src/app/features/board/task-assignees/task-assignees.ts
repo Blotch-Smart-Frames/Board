@@ -15,6 +15,7 @@ const MAX_VISIBLE = 3;
             class="ring-background rounded-full ring-2"
             [name]="user.name"
             [photoURL]="user.photoURL"
+            [external]="!!user.isExternal"
             size="small"
           />
         }

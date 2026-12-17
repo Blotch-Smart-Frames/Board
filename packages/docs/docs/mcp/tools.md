@@ -62,13 +62,13 @@ The signed-in user's id, name and email. Tasks are assigned to people by these i
 
 **List boards** · Reads
 
-Every board the user owns or works on, with the sidebar folder each sits in. Start here to find board ids.
+Every board the user can open: ones they own, ones shared with them, and ones open to everyone in their organization. Each says how the user is on it (`role`: `owner`, `collaborator` or `organization`), its organization, or `external` when it was shared from an organization the user isn't in, and the sidebar folder it sits in. Start here to find board ids.
 
 ### `get_board`
 
 **View a board** · Reads
 
-A board as the team sees it: its lists in order with their active tasks, plus its members, labels and sprints. Archived tasks are left out.
+A board as the team sees it: its lists in order with their active tasks, plus its members, labels and sprints. Archived tasks are left out. Members are everyone who can be assigned: the people the board is shared with, and everyone in its organization when it's open to them. People from outside the organization are marked `external`.
 
 - `boardId`
 - `includeTasks` _optional_: `false` for the lists, members and labels without tasks. Default `true`.

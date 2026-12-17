@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { OrganizationStore } from '../../../core/organization/organization.store';
 import { BoardService } from '../../../core/services/board.service';
 import {
   BoardOrderService,
@@ -18,13 +19,14 @@ import {
 } from '../../../core/services/board-order.service';
 import { docSignal, collectionSignal } from '../../../core/interop/signal-interop';
 import { getOrderAtEnd, getOrderAtIndex, getOrdersBetween } from '../../../shared/utils/ordering';
-import type { Board, CreateBoardInput } from '../../../shared/types/board';
+import type { Board, BoardVisibility, CreateBoardInput } from '../../../shared/types/board';
 import {
   applyPreferencesPatch,
   buildSidebarTree,
   flattenSidebarTree,
   orderOf,
   type BoardFolder,
+  type BoardWithOrder,
   type FolderNode,
   type SidebarNode,
 } from './board-tree';
@@ -40,11 +42,17 @@ function mergeBoards(owned: Board[], collaborated: Board[]): Board[] {
 
 const toOrdered = (nodes: SidebarNode[]) => nodes.map((node) => ({ order: orderOf(node) }));
 
-/** The signed-in user's boards: owned + shared-with-them, merged with their saved sidebar order. */
+/**
+ * The signed-in user's boards in the organization they're working in: the
+ * ones they own, the ones shared with them, and the ones open to everyone in
+ * it, merged with their saved sidebar order. Boards shared with them from
+ * organizations they aren't in are kept apart, in {@link sharedWithYou}.
+ */
 @Service()
 export class UserBoardsStore {
   private readonly db = inject(FIRESTORE_DB);
   private readonly authStore = inject(AuthStore);
+  private readonly organizationStore = inject(OrganizationStore);
   private readonly boardService = inject(BoardService);
   private readonly boardOrderService = inject(BoardOrderService);
 
@@ -73,9 +81,22 @@ export class UserBoardsStore {
     return userId ? doc(this.db, 'users', userId, 'preferences', 'boardOrder') : null;
   });
 
+  /** The current organization's boards open to everyone in it. */
+  private readonly openQuery = computed<Query | null>(() => {
+    const orgId = this.organizationStore.currentOrgId();
+    return this.currentUserId() && orgId
+      ? query(
+          collection(this.db, 'boards'),
+          where('orgId', '==', orgId),
+          where('visibility', '==', 'organization' satisfies BoardVisibility),
+        )
+      : null;
+  });
+
   private readonly ownedBoards = collectionSignal<Board>(() => this.ownedQuery());
   private readonly collaboratedBoards = collectionSignal<Board>(() => this.collaboratedQuery());
   private readonly preferencesDoc = docSignal<BoardPreferences>(() => this.preferencesDocRef());
+  private readonly openBoards = collectionSignal<Board>(() => this.openQuery());
 
   // Optimistic layout changes, cleared whenever the server's preferences doc echoes back.
   private readonly pendingPatches = linkedSignal<
@@ -87,18 +108,44 @@ export class UserBoardsStore {
     this.pendingPatches().reduce(applyPreferencesPatch, this.preferencesDoc() ?? {}),
   );
 
-  readonly isLoading = computed(() => !!this.currentUserId() && this.ownedBoards() === undefined);
-
-  /** The sidebar tree: folders (each with its boards) and loose boards, in display order. */
-  readonly sidebar = computed<SidebarNode[]>(() =>
-    buildSidebarTree(
-      mergeBoards(this.ownedBoards() ?? [], this.collaboratedBoards() ?? []),
-      this.preferences(),
-    ),
+  readonly isLoading = computed(
+    () =>
+      !!this.currentUserId() &&
+      (this.ownedBoards() === undefined || this.organizationStore.organizations() === undefined),
   );
 
-  /** Every board the user can open, flattened in sidebar order. */
-  readonly boards = computed(() => flattenSidebarTree(this.sidebar()));
+  /**
+   * The sidebar tree of the current organization's boards: folders (each with
+   * its boards) and loose boards, in display order. Boards from before
+   * organizations show in whichever organization is current.
+   */
+  readonly sidebar = computed<SidebarNode[]>(() => {
+    const orgId = this.organizationStore.currentOrgId();
+    const boards = mergeBoards(this.ownedBoards() ?? [], [
+      ...(this.collaboratedBoards() ?? []),
+      ...(this.openBoards() ?? []),
+    ]).filter((board) => !board.orgId || board.orgId === orgId);
+    return buildSidebarTree(boards, this.preferences(), orgId);
+  });
+
+  /**
+   * Boards shared with the user from organizations they aren't in, by title.
+   * They show in every organization, as they belong to none of the user's.
+   */
+  readonly sharedWithYou = computed<Board[]>(() => {
+    const organizations = this.organizationStore.organizations();
+    if (!organizations) return [];
+    const mine = new Set(organizations.map((org) => org.id));
+    return (this.collaboratedBoards() ?? [])
+      .filter((board) => !!board.orgId && !mine.has(board.orgId))
+      .sort((a, b) => a.title.localeCompare(b.title));
+  });
+
+  /** Every board the user can open here: the sidebar's, in its order, then those shared from outside. */
+  readonly boards = computed<BoardWithOrder[]>(() => [
+    ...flattenSidebarTree(this.sidebar()),
+    ...this.sharedWithYou(),
+  ]);
 
   readonly folders = computed<BoardFolder[]>(() =>
     this.sidebar()
@@ -106,10 +153,13 @@ export class UserBoardsStore {
       .map((node) => node.folder),
   );
 
+  /** Makes a board in the current organization. */
   async createBoard(input: CreateBoardInput): Promise<Board> {
     const userId = this.currentUserId();
     if (!userId) throw new Error('Not authenticated');
-    return this.boardService.createBoard(input, userId);
+    const orgId = this.organizationStore.currentOrgId();
+    if (!orgId) throw new Error('No organization');
+    return this.boardService.createBoard(input, userId, orgId);
   }
 
   async renameBoard(boardId: string, title: string): Promise<void> {
@@ -168,10 +218,18 @@ export class UserBoardsStore {
   /** Creates an empty folder at the bottom of the sidebar and resolves with its id. */
   async createFolder(name: string): Promise<string> {
     const id = crypto.randomUUID();
+    const orgId = this.organizationStore.currentOrgId();
     const root = this.sidebar();
     await this.updatePreferences({
       boards: this.pinUnstored(root),
-      folders: { [id]: { name, order: getOrderAtEnd(toOrdered(root)), collapsed: false } },
+      folders: {
+        [id]: {
+          name,
+          order: getOrderAtEnd(toOrdered(root)),
+          collapsed: false,
+          ...(orgId ? { orgId } : {}),
+        },
+      },
     });
     return id;
   }

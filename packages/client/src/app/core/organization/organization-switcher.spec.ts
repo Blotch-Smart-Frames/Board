@@ -89,6 +89,16 @@ describe('OrganizationSwitcher', () => {
     expect(router.navigateByUrl).toHaveBeenCalledWith(home);
   });
 
+  it("stays on the page when asked, for one of the new organization's own boards", async () => {
+    router.url = '/board/abc';
+    const switched = switcher.switchTo('globe', { stay: true });
+    playThrough();
+    await switched;
+
+    expect(store.switchTo).toHaveBeenCalledWith('globe');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
   it('stays on pages every organization has', async () => {
     router.url = '/rooms';
     const switched = switcher.switchTo('globe');

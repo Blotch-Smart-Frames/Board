@@ -7,7 +7,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import {
   deleteObject,
   getDownloadURL,
@@ -47,11 +47,23 @@ beforeEach(async () => {
       title: 'Trade show',
       ownerId: 'owner',
       collaborators: ['collaborator'],
+      orgId: 'acme',
+      visibility: 'private',
       createdAt: new Date(0),
       updatedAt: new Date(0),
     });
+    await setDoc(doc(context.firestore(), 'organizations', 'acme', 'members', 'teammate'), {
+      uid: 'teammate',
+      role: 'member',
+    });
   });
 });
+
+/** Opens the board to everyone in its organization. */
+const openToOrganization = () =>
+  env.withSecurityRulesDisabled(async (context) => {
+    await updateDoc(doc(context.firestore(), 'boards', boardId), { visibility: 'organization' });
+  });
 
 function storage(uid: string | null): FirebaseStorage {
   return (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).storage();
@@ -176,6 +188,22 @@ describe('task attachments', () => {
         await assertSucceeds(getDownloadURL(at(uid, path)));
       }
     }
+  });
+
+  it("keeps a private board's files from the rest of its organization", async () => {
+    const path = attachment();
+    await seed(path);
+    await assertFails(getDownloadURL(at('teammate', path)));
+    await assertFails(attach('teammate', attachment()));
+  });
+
+  it('lets everyone in the organization attach files to an open board, and no one else', async () => {
+    await openToOrganization();
+    const path = attachment();
+    await assertSucceeds(attach('teammate', path));
+    await assertSucceeds(getDownloadURL(at('teammate', path)));
+    await assertFails(getDownloadURL(at('stranger', path)));
+    await assertFails(attach('stranger', attachment()));
   });
 
   it('takes a file as large as the app does, and refuses one over 50 MB', async () => {

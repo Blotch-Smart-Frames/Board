@@ -25,6 +25,22 @@ Board remembers the organization you last chose on each device, and opens in it 
 2. Name it, and pick its color. The color is its mark's, in the menu and as you switch to it.
 3. Choose **Create**. You own it, and Board switches you to it.
 
+## Boards in an organization
+
+Each board belongs to the organization it was made in. The sidebar shows the boards of the organization you're in: yours, those shared with you, and those open to everyone in it. Switch organization to see another's. A link to a board in another of your organizations switches you to it, and keeps the board open.
+
+Boards shared with you from organizations you aren't in are under **Shared with you**, at the bottom of the sidebar, whichever organization you're in.
+
+### Open a board to the whole organization
+
+A new board is for its people alone: you, and whoever you share it with. To open it to everyone in the organization, turn on **Everyone in _organization_ can open it** in **Board settings**. Then anyone in it can find the board in their sidebar, work on it and be given its tasks. Only the board's own people change its settings, or who it's shared with.
+
+### People from outside
+
+Someone shared a board who isn't in its organization is from outside it. Board marks them **External** wherever they appear on the board: its people, the assignees of its tasks, and the assignee filter. Only roles with **Add people from outside** can share a board with them. See [Share a board](./boards/share-a-board.md).
+
+When someone leaves the organization, or is removed from it, they come off its boards, and the boards they owned in it pass to its owner.
+
 ## Organization settings
 
 Choose your picture at the top right, then **Organization settings**. Everyone in an organization can see its settings, its people and its roles. What you can change depends on your role.
@@ -76,7 +92,7 @@ The edit and delete buttons beside a custom role change or delete it. Hold delet
 On **General**:
 
 - **Hand over.** The owner picks someone, then holds **Hold to hand over**. They become the owner, and you become an admin.
-- **Leave.** Anyone but the owner holds **Hold to leave**. You lose the organization's boards and rooms until someone adds you again. The owner hands the organization over first.
+- **Leave.** Anyone but the owner holds **Hold to leave**. You come off the organization's boards, the ones you owned pass to its owner, and you lose its rooms until someone adds you again. The owner hands the organization over first.
 - **Delete.** The owner holds **Hold to delete**. Its boards, offices, rooms and bookings go too, for everyone in it, and it can't be undone.
 
 You can't leave or delete your only organization.

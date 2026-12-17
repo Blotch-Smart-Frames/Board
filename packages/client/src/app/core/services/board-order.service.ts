@@ -6,6 +6,11 @@ export interface BoardFolderData {
   name: string;
   order: string;
   collapsed?: boolean;
+  /**
+   * The organization the folder was made in, whose sidebar shows it. Folders
+   * from before organizations have none.
+   */
+  orgId?: string;
 }
 
 /**

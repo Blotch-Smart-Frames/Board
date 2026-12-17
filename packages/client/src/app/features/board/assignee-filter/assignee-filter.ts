@@ -41,10 +41,14 @@ import type { Collaborator } from '../../../shared/types/board';
               <app-user-avatar
                 [name]="collaborator.name"
                 [photoURL]="collaborator.photoURL"
+                [external]="!!collaborator.isExternal"
                 size="small"
                 [showTooltip]="false"
               />
               {{ collaborator.name }}
+              @if (collaborator.isExternal) {
+                <span class="text-muted-foreground text-xs">External</span>
+              }
             </hlm-select-item>
           }
         </hlm-select-group>
