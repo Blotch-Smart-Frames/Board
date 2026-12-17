@@ -17,12 +17,13 @@ describe('OfficeList', () => {
     expect(screen.getByRole('link', { name: 'Studio' })).toHaveAttribute('href', '/rooms/studio');
   });
 
-  it('shows a spinner while loading', async () => {
+  it('shows placeholder offices while loading', async () => {
     await render(OfficeList, {
       inputs: { offices: [], loading: true },
       providers: [provideRouter([])],
     });
 
+    expect(screen.getByRole('status', { name: 'Loading offices' })).toBeInTheDocument();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 

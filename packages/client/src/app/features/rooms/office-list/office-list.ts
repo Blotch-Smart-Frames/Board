@@ -3,13 +3,13 @@ import { RouterLink, RouterLinkActive } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideBuilding2, lucidePlus } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import { NavListSkeleton } from '../../../shared/components/nav-list-skeleton/nav-list-skeleton';
 import type { Office } from '../../../shared/types/board';
 
 /** The offices you belong to, linking to each, with a button to add one. */
 @Component({
   selector: 'app-office-list',
-  imports: [HlmButton, HlmSpinner, NgIcon, RouterLink, RouterLinkActive],
+  imports: [HlmButton, NavListSkeleton, NgIcon, RouterLink, RouterLinkActive],
   providers: [provideIcons({ lucideBuilding2, lucidePlus })],
   template: `
     <nav class="flex flex-col gap-2" aria-label="Offices">
@@ -27,7 +27,7 @@ import type { Office } from '../../../shared/types/board';
         </button>
       </div>
       @if (loading()) {
-        <hlm-spinner class="size-4" />
+        <app-nav-list-skeleton class="gap-1" label="Loading offices" [rows]="2" />
       } @else {
         <ul class="flex flex-col gap-1">
           @for (office of offices(); track office.id) {

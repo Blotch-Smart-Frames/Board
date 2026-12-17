@@ -25,7 +25,6 @@ import { toast } from '@spartan-ng/brain/sonner';
 import { HlmAlertImports } from '@spartan-ng/helm/alert';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
 import type {
@@ -47,6 +46,7 @@ import {
   OfficeMembersDialog,
   type AssignableRole,
 } from '../office-members-dialog/office-members-dialog';
+import { OfficeSkeleton } from '../office-skeleton/office-skeleton';
 import { RoomCard } from '../room-card/room-card';
 import { RoomDoorDialog } from '../room-door-dialog/room-door-dialog';
 import { RoomFormDialog } from '../room-form-dialog/room-form-dialog';
@@ -78,7 +78,6 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
     HlmAlertImports,
     HlmButton,
     HlmEmptyImports,
-    HlmSpinner,
     HlmToggleGroupImports,
     HoldToConfirm,
     NgIcon,
@@ -86,6 +85,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
     OfficeFormDialog,
     OfficeGoogleDialog,
     OfficeMembersDialog,
+    OfficeSkeleton,
     RoomCard,
     RoomDoorDialog,
     RoomFormDialog,
@@ -272,7 +272,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
           }
         }
       } @else {
-        <hlm-spinner class="mt-10 size-6" />
+        <app-office-skeleton [header]="false" />
       }
     } @else if (store.office() === null) {
       <hlm-empty class="mt-10">
@@ -284,7 +284,7 @@ const facilityKeys = (room: Room) => [...room.amenities, ...(room.customFaciliti
         </hlm-empty-header>
       </hlm-empty>
     } @else {
-      <hlm-spinner class="mt-10 size-6" />
+      <app-office-skeleton />
     }
 
     <app-office-form-dialog

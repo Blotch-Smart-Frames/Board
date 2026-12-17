@@ -20,7 +20,6 @@ import {
   lucideFolderPlus,
 } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 import { toast } from '@spartan-ng/brain/sonner';
 import {
@@ -33,6 +32,7 @@ import { BoardListItem } from '../board-list-item/board-list-item';
 import { BoardFolderHeader } from '../board-folder-header/board-folder-header';
 import { BoardFormDialog } from '../board-form-dialog/board-form-dialog';
 import { isTouchOrMobileSignal } from '../../../core/interop/breakpoint-signal';
+import { NavListSkeleton } from '../../../shared/components/nav-list-skeleton/nav-list-skeleton';
 
 export type ViewMode = 'kanban' | 'timeline';
 
@@ -47,7 +47,7 @@ const folderListId = (folderId: string) => FOLDER_LIST_PREFIX + folderId;
     CdkDrag,
     NgIcon,
     HlmButton,
-    HlmSpinner,
+    NavListSkeleton,
     HlmToggleGroupImports,
     BoardListItem,
     BoardFolderHeader,
@@ -144,9 +144,12 @@ const folderListId = (folderId: string) => FOLDER_LIST_PREFIX + folderId;
 
     @if (!collapsed()) {
       @if (store.isLoading()) {
-        <div class="sidebar-reveal flex items-center justify-center p-8">
-          <hlm-spinner />
-        </div>
+        <app-nav-list-skeleton
+          class="sidebar-reveal flex-1 gap-0.5 p-2"
+          label="Loading boards"
+          [rows]="4"
+          [rowClass]="dragDisabled() ? 'h-9' : 'h-9 ps-7'"
+        />
       } @else {
         <nav
           class="sidebar-reveal flex-1 space-y-0.5 overflow-y-auto p-2"

@@ -14,7 +14,7 @@ import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmSelectImports } from '@spartan-ng/helm/select';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
+import { HlmSkeleton } from '@spartan-ng/helm/skeleton';
 import { RoomsAdminService } from '../../../core/services/rooms-admin.service';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import { HoldToConfirm } from '../../../shared/components/hold-to-confirm/hold-to-confirm';
@@ -61,7 +61,7 @@ function savedCalendar(room: Room): string {
     HlmButton,
     HlmFieldImports,
     HlmSelectImports,
-    HlmSpinner,
+    HlmSkeleton,
     HoldToConfirm,
     DialogBody,
   ],
@@ -194,7 +194,16 @@ function savedCalendar(room: Room): string {
                   </p>
                 }
               } @else {
-                <hlm-spinner class="size-5" aria-label="Loading calendars" />
+                <div class="flex flex-col gap-3" role="status" aria-label="Loading calendars">
+                  @for (room of roomList(); track room.id) {
+                    <div class="flex flex-col gap-2" aria-hidden="true">
+                      <span class="text-sm leading-snug font-medium">{{ room.name }}</span>
+                      <hlm-skeleton class="h-8 rounded-lg" />
+                    </div>
+                  } @empty {
+                    <hlm-skeleton class="h-8 rounded-lg" aria-hidden="true" />
+                  }
+                </div>
               }
             </section>
           }

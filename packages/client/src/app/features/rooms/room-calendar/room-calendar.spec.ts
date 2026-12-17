@@ -170,10 +170,13 @@ describe('RoomCalendar', () => {
     expect(screen.getByRole('region').scrollTop).toBe(384);
   });
 
-  it('shows a spinner until the bookings load', async () => {
+  it('shows a spinner until the bookings load, over the calendar however far it has scrolled', async () => {
     const { container, setBookings } = await setUp('loading');
 
-    expect(container.querySelector('hlm-spinner')).toBeInTheDocument();
+    const spinner = container.querySelector('hlm-spinner');
+    expect(spinner).toBeInTheDocument();
+    // The calendar opens scrolled to the working day: in it, the spinner would sit out of view.
+    expect(screen.getByRole('region')).not.toContainElement(spinner as HTMLElement);
     await setBookings([]);
     expect(container.querySelector('hlm-spinner')).toBeNull();
   });

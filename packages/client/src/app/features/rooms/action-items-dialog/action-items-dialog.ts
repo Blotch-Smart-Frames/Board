@@ -5,6 +5,7 @@ import { HlmDialog, HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmSelectImports } from '@spartan-ng/helm/select';
+import { HlmSkeleton } from '@spartan-ng/helm/skeleton';
 import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import { FIRESTORE_DB } from '../../../core/firebase/firebase.config';
 import { collectionSignal } from '../../../core/interop/signal-interop';
@@ -31,6 +32,7 @@ import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
     HlmFieldImports,
     HlmInput,
     HlmSelectImports,
+    HlmSkeleton,
     HlmSpinner,
     DialogBody,
   ],
@@ -89,7 +91,10 @@ import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
                   </div>
                 }
               } @else {
-                <hlm-spinner class="size-5" />
+                <div class="flex flex-col gap-2" role="status" aria-label="Loading lists">
+                  <span class="text-sm leading-snug font-medium" aria-hidden="true">List</span>
+                  <hlm-skeleton class="h-8 rounded-lg" aria-hidden="true" />
+                </div>
               }
             }
 

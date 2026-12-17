@@ -27,6 +27,9 @@ export class HlmSpinner {
   public readonly ariaLabel = input<string>('Loading', { alias: 'aria-label' });
 
   constructor() {
-    classes(() => 'inline-flex text-[length:--spacing(4)] motion-safe:animate-spin');
+    // Local edit: Spartan sizes the icon by font size, so a size-* class grew the box but not
+    // the icon, which then spun around the box's center rather than its own. The icon fills
+    // the box instead, so size-* sizes the spinner.
+    classes(() => 'inline-flex size-4 shrink-0 motion-safe:animate-spin [--ng-icon__size:100%]');
   }
 }

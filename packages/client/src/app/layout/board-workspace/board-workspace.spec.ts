@@ -77,11 +77,22 @@ describe('BoardWorkspace', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows a loading spinner while the selected board resolves', async () => {
+  it('shows placeholder lists while the selected board resolves', async () => {
     stubMatchMedia();
     await render(BoardWorkspace, { providers: commonProviders('board-1') });
 
-    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading lists' })).toBeInTheDocument();
+  });
+
+  it('shows a spinner rather than placeholder lists while a board loads in the timeline', async () => {
+    stubMatchMedia();
+    const user = userEvent.setup();
+    await render(BoardWorkspace, { providers: commonProviders('board-1') });
+
+    await user.click(screen.getByRole('button', { name: /timeline view/i }));
+
+    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading lists' })).not.toBeInTheDocument();
   });
 
   it('shows "board not found" once loading settles with no board', async () => {

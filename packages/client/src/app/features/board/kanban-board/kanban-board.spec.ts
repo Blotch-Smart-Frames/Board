@@ -205,21 +205,21 @@ describe('KanbanBoard', () => {
     expect(store.addList).toHaveBeenCalledWith({ title: 'New list' });
   });
 
-  it('shows a loading spinner instead of the empty state while lists are still loading', async () => {
+  it('shows placeholder lists instead of the empty state while lists are still loading', async () => {
     const { store, providers } = setup();
     // Lists not yet fetched: empty listsWithTasks but flagged as still loading.
     store.listsWithTasks.set([]);
     store.isLoadingLists.set(true);
     const view = await render(KanbanBoard, { providers });
 
-    expect(view.container.querySelector('hlm-spinner')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading lists' })).toBeInTheDocument();
     expect(screen.queryByText(/no lists yet/i)).not.toBeInTheDocument();
 
     // Once the snapshot arrives with no lists, the genuine empty state replaces it.
     store.isLoadingLists.set(false);
     view.detectChanges();
 
-    expect(view.container.querySelector('hlm-spinner')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading lists' })).not.toBeInTheDocument();
     expect(screen.getByText(/no lists yet/i)).toBeInTheDocument();
   });
 

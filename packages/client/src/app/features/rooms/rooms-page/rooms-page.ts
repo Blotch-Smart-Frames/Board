@@ -4,12 +4,12 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideBuilding2, lucidePlus } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmEmptyImports } from '@spartan-ng/helm/empty';
-import { HlmSpinner } from '@spartan-ng/helm/spinner';
 import type { CreateOfficeInput } from '../../../shared/types/board';
 import { OfficeStore } from '../data/office.store';
 import { OfficesStore } from '../data/offices.store';
 import { OfficeFormDialog } from '../office-form-dialog/office-form-dialog';
 import { OfficeList } from '../office-list/office-list';
+import { OfficeSkeleton } from '../office-skeleton/office-skeleton';
 import { OfficeView } from '../office-view/office-view';
 import { RoomSchedule } from '../room-schedule/room-schedule';
 
@@ -23,10 +23,10 @@ import { RoomSchedule } from '../room-schedule/room-schedule';
   imports: [
     HlmButton,
     HlmEmptyImports,
-    HlmSpinner,
     NgIcon,
     OfficeFormDialog,
     OfficeList,
+    OfficeSkeleton,
     OfficeView,
     RoomSchedule,
   ],
@@ -46,7 +46,7 @@ import { RoomSchedule } from '../room-schedule/room-schedule';
         } @else if (officeStore.officeId()) {
           <app-office-view />
         } @else if (offices.isLoading() || offices.offices().length > 0) {
-          <hlm-spinner class="mt-10 size-6" />
+          <app-office-skeleton />
         } @else {
           <hlm-empty class="mt-10">
             <hlm-empty-header>

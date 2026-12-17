@@ -119,7 +119,7 @@ type ConnectView =
         </div>
       } @else if (state.kind === 'loading') {
         <div hlmCardContent class="flex flex-col items-center gap-3 py-8">
-          <hlm-spinner />
+          <hlm-spinner class="size-6" />
           <h1 id="connect-title" class="text-muted-foreground text-sm">
             Loading connection request…
           </h1>

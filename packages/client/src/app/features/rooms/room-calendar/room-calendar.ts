@@ -118,7 +118,7 @@ const TONES = {
   selector: 'app-room-calendar',
   imports: [HlmSpinner, NgIcon],
   providers: [provideIcons({ lucidePlus })],
-  host: { class: 'block', '(document:keydown.escape)': 'cancelDrag()' },
+  host: { class: 'relative block', '(document:keydown.escape)': 'cancelDrag()' },
   template: `
     <div
       #scroller
@@ -323,13 +323,14 @@ const TONES = {
           </div>
         }
       </div>
-
-      @if (!bookings()) {
-        <div class="absolute inset-0 z-40 flex items-center justify-center">
-          <hlm-spinner class="size-6" />
-        </div>
-      }
     </div>
+
+    <!-- Over the calendar rather than in it, so it stays in view however far it's scrolled. -->
+    @if (!bookings()) {
+      <div class="absolute inset-0 z-40 flex items-center justify-center">
+        <hlm-spinner class="size-6" />
+      </div>
+    }
   `,
 })
 export class RoomCalendar {
