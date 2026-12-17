@@ -85,6 +85,7 @@ function makeStore() {
     formatTime: signal(timeFormatter('en-US', 'Europe/London')),
     currentUserId: signal('alice'),
     canManage: signal(false),
+    attendeeOptions: signal([]),
     roomStatuses: signal(
       new Map<string, RoomStatus>([['r1', { tone: 'free', label: 'Free until 11:00 AM' }]]),
     ),
@@ -412,8 +413,7 @@ describe('RoomSchedule', () => {
     await setUp(store, []);
 
     await user.click(screen.getByRole('button', { name: 'Book' }));
-    const date = await screen.findByLabelText('Date');
-    await user.click(date);
+    await user.click(await screen.findByRole('button', { name: /^Start date:/ }));
     await user.click(await screen.findByRole('gridcell', { name: '15' }));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
     await user.keyboard('{Escape}');
@@ -431,7 +431,7 @@ describe('RoomSchedule', () => {
     await setUp(makeStore(), [booking('b1', 0, 60), booking('b2', 60, 75)]);
 
     await user.click(screen.getByRole('button', { name: 'Book' }));
-    expect(await screen.findByLabelText('Start')).toHaveValue('11:15');
+    expect(await screen.findByLabelText('Start time')).toHaveValue('11:15 AM');
   });
 
   it('suggests the next quarter hour while the bookings are still loading', async () => {
@@ -439,7 +439,7 @@ describe('RoomSchedule', () => {
     await setUp();
 
     await user.click(screen.getByRole('button', { name: 'Book' }));
-    expect(await screen.findByLabelText('Start')).toHaveValue('10:00');
+    expect(await screen.findByLabelText('Start time')).toHaveValue('10:00 AM');
   });
 
   it('books the room and shows the day it was booked for', async () => {
@@ -447,19 +447,17 @@ describe('RoomSchedule', () => {
     const { store } = await setUp(makeStore(), []);
 
     await user.click(screen.getByRole('button', { name: 'Book' }));
-    expect(await screen.findByLabelText('Start')).toHaveValue('10:00');
-    const date = screen.getByLabelText('Date');
-    await user.click(date);
+    expect(await screen.findByLabelText('Start time')).toHaveValue('10:00 AM');
+    await user.click(screen.getByRole('button', { name: /^Start date:/ }));
     await user.click(await screen.findByRole('gridcell', { name: '15' }));
     await user.type(screen.getByLabelText("What's it for?"), 'Offsite prep');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
 
-    expect(store.bookRoom).toHaveBeenCalledWith(
-      'r1',
-      'Offsite prep',
-      Date.UTC(2026, 9, 15, 9, 0),
-      Date.UTC(2026, 9, 15, 9, 30),
-    );
+    expect(store.bookRoom).toHaveBeenCalledWith('r1', {
+      title: 'Offsite prep',
+      start: Date.UTC(2026, 9, 15, 9, 0),
+      end: Date.UTC(2026, 9, 15, 9, 30),
+    });
     expect(
       await screen.findByRole('heading', { name: 'Thursday, October 15' }),
     ).toBeInTheDocument();
@@ -542,17 +540,18 @@ describe('RoomSchedule', () => {
         end: Date.UTC(2026, 9, 15, 13, 30),
       });
       expect(await screen.findByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Date')).toHaveTextContent('Thu, Oct 15, 2026');
-      expect(screen.getByLabelText('Start')).toHaveValue('14:00');
-      expect(screen.getByLabelText('End')).toHaveValue('14:30');
+      expect(screen.getByRole('button', { name: /^Start date:/ })).toHaveAccessibleName(
+        'Start date: Thursday, Oct 15',
+      );
+      expect(screen.getByLabelText('Start time')).toHaveValue('2:00 PM');
+      expect(screen.getByLabelText('End time')).toHaveValue('2:30 PM');
 
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Book' }));
-      expect(store.bookRoom).toHaveBeenCalledWith(
-        'r1',
-        '',
-        Date.UTC(2026, 9, 15, 13, 0),
-        Date.UTC(2026, 9, 15, 13, 30),
-      );
+      expect(store.bookRoom).toHaveBeenCalledWith('r1', {
+        title: '',
+        start: Date.UTC(2026, 9, 15, 13, 0),
+        end: Date.UTC(2026, 9, 15, 13, 30),
+      });
     });
 
     it('keeps the booking form open after the click that picked its slot', async () => {
@@ -575,7 +574,7 @@ describe('RoomSchedule', () => {
 
         expect(screen.getByRole('dialog')).toBeInTheDocument();
         expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
-        expect(screen.getByLabelText('Start')).toHaveValue('14:00');
+        expect(screen.getByLabelText('Start time')).toHaveValue('2:00 PM');
       } finally {
         rect.mockRestore();
       }
@@ -588,7 +587,7 @@ describe('RoomSchedule', () => {
 
       calendar(fixture).bookingOpened.emit(later);
       expect(await screen.findByRole('heading', { name: 'Edit booking' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Start')).toBeEnabled();
+      expect(screen.getByLabelText('Start time')).toBeEnabled();
       const title = screen.getByLabelText("What's it for?");
       await user.clear(title);
       await user.type(title, 'Retro');
@@ -619,8 +618,8 @@ describe('RoomSchedule', () => {
       const { fixture } = await setUp(makeStore(), [now], { view: 'calendar' });
 
       calendar(fixture).bookingOpened.emit(now);
-      expect(await screen.findByLabelText('Start')).toBeDisabled();
-      expect(screen.getByLabelText('End')).toBeEnabled();
+      expect(await screen.findByLabelText('Start time')).toBeDisabled();
+      expect(screen.getByLabelText('End time')).toBeEnabled();
       expect(screen.queryByRole('button', { name: 'Hold to cancel booking' })).toBeNull();
     });
 
@@ -634,7 +633,7 @@ describe('RoomSchedule', () => {
       expect(await screen.findByRole('heading', { name: 'Meeting later' })).toBeInTheDocument();
       expect(screen.getByText('Tuesday, October 13, 11:00 AM – 11:30 AM')).toBeInTheDocument();
       expect(screen.getByText('Booked by Alice')).toBeInTheDocument();
-      expect(screen.queryByLabelText('Start')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Start time')).not.toBeInTheDocument();
     });
   });
 });

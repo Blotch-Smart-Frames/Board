@@ -43,6 +43,13 @@ import {
 export type PickedSlot = TimeSpan;
 
 /**
+ * Whether a press has to be held before it drags: a finger's or a pen's,
+ * which would otherwise scroll the page. A mouse drags straight away.
+ */
+const needsHold = (event: Pick<PointerEvent, 'pointerType'>) =>
+  event.pointerType === 'touch' || event.pointerType === 'pen';
+
+/**
  * A change sent to the server, shown in place of the booking's stored times
  * until a newer version of the booking arrives, so it doesn't jump back while
  * the server answers.
@@ -95,6 +102,16 @@ const MINUTE = 60_000;
 const EDGE_PX = 40;
 /** The most a drag at an edge scrolls the calendar each frame, in pixels. */
 const MAX_SCROLL_PX = 8;
+/**
+ * How long a finger is held still on the calendar before it drags. Until
+ * then a swipe scrolls the page, as it would anywhere else.
+ */
+export const HOLD_MS = 450;
+/**
+ * How long to wait, after a held finger lifts, for a click that may not
+ * come: phones don't send one after a long press.
+ */
+const CLICK_WAIT_MS = 120;
 
 const TONES = {
   own: 'bg-primary text-primary-foreground hover:bg-primary/90',
@@ -113,6 +130,10 @@ const TONES = {
  * or drag on one to book it. Drag a booking to move it, or its top or bottom
  * edge to change when it starts or ends; click one to open it. A drag near the
  * top or bottom scrolls the calendar. Times are on the office's wall clock.
+ *
+ * On a touch screen a swipe scrolls, and a tap books or opens as a click
+ * does: a finger drags only once it's been held still for a moment, which
+ * a buzz confirms where the phone can.
  */
 @Component({
   selector: 'app-room-calendar',
@@ -154,7 +175,8 @@ const TONES = {
       </div>
 
       <div
-        class="relative grid select-none"
+        #surface
+        class="relative grid select-none [-webkit-touch-callout:none]"
         [class]="dragCursor()"
         [style.grid-template-columns]="columnsTemplate()"
         [style.height.px]="dayHeight"
@@ -163,6 +185,7 @@ const TONES = {
         (pointercancel)="cancelDrag()"
         (pointerleave)="onPointerLeave()"
         (click)="onGridClick()"
+        (contextmenu)="onContextMenu($event)"
       >
         <div class="relative" aria-hidden="true">
           @for (label of hourLabels; track $index) {
@@ -220,7 +243,6 @@ const TONES = {
                 [class.gap-1]="block.compact"
                 [class.py-1]="!block.compact"
                 [class.items-center]="block.compact"
-                [class.pointer-fine:touch-none]="block.canMove"
                 [class.cursor-grab]="block.canMove"
                 [style.top.px]="block.top"
                 [style.height.px]="block.height"
@@ -335,6 +357,7 @@ const TONES = {
 })
 export class RoomCalendar {
   private readonly store = inject(OfficeStore);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly locale = inject(LOCALE_ID);
   private readonly document = inject(DOCUMENT);
 
@@ -345,15 +368,13 @@ export class RoomCalendar {
 
   /** A slot was clicked or dragged out, to book. */
   readonly slotPicked = output<PickedSlot>();
-  /**
-   * A booking was clicked, to see or edit it. On a touch screen a swipe
-   * scrolls the calendar rather than dragging, so a tap is how to change one.
-   */
+  /** A booking was clicked or tapped, to see or edit it. */
   readonly bookingOpened = output<Booking>();
 
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
   private readonly header = viewChild.required<ElementRef<HTMLElement>>('header');
   private readonly grid = viewChild.required<ElementRef<HTMLElement>>('grid');
+  private readonly surface = viewChild.required<ElementRef<HTMLElement>>('surface');
 
   protected readonly hourPx = HOUR_PX;
   protected readonly pxPerMinute = PX_PER_MINUTE;
@@ -386,8 +407,29 @@ export class RoomCalendar {
    * that click for one outside it, and close, if it opened any sooner.
    */
   private picked: PickedSlot | null = null;
+  /** Counts down a finger's hold, until it can drag. */
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Waits for the click after a long press, which may not come. */
+  private clickTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private readonly stopScrollOnDestroy = inject(DestroyRef).onDestroy(() => this.stopAutoScroll());
+  private readonly stopTimersOnDestroy = inject(DestroyRef).onDestroy(() => {
+    this.stopAutoScroll();
+    this.stopHold();
+    this.stopClickWait();
+  });
+
+  /**
+   * Once a finger is dragging, the page mustn't scroll under it. Only a
+   * listener that isn't passive can stop that, which a template's can't say.
+   */
+  private readonly holdPageStill = afterNextRender(() => {
+    const surface = this.surface().nativeElement;
+    const still = (event: TouchEvent) => {
+      if (this.drag.active() && !this.drag.waiting() && event.cancelable) event.preventDefault();
+    };
+    surface.addEventListener('touchmove', still, { passive: false });
+    this.destroyRef.onDestroy(() => surface.removeEventListener('touchmove', still));
+  });
 
   // Open on the current time when today is on show, otherwise on the morning.
   private readonly openOnNow = afterNextRender(() => {
@@ -454,6 +496,8 @@ export class RoomCalendar {
     // The booking being dragged keeps its place, as an outline, and keeps the
     // pointer: its ghost is drawn separately.
     const dragged = this.drag.preview()?.booking?.id;
+    // Held by a finger, ready to move.
+    const lifted = this.drag.lifted()?.id;
     const spans = new Map(this.spans().map((span) => [span.booking.id, span]));
     const columns: Block[][] = this.days().map(() => []);
     for (const segment of layoutSpans([...spans.values()], this.days(), zone)) {
@@ -472,13 +516,15 @@ export class RoomCalendar {
       const tone =
         booking.id === dragged
           ? TONES.origin
-          : booking.status === 'ended'
-            ? TONES.ended
-            : booking.source === 'google'
-              ? TONES.google
-              : access.canEdit
-                ? TONES.own
-                : TONES.other;
+          : booking.id === lifted
+            ? `${TONES.dragging} motion-safe:scale-[1.02]`
+            : booking.status === 'ended'
+              ? TONES.ended
+              : booking.source === 'google'
+                ? TONES.google
+                : access.canEdit
+                  ? TONES.own
+                  : TONES.other;
       columns[segment.column]!.push({
         key: `${booking.id}:${segment.column}`,
         segment,
@@ -549,13 +595,15 @@ export class RoomCalendar {
 
   protected onSlotPointerDown(event: PointerEvent, column: number): void {
     this.picked = null;
+    this.stopClickWait();
     if (event.button !== 0) return;
     const point = this.locate(event);
     // Nothing to book in the past.
     if (!this.drag.slotAt(point)) return;
     this.dragged = false;
     this.press(event);
-    this.drag.begin('create', event, point, { column });
+    this.drag.begin('create', event, point, { column }, { held: needsHold(event) });
+    this.startHold(event);
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
   }
 
@@ -563,21 +611,30 @@ export class RoomCalendar {
     // Never start a new booking from a press on one; a booking that can't move still opens on click.
     event.stopPropagation();
     this.picked = null;
+    this.stopClickWait();
     if (event.button !== 0) return;
     this.dragged = false;
     const allowed = kind === 'resize-end' ? block.canResizeEnd : block.canMove;
     if (!allowed) return;
     this.press(event);
-    this.drag.begin(kind, event, this.locate(event), {
-      booking: block.segment.booking,
-      column: block.segment.column,
-    });
+    this.drag.begin(
+      kind,
+      event,
+      this.locate(event),
+      { booking: block.segment.booking, column: block.segment.column },
+      { held: needsHold(event) },
+    );
+    this.startHold(event);
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
   }
 
   protected onPointerMove(event: PointerEvent): void {
     this.pointer = event;
+    const waiting = this.drag.waiting();
     this.drag.move(event, this.locate(event));
+    // A finger that moved before it was held is scrolling the page.
+    if (waiting && !this.drag.active()) this.stopHold();
+    if (this.drag.waiting()) return;
     if (this.drag.active()) {
       this.followEdges(event.clientY);
       return;
@@ -606,11 +663,18 @@ export class RoomCalendar {
   }
 
   protected onPointerUp(event: PointerEvent): void {
-    this.stopAutoScroll();
+    // A finger held long enough to drag: the phone may send no click after it.
+    const held = needsHold(event) && this.drag.active() && !this.drag.waiting();
     const result = this.drag.end(event);
+    // Another finger lifting leaves the press that's still down, and its hold, alone.
+    if (!this.drag.active()) {
+      this.stopAutoScroll();
+      this.stopHold();
+    }
     if (!result) return;
     if (result.kind === 'pick') {
       this.picked = { start: result.start, end: result.end };
+      if (held) this.clickTimer = setTimeout(() => this.onGridClick(), CLICK_WAIT_MS);
       return;
     }
     this.dragged = true;
@@ -618,6 +682,7 @@ export class RoomCalendar {
   }
 
   protected onGridClick(): void {
+    this.stopClickWait();
     const picked = this.picked;
     this.picked = null;
     if (picked) this.slotPicked.emit(picked);
@@ -635,7 +700,36 @@ export class RoomCalendar {
     // Escape mid-drag: the pointer still comes up on the booking, which mustn't open.
     if (this.drag.moved()) this.dragged = true;
     this.stopAutoScroll();
+    this.stopHold();
     this.drag.cancel();
+  }
+
+  /** A long press on a phone brings up its menu; not while it's dragging here. */
+  protected onContextMenu(event: Event): void {
+    if (this.drag.active()) event.preventDefault();
+  }
+
+  /** A finger's press can drag once it's been held still for {@link HOLD_MS}. */
+  private startHold(event: PointerEvent): void {
+    this.stopHold();
+    if (!needsHold(event)) return;
+    // Whatever ends the press stops the timer, so the press is still down when it fires.
+    this.holdTimer = setTimeout(() => {
+      this.holdTimer = null;
+      this.drag.arm();
+      // A buzz says it's picked up, where the phone can.
+      navigator.vibrate?.(10);
+    }, HOLD_MS);
+  }
+
+  private stopHold(): void {
+    if (this.holdTimer !== null) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+  }
+
+  private stopClickWait(): void {
+    if (this.clickTimer !== null) clearTimeout(this.clickTimer);
+    this.clickTimer = null;
   }
 
   /**

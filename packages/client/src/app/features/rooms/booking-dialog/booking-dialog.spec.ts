@@ -1,22 +1,48 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
-import { BookingDialog, type BookingEdit, type BookingRequest } from './booking-dialog';
-import type { BookingSlotDraft } from '../data/room-time';
+import { provideMarkdown } from 'ngx-markdown';
+import {
+  BookingDialog,
+  type BookingEdit,
+  type BookingRequest,
+  type BookingSlot,
+} from './booking-dialog';
+import type { AttendeeChoice } from '../data/attendees';
 
-const SLOT: BookingSlotDraft = { date: '2026-10-13', start: '10:00', end: '10:30' };
+/** 9:00 in London on 13 October (summer time). */
+const NOW = Date.UTC(2026, 9, 13, 8, 0);
+/** 10:00 to 10:30 in London on 13 October. */
+const SLOT: BookingSlot = { start: Date.UTC(2026, 9, 13, 9, 0), end: Date.UTC(2026, 9, 13, 9, 30) };
+const PEOPLE: AttendeeChoice[] = [
+  { uid: 'u-bob', name: 'Bob Builder', email: 'bob@example.com' },
+  { uid: 'u-cat', name: 'Cat Stevens', email: 'cat@example.com' },
+];
 
 async function open(
-  slot: BookingSlotDraft = SLOT,
+  slot: BookingSlot = SLOT,
   saveHandler: (booking: BookingRequest) => Promise<unknown> = vi.fn().mockResolvedValue('b1'),
 ) {
   const view = await render(BookingDialog, {
-    inputs: { roomName: 'Boardroom', timeZone: 'Europe/London', saveHandler },
+    inputs: {
+      roomName: 'Boardroom',
+      timeZone: 'Europe/London',
+      now: NOW,
+      people: PEOPLE,
+      saveHandler,
+    },
+    providers: [provideMarkdown()],
   });
   view.fixture.componentInstance.open(slot);
   view.fixture.detectChanges();
   await view.fixture.whenStable();
   return { ...view, saveHandler };
 }
+
+const startDate = () => screen.getByRole('button', { name: /^Start date:/ });
+const endDate = () => screen.getByRole('button', { name: /^End date:/ });
+const startTime = () => screen.getByLabelText('Start time');
+const endTime = () => screen.getByLabelText('End time');
+const option = (name: RegExp) => screen.getByRole('option', { name });
 
 describe('BookingDialog', () => {
   it('shows the room, the time zone and the suggested slot', async () => {
@@ -25,20 +51,12 @@ describe('BookingDialog', () => {
     expect(await screen.findByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
     expect(screen.getByText('Times are in Europe/London.')).toBeInTheDocument();
     expect(screen.getByLabelText("What's it for?")).toHaveValue('');
-    expect(screen.getByLabelText('Date')).toHaveTextContent('Tue, Oct 13, 2026');
-    expect(screen.getByLabelText('Start')).toHaveValue('10:00');
-    expect(screen.getByLabelText('End')).toHaveValue('10:30');
-  });
-
-  it('needs a date again when the chosen day is picked again', async () => {
-    const user = userEvent.setup();
-    await open();
-
-    await user.click(await screen.findByLabelText('Date'));
-    await user.click(await screen.findByRole('gridcell', { name: '13' }));
-
-    expect(screen.getByLabelText('Date')).toHaveTextContent('Pick a date');
-    expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+    expect(startDate()).toHaveAccessibleName('Start date: Tuesday, Oct 13');
+    expect(startTime()).toHaveValue('10:00 AM');
+    expect(endDate()).toHaveAccessibleName('End date: Tuesday, Oct 13');
+    expect(endTime()).toHaveValue('10:30 AM');
+    expect(screen.getByLabelText('Attendees')).toHaveValue('');
+    expect(screen.getByLabelText('Description')).toHaveValue('');
   });
 
   it("books the slot in the office's time zone and closes", async () => {
@@ -49,19 +67,136 @@ describe('BookingDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Book' }));
 
     // 10:00 in London on 13 October is 09:00 UTC (summer time).
-    expect(saveHandler).toHaveBeenCalledWith({
-      title: 'Planning',
-      start: Date.UTC(2026, 9, 13, 9, 0),
-      end: Date.UTC(2026, 9, 13, 9, 30),
-    });
+    expect(saveHandler).toHaveBeenCalledWith({ title: 'Planning', ...SLOT });
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Book Boardroom' })).not.toBeInTheDocument(),
     );
   });
 
+  it("opens a day's month under the start, and moves the meeting there whole", async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open();
+
+    await user.click(startDate());
+    expect(startDate()).toHaveAttribute('aria-expanded', 'true');
+    // Nothing before today.
+    expect(screen.getByRole('gridcell', { name: '12' })).toBeDisabled();
+    await user.click(screen.getByRole('gridcell', { name: '14' }));
+
+    expect(screen.queryByRole('grid')).not.toBeInTheDocument();
+    expect(startDate()).toHaveAccessibleName('Start date: Wednesday, Oct 14');
+    expect(endDate()).toHaveAccessibleName('End date: Wednesday, Oct 14');
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(saveHandler).toHaveBeenCalledWith({
+      title: '',
+      start: Date.UTC(2026, 9, 14, 9, 0),
+      end: Date.UTC(2026, 9, 14, 9, 30),
+    });
+  });
+
+  it('lists start times by the quarter hour, greying out those gone by, and keeps the length', async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open();
+
+    await user.click(startTime());
+    expect(screen.getByRole('listbox', { name: 'Start times' })).toBeInTheDocument();
+    expect(option(/^8:45 AM$/)).toHaveAttribute('aria-disabled', 'true');
+    expect(option(/^9:00 AM$/)).not.toHaveAttribute('aria-disabled');
+    expect(option(/^10:00 AM$/)).toHaveAttribute('aria-selected', 'true');
+    await user.click(option(/^11:15 AM$/));
+
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(startTime()).toHaveValue('11:15 AM');
+    expect(endTime()).toHaveValue('11:45 AM');
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(saveHandler).toHaveBeenCalledWith({
+      title: '',
+      start: Date.UTC(2026, 9, 13, 10, 15),
+      end: Date.UTC(2026, 9, 13, 10, 45),
+    });
+  });
+
+  it('lists end times with how long the meeting would be, into the next day', async () => {
+    const user = userEvent.setup();
+    // 9:00 PM to 9:30 PM.
+    await open({ start: Date.UTC(2026, 9, 13, 20, 0), end: Date.UTC(2026, 9, 13, 20, 30) });
+
+    await user.click(endTime());
+    const list = screen.getByRole('listbox', { name: 'End times' });
+    const options = within(list).getAllByRole('option');
+    expect(options[0]).toHaveTextContent('9:15 PM15 min');
+    // Up to 12 hours: 9:00 AM the next day.
+    expect(options.at(-1)).toHaveTextContent('9:00 AM12 hr');
+    await user.click(option(/^1:00 AM/));
+
+    expect(endTime()).toHaveValue('1:00 AM');
+    expect(endDate()).toHaveAccessibleName('End date: Wednesday, Oct 14');
+  });
+
+  it('takes a time typed by hand, and an end before the start as the next day', async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open();
+
+    await user.clear(startTime());
+    await user.type(startTime(), '2pm{Enter}');
+    expect(startTime()).toHaveValue('2:00 PM');
+    expect(endTime()).toHaveValue('2:30 PM');
+    // Enter takes the time, rather than booking.
+    expect(saveHandler).not.toHaveBeenCalled();
+
+    await user.clear(endTime());
+    await user.type(endTime(), '0130');
+    await user.tab();
+    expect(endTime()).toHaveValue('1:30 AM');
+    expect(endDate()).toHaveAccessibleName('End date: Wednesday, Oct 14');
+
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+    expect(saveHandler).toHaveBeenCalledWith({
+      title: '',
+      start: Date.UTC(2026, 9, 13, 13, 0),
+      end: Date.UTC(2026, 9, 14, 0, 30),
+    });
+  });
+
+  it('drops a typed time it can read no time in', async () => {
+    const user = userEvent.setup();
+    await open();
+
+    await user.clear(startTime());
+    await user.type(startTime(), 'soon');
+    await user.tab();
+
+    expect(startTime()).toHaveValue('10:00 AM');
+  });
+
+  it('moves through the list with the arrow keys, and Escape closes it but not the dialog', async () => {
+    const user = userEvent.setup();
+    await open();
+
+    await user.click(endTime());
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
+
+    await user.keyboard('{ArrowDown}');
+    expect(endTime()).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(endTime()).toHaveValue('11:00 AM');
+  });
+
+  it('closes what it opened when someone presses elsewhere', async () => {
+    const user = userEvent.setup();
+    await open();
+
+    await user.click(startDate());
+    expect(screen.getByRole('grid')).toBeInTheDocument();
+    await user.click(screen.getByLabelText("What's it for?"));
+    expect(screen.queryByRole('grid')).not.toBeInTheDocument();
+  });
+
   it('needs the meeting to end after it starts', async () => {
     const user = userEvent.setup();
-    const { saveHandler } = await open({ date: '2026-10-13', start: '11:00', end: '10:00' });
+    const { saveHandler } = await open({ start: SLOT.end, end: SLOT.start });
 
     expect(await screen.findByText('The meeting must end after it starts')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
@@ -69,26 +204,52 @@ describe('BookingDialog', () => {
     expect(saveHandler).not.toHaveBeenCalled();
   });
 
-  it('books a slot that runs to midnight, or past it, as ending the next day', async () => {
+  it('needs the meeting to last no more than 12 hours', async () => {
     const user = userEvent.setup();
-    const { saveHandler } = await open({ date: '2026-10-13', start: '23:45', end: '00:00' });
+    // 9:00 PM to 9:30 PM.
+    await open({ start: Date.UTC(2026, 9, 13, 20, 0), end: Date.UTC(2026, 9, 13, 20, 30) });
 
-    expect(await screen.findByText('Ends the next day.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Book' }));
+    // The end can be on its own day or the next, as 12 hours from 9:00 PM is.
+    await user.click(endDate());
+    expect(screen.getByRole('gridcell', { name: '15' })).toBeDisabled();
+    await user.click(screen.getByRole('gridcell', { name: '14' }));
 
-    // 23:45 on 13 October to midnight, in London's summer time.
-    expect(saveHandler).toHaveBeenCalledWith({
-      title: '',
-      start: Date.UTC(2026, 9, 13, 22, 45),
-      end: Date.UTC(2026, 9, 13, 23, 0),
-    });
+    expect(endDate()).toHaveAccessibleName('End date: Wednesday, Oct 14');
+    expect(screen.getByText('A booking can be at most 12 hours long')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
   });
 
-  it('needs a date and times, and keeps the title short', async () => {
-    await open({ date: '', start: '', end: '' });
+  it('keeps the title and description short', async () => {
+    await open();
 
-    expect(await screen.findByRole('button', { name: 'Book' })).toBeDisabled();
-    expect(screen.getByLabelText("What's it for?")).toHaveAttribute('maxlength', '120');
+    expect(await screen.findByLabelText("What's it for?")).toHaveAttribute('maxlength', '120');
+    fireEvent.input(screen.getByLabelText('Description'), { target: { value: 'x'.repeat(5001) } });
+    expect(await screen.findByText('Keep the description under 5,000 characters')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+  });
+
+  it('books with a description and the people asked, members by id and guests by email', async () => {
+    const user = userEvent.setup();
+    const { saveHandler } = await open();
+
+    const attendees = screen.getByLabelText('Attendees');
+    await user.type(attendees, 'bui');
+    await user.click(await screen.findByRole('option', { name: /Bob Builder/ }));
+    await user.type(attendees, 'Guest@Example.com');
+    await user.click(await screen.findByRole('option', { name: 'Add guest@example.com' }));
+    // A member's address finds the member, not a guest.
+    await user.type(attendees, 'cat@example.com');
+    expect(screen.queryByRole('option', { name: /^Add/ })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('option', { name: /Cat Stevens/ }));
+    await user.type(screen.getByLabelText('Description'), '## Agenda');
+    await user.click(screen.getByRole('button', { name: 'Book' }));
+
+    expect(saveHandler).toHaveBeenCalledWith({
+      title: '',
+      ...SLOT,
+      description: '## Agenda',
+      attendees: [{ uid: 'u-bob' }, { email: 'guest@example.com' }, { uid: 'u-cat' }],
+    });
   });
 
   it("shows the server's reason when it refuses", async () => {
@@ -110,12 +271,17 @@ describe('BookingDialog', () => {
   });
 
   describe('when reopened while a booking is still being made', () => {
+    const LATER: BookingSlot = {
+      start: Date.UTC(2026, 9, 14, 8, 0),
+      end: Date.UTC(2026, 9, 14, 8, 30),
+    };
+
     async function reopenDuringSave(finish: Promise<unknown>) {
       const user = userEvent.setup();
       const view = await open(SLOT, vi.fn().mockReturnValueOnce(finish));
       await user.click(await screen.findByRole('button', { name: 'Book' }));
       view.fixture.componentInstance.close();
-      view.fixture.componentInstance.open({ date: '2026-10-14', start: '09:00', end: '09:30' });
+      view.fixture.componentInstance.open(LATER);
       view.fixture.detectChanges();
       await view.fixture.whenStable();
       return view;
@@ -129,7 +295,7 @@ describe('BookingDialog', () => {
       await view.fixture.whenStable();
 
       expect(screen.getByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Date')).toHaveTextContent('Wed, Oct 14, 2026');
+      expect(startDate()).toHaveAccessibleName('Start date: Wednesday, Oct 14');
       expect(await screen.findByRole('button', { name: 'Book' })).toBeEnabled();
     });
 
@@ -145,11 +311,7 @@ describe('BookingDialog', () => {
       await view.fixture.whenStable();
       await user.click(await screen.findByRole('button', { name: 'Book' }));
 
-      expect(view.saveHandler).toHaveBeenLastCalledWith({
-        title: '',
-        start: Date.UTC(2026, 9, 14, 8, 0),
-        end: Date.UTC(2026, 9, 14, 8, 30),
-      });
+      expect(view.saveHandler).toHaveBeenLastCalledWith({ title: '', ...LATER });
     });
 
     it("doesn't show the earlier booking's error in the new draft", async () => {
@@ -181,6 +343,11 @@ describe('BookingDialog', () => {
       title: 'Planning',
       start: Date.UTC(2026, 9, 13, 9, 0, 20),
       end: Date.UTC(2026, 9, 13, 9, 30, 20),
+      description: 'Bring **numbers**',
+      attendees: [
+        { uid: 'u-bob', name: 'Bob Builder', email: 'bob@example.com' },
+        { uid: null, name: 'guest@example.com', email: 'guest@example.com' },
+      ],
       startLocked: false,
       canCancel: true,
     };
@@ -199,9 +366,12 @@ describe('BookingDialog', () => {
         inputs: {
           roomName: 'Boardroom',
           timeZone: 'Europe/London',
+          now: NOW,
+          people: PEOPLE,
           saveHandler,
           ...(cancelHandler && { cancelHandler }),
         },
+        providers: [provideMarkdown()],
       });
       view.fixture.componentInstance.edit(booking);
       view.fixture.detectChanges();
@@ -216,30 +386,36 @@ describe('BookingDialog', () => {
       if (!footer) throw new Error('The dialog has no footer');
       return within(footer).getByRole('button', { name: 'Close' });
     };
+    const chips = () =>
+      [...document.querySelectorAll('[data-slot="combobox-chip"]')].map((chip) =>
+        chip.textContent?.trim(),
+      );
 
     it('opens on the booking', async () => {
       await edit();
 
       expect(await screen.findByRole('heading', { name: 'Edit booking' })).toBeInTheDocument();
       expect(screen.getByLabelText("What's it for?")).toHaveValue('Planning');
-      expect(screen.getByLabelText('Date')).toHaveTextContent('Tue, Oct 13, 2026');
-      expect(screen.getByLabelText('Start')).toHaveValue('10:00');
-      expect(screen.getByLabelText('End')).toHaveValue('10:30');
-      expect(screen.getByLabelText('Start')).toBeEnabled();
+      expect(startDate()).toHaveAccessibleName('Start date: Tuesday, Oct 13');
+      expect(startTime()).toHaveValue('10:00 AM');
+      expect(endTime()).toHaveValue('10:30 AM');
+      expect(startTime()).toBeEnabled();
+      expect(chips()).toEqual(['Bob Builder', 'guest@example.com']);
+      expect(screen.getByLabelText('Description')).toHaveValue('Bring **numbers**');
       expect(close()).toBeEnabled();
       expect(hold()).toBeEnabled();
       expect(screen.queryByText(/only its end can change/)).not.toBeInTheDocument();
     });
 
-    it('saves the changes, keeping a time left alone to the second', async () => {
+    it('saves the changes, keeping a time left alone to the second and details left alone out', async () => {
       const user = userEvent.setup();
       const { saveHandler } = await edit();
 
       const title = await screen.findByLabelText("What's it for?");
       await user.clear(title);
       await user.type(title, 'Roadmap');
-      await user.clear(screen.getByLabelText('End'));
-      await user.type(screen.getByLabelText('End'), '11:00');
+      await user.click(endTime());
+      await user.click(option(/^11:00 AM/));
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
       expect(saveHandler).toHaveBeenCalledWith({
@@ -253,19 +429,22 @@ describe('BookingDialog', () => {
       );
     });
 
-    it('moves the booking to another day', async () => {
+    it('sends a changed description and list of people', async () => {
       const user = userEvent.setup();
       const { saveHandler } = await edit();
 
-      const date = await screen.findByLabelText('Date');
-      await user.click(date);
-      await user.click(await screen.findByRole('gridcell', { name: '14' }));
+      const description = await screen.findByLabelText('Description');
+      await user.clear(description);
+      await user.type(description, 'New notes');
+      await user.click(screen.getByRole('button', { name: 'Remove guest@example.com' }));
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
       expect(saveHandler).toHaveBeenCalledWith({
         title: 'Planning',
-        start: Date.UTC(2026, 9, 14, 9, 0),
-        end: Date.UTC(2026, 9, 14, 9, 30),
+        start: EDIT.start,
+        end: EDIT.end,
+        description: 'New notes',
+        attendees: [{ uid: 'u-bob' }],
         bookingId: 'b1',
       });
     });
@@ -279,10 +458,9 @@ describe('BookingDialog', () => {
         end: Date.UTC(2026, 9, 14, 0, 0),
       });
 
-      expect(await screen.findByLabelText('End')).toHaveValue('01:00');
-      expect(screen.getByText('Ends the next day.')).toBeInTheDocument();
-      const date = screen.getByLabelText('Date');
-      await user.click(date);
+      expect(endTime()).toHaveValue('1:00 AM');
+      expect(endDate()).toHaveAccessibleName('End date: Wednesday, Oct 14');
+      await user.click(startDate());
       await user.click(await screen.findByRole('gridcell', { name: '15' }));
       await user.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -304,10 +482,10 @@ describe('BookingDialog', () => {
       };
       const { saveHandler } = await edit(booking);
 
-      expect(await screen.findByLabelText('Start')).toHaveValue('01:45');
-      expect(screen.getByLabelText('End')).toHaveValue('01:15');
+      expect(startTime()).toHaveValue('1:45 AM');
+      expect(endTime()).toHaveValue('1:15 AM');
+      expect(endDate()).toHaveAccessibleName('End date: Sunday, Oct 25');
       expect(screen.queryByText('The meeting must end after it starts')).not.toBeInTheDocument();
-      expect(screen.queryByText('Ends the next day.')).not.toBeInTheDocument();
       const title = screen.getByLabelText("What's it for?");
       await user.clear(title);
       await user.type(title, 'Retro');
@@ -326,9 +504,9 @@ describe('BookingDialog', () => {
       const { saveHandler } = await edit({ ...EDIT, startLocked: true, canCancel: false });
 
       expect(await screen.findByText(/only its end can change/)).toBeInTheDocument();
-      expect(screen.getByLabelText('Date')).toBeDisabled();
-      expect(screen.getByLabelText('Start')).toBeDisabled();
-      expect(screen.getByLabelText('End')).toBeEnabled();
+      expect(startDate()).toBeDisabled();
+      expect(startTime()).toBeDisabled();
+      expect(endTime()).toBeEnabled();
       expect(screen.queryByRole('button', { name: 'Hold to cancel booking' })).toBeNull();
 
       await user.click(screen.getByRole('button', { name: 'Save' }));

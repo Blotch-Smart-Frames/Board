@@ -214,6 +214,132 @@ describe("roomsBooking", () => {
     });
   });
 
+  describe("descriptions and attendees", () => {
+    const seedProfiles = () => {
+      db.seed("users/u-bob", { email: "bob@example.com", displayName: "Bob Builder" });
+      db.seed("users/u-admin", { email: "admin@example.com", displayName: "" });
+      // Not in the office.
+      db.seed("users/u-eve", { email: "eve@example.com", displayName: "Eve" });
+    };
+
+    it("keeps a trimmed description, and leaves out an empty one", async () => {
+      const { bookingId } = await call(as("u-alice", create({ description: "  ## Agenda\n- Plan  " })));
+      expect(booking(bookingId)).toMatchObject({ description: "## Agenda\n- Plan" });
+      const { bookingId: plain } = await call(
+        as("u-alice", create({ start: NOW + 120 * MINUTE, end: NOW + 150 * MINUTE, description: "   " })),
+      );
+      expect(booking(plain)).not.toHaveProperty("description");
+      expect(booking(plain)).not.toHaveProperty("attendees");
+      await expectError(
+        call(as("u-alice", create({ description: "x".repeat(5001) }))),
+        "invalid-argument",
+        "Keep the description under 5,000 characters.",
+      );
+    });
+
+    it("names members from their profiles, and lists anyone else as a guest by email", async () => {
+      seedProfiles();
+      const { bookingId } = await call(
+        as(
+          "u-alice",
+          create({
+            attendees: [
+              { uid: "u-bob" },
+              { email: " Guest@Example.com " },
+              // A member typed in by address is the member.
+              { email: "ADMIN@example.com" },
+              // Someone outside the office is a guest, whatever their profile says.
+              { email: "eve@example.com" },
+              // Each person once.
+              { email: "bob@example.com" },
+              { uid: "u-admin" },
+              { email: "guest@example.com" },
+            ],
+          }),
+        ),
+      );
+      expect(booking(bookingId)["attendees"]).toEqual([
+        { uid: "u-bob", name: "Bob Builder", email: "bob@example.com" },
+        { uid: null, name: "guest@example.com", email: "guest@example.com" },
+        { uid: "u-admin", name: "admin@example.com", email: "admin@example.com" },
+        { uid: null, name: "eve@example.com", email: "eve@example.com" },
+      ]);
+    });
+
+    it("names a member without a profile as a Board user", async () => {
+      const { bookingId } = await call(as("u-alice", create({ attendees: [{ uid: "u-bob" }] })));
+      expect(booking(bookingId)["attendees"]).toEqual([{ uid: "u-bob", name: "Board user", email: null }]);
+    });
+
+    it("only picks members by id, and checks addresses and the limit", async () => {
+      seedProfiles();
+      await expectError(
+        call(as("u-alice", create({ attendees: [{ uid: "u-eve" }] }))),
+        "invalid-argument",
+        "Only people in the office can be picked by name. Add anyone else by email.",
+      );
+      await expectError(
+        call(as("u-alice", create({ attendees: [{ email: "not an address" }] }))),
+        "invalid-argument",
+        '"not an address" isn\'t an email address.',
+      );
+      const many = Array.from({ length: 51 }, (_, i) => ({ email: `p${i}@example.com` }));
+      await expectError(
+        call(as("u-alice", create({ attendees: many }))),
+        "invalid-argument",
+        "A meeting can have at most 50 attendees.",
+      );
+      await expectError(
+        call(as("u-alice", create({ attendees: [{ name: "Nobody" }] }))),
+        "invalid-argument",
+        "That booking request isn't valid.",
+      );
+    });
+
+    it("finds members by address across more than one lookup", async () => {
+      const emails = Array.from({ length: 35 }, (_, i) => `p${i}@example.com`);
+      db.seed("users/u-bob", { email: emails[34], displayName: "Bob" });
+      const { bookingId } = await call(
+        as("u-alice", create({ attendees: emails.map((email) => ({ email })) })),
+      );
+      const attendees = booking(bookingId)["attendees"] as { uid: string | null }[];
+      expect(attendees).toHaveLength(35);
+      expect(attendees[34]).toEqual({ uid: "u-bob", name: "Bob", email: emails[34] });
+    });
+
+    it("changes them on an edit, and keeps them when an edit leaves them out", async () => {
+      seedProfiles();
+      seedBooking("b1", { description: "Old notes", attendees: [{ uid: null, name: "a@example.com", email: "a@example.com" }] });
+      const update = (fields: Record<string, unknown> = {}) => ({
+        action: "update",
+        officeId: "o1",
+        bookingId: "b1",
+        start: NOW + 60 * MINUTE,
+        end: NOW + 120 * MINUTE,
+        ...fields,
+      });
+      await call(as("u-alice", update()));
+      expect(booking("b1")).toMatchObject({
+        description: "Old notes",
+        attendees: [{ uid: null, name: "a@example.com", email: "a@example.com" }],
+      });
+      await call(as("u-alice", update({ description: " New notes ", attendees: [{ uid: "u-bob" }] })));
+      expect(booking("b1")).toMatchObject({
+        description: "New notes",
+        attendees: [{ uid: "u-bob", name: "Bob Builder", email: "bob@example.com" }],
+      });
+      await call(as("u-alice", update({ description: "", attendees: [] })));
+      expect(booking("b1")).toMatchObject({ description: "", attendees: [] });
+      // Only the organizer and admins change them.
+      await expectError(call(as("u-bob", update({ description: "Mine now" }))), "permission-denied");
+      await expectError(
+        call(as("u-alice", update({ attendees: [{ uid: "u-eve" }] }))),
+        "invalid-argument",
+        "Only people in the office can be picked by name. Add anyone else by email.",
+      );
+    });
+  });
+
   describe("cancel", () => {
     const cancel = { action: "cancel", officeId: "o1", bookingId: "b1" };
 

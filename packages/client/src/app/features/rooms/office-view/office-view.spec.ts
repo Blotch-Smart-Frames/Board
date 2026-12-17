@@ -58,6 +58,7 @@ function makeStore(role: OfficeRole = 'owner', facilities: OfficeFacilities = {}
     facilities: signal(facilities),
     facilityOptions: signal(facilityOptions(facilities)),
     members: signal(members),
+    attendeeOptions: signal([]),
     currentUserId: signal<string | null>(role),
     timeZone: signal('Europe/London'),
     today: signal('2026-10-13'),
@@ -142,15 +143,14 @@ describe('OfficeView', () => {
 
     await user.click(screen.getByRole('button', { name: 'Book Boardroom' }));
     expect(await screen.findByRole('heading', { name: 'Book Boardroom' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Start')).toHaveValue('10:15');
+    expect(screen.getByLabelText('Start time')).toHaveValue('10:15 AM');
     await user.type(screen.getByLabelText("What's it for?"), 'Standup{Enter}');
 
-    expect(store.bookRoom).toHaveBeenCalledWith(
-      'r1',
-      'Standup',
-      Date.UTC(2026, 9, 13, 9, 15),
-      Date.UTC(2026, 9, 13, 9, 45),
-    );
+    expect(store.bookRoom).toHaveBeenCalledWith('r1', {
+      title: 'Standup',
+      start: Date.UTC(2026, 9, 13, 9, 15),
+      end: Date.UTC(2026, 9, 13, 9, 45),
+    });
   });
 
   it("starts a room's booking once its current meeting is over", async () => {
@@ -170,8 +170,8 @@ describe('OfficeView', () => {
     await setUp(store);
 
     await user.click(screen.getByRole('button', { name: 'Book Boardroom' }));
-    expect(await screen.findByLabelText('Start')).toHaveValue('11:00');
-    expect(screen.getByLabelText('End')).toHaveValue('11:30');
+    expect(await screen.findByLabelText('Start time')).toHaveValue('11:00 AM');
+    expect(screen.getByLabelText('End time')).toHaveValue('11:30 AM');
   });
 
   it("says rooms' status is unavailable when today's bookings can't be read, and retries", async () => {

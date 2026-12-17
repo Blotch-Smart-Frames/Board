@@ -219,6 +219,20 @@ describe('OfficeStore', () => {
     ]);
   });
 
+  it('offers everyone else in the office as attendees', async () => {
+    const store = setUp();
+    emitOffice();
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(store.attendeeOptions()).toEqual([
+      { uid: 'admin', name: 'Ada', email: 'ada@example.com', photoURL: null },
+      { uid: 'member', name: 'Bea', email: 'bea@example.com', photoURL: null },
+      // No profile, so no address to show.
+      { uid: 'ghost', name: 'Unknown user', email: null, photoURL: null },
+      { uid: 'zed', name: 'zed@example.com', email: 'zed@example.com', photoURL: null },
+    ]);
+  });
+
   it('lists room managers after admins', async () => {
     const store = setUp();
     emitOffice({
@@ -583,7 +597,15 @@ describe('OfficeStore', () => {
     it('sends booking changes to the server', async () => {
       const store = setUp();
 
-      await expect(store.bookRoom('r1', 'Standup', NOW, NOW + HOUR)).resolves.toBe('b1');
+      await expect(
+        store.bookRoom('r1', {
+          title: 'Standup',
+          start: NOW,
+          end: NOW + HOUR,
+          description: 'Notes',
+          attendees: [{ uid: 'admin' }, { email: 'guest@example.com' }],
+        }),
+      ).resolves.toBe('b1');
       await store.cancelBooking('b1');
       await store.endBooking('b1');
       await store.extendBooking('b1', NOW + 2 * HOUR);
@@ -600,6 +622,8 @@ describe('OfficeStore', () => {
           title: 'Standup',
           start: NOW,
           end: NOW + HOUR,
+          description: 'Notes',
+          attendees: [{ uid: 'admin' }, { email: 'guest@example.com' }],
         },
         { action: 'cancel', officeId: 'hq', bookingId: 'b1' },
         { action: 'end', officeId: 'hq', bookingId: 'b1' },

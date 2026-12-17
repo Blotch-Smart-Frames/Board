@@ -50,6 +50,15 @@ export function inputTime(instant: number, timeZone: string): string {
 }
 
 /**
+ * Types a time into the booking form's Start time or End time box, as "13:30", and takes it with
+ * Enter, as someone typing one would.
+ */
+export async function enterTime(field: Locator, instant: number, timeZone: string): Promise<void> {
+  await field.fill(inputTime(instant, timeZone));
+  await field.press("Enter");
+}
+
+/**
  * Today in the office, as its column on a room's calendar is named: "Tuesday, October 13".
  */
 export function todayLabel(timeZone: string): string {

@@ -31,6 +31,11 @@ type DragState = {
   origin: TimeSpan;
   /** The column the grabbed piece of the booking is in, for its edges. */
   column: number;
+  /**
+   * Whether the press can drag yet. A finger has to be held still first, so
+   * a swipe scrolls the calendar; a mouse can drag straight away.
+   */
+  armed: boolean;
 };
 
 export type DragPreview = { booking: Booking | null; start: number; end: number };
@@ -41,10 +46,16 @@ export type DragResult =
 
 /** How far the pointer goes before a press becomes a drag, so a click stays a click. */
 const DRAG_THRESHOLD_PX = 4;
+/** How far a finger can drift while it's held before it counts as a swipe, to scroll. */
+export const HOLD_SLOP_PX = 10;
 const MIN_MINUTES = SNAP_MINUTES;
 /** How long a slot picked with a click is, as the booking form suggests. */
 export const CLICKED_SLOT_MINUTES = 30;
 const MINUTE = 60_000;
+
+/** How far the pointer has gone from where it went down, along whichever axis is further. */
+const distanceMoved = ({ at, down }: Pick<DragState, 'at' | 'down'>) =>
+  Math.max(Math.abs(at.x - down.x), Math.abs(at.y - down.y));
 
 const snap = (minutes: number) => Math.round(minutes / SNAP_MINUTES) * SNAP_MINUTES;
 const floorSnap = (minutes: number) => Math.floor(minutes / SNAP_MINUTES) * SNAP_MINUTES;
@@ -75,14 +86,22 @@ export class CalendarDrag {
   /** Whether a press is down, dragging or not. */
   readonly active = computed(() => this.state() !== null);
 
+  /** A finger is down, but hasn't been held long enough to drag. */
+  readonly waiting = computed(() => {
+    const state = this.state();
+    return !!state && !state.armed;
+  });
+
   /** Whether the pointer has gone far enough to be dragging rather than clicking. */
   readonly moved = computed(() => {
     const state = this.state();
-    return (
-      !!state &&
-      (Math.abs(state.at.x - state.down.x) >= DRAG_THRESHOLD_PX ||
-        Math.abs(state.at.y - state.down.y) >= DRAG_THRESHOLD_PX)
-    );
+    return !!state && state.armed && distanceMoved(state) >= DRAG_THRESHOLD_PX;
+  });
+
+  /** A booking held, ready to be dragged, that hasn't moved yet. */
+  readonly lifted = computed<Booking | null>(() => {
+    const state = this.state();
+    return state?.armed && !this.moved() ? state.booking : null;
   });
 
   /** What's being dragged, once the press has become a drag. */
@@ -91,7 +110,9 @@ export class CalendarDrag {
   /** The slot a press on an empty part of the calendar will book, until it becomes a drag. */
   readonly pressed = computed<TimeSpan | null>(() => {
     const state = this.state();
-    return state?.kind === 'create' && !this.moved() ? this.slotAt(state.down.point) : null;
+    return state?.kind === 'create' && state.armed && !this.moved()
+      ? this.slotAt(state.down.point)
+      : null;
   });
 
   /** The times a drag would give, while it's going. */
@@ -102,11 +123,16 @@ export class CalendarDrag {
     return span && { booking: state.booking, ...span };
   });
 
+  /**
+   * Starts a press. A `held` one, by a finger, waits for {@link arm} before
+   * it drags, and lets go once it drifts, so the calendar can scroll.
+   */
   begin(
     kind: DragKind,
     event: PointerAt,
     point: GridPoint,
     target: { booking: Booking; column: number } | { column: number },
+    { held = false }: { held?: boolean } = {},
   ): void {
     const booking = 'booking' in target ? target.booking : null;
     const down = { x: event.clientX, y: event.clientY, point };
@@ -120,13 +146,32 @@ export class CalendarDrag {
         ? { start: booking.start.toMillis(), end: booking.end.toMillis() }
         : { start: 0, end: 0 },
       column: target.column,
+      armed: !held,
     });
+  }
+
+  /**
+   * The finger has been held long enough: the press can drag now, from where
+   * it is. A new booking is made in the day it's on, which a finger can drift
+   * into while it's held; a booking's own day stays where it is.
+   */
+  arm(): void {
+    const state = this.state();
+    if (!state || state.armed) return;
+    const column = state.kind === 'create' ? state.at.point.column : state.column;
+    this.state.set({ ...state, armed: true, down: state.at, column });
   }
 
   move(event: PointerAt, point: GridPoint): void {
     const state = this.state();
     if (state?.pointerId !== event.pointerId) return;
-    this.state.set({ ...state, at: { x: event.clientX, y: event.clientY, point } });
+    const next = { ...state, at: { x: event.clientX, y: event.clientY, point } };
+    // A finger that moves before it's held is scrolling: let it.
+    if (!state.armed && distanceMoved(next) > HOLD_SLOP_PX) {
+      this.cancel();
+      return;
+    }
+    this.state.set(next);
   }
 
   /** Ends the drag and says what it did: a new time for a booking, or a slot picked. */
@@ -135,6 +180,12 @@ export class CalendarDrag {
     if (!state || state.pointerId !== event.pointerId) return null;
     const preview = this.preview();
     this.cancel();
+    // A tap: a slot is booked as for a click, and a booking opens on its click.
+    if (!state.armed) {
+      if (state.booking) return null;
+      const span = this.slotAt(state.down.point);
+      return span && { kind: 'pick', start: span.start, end: span.end };
+    }
     if (!state.booking) {
       const span = preview ?? this.slotAt(state.down.point);
       return span && { kind: 'pick', start: span.start, end: span.end };

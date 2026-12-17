@@ -4,6 +4,9 @@
  * calendar on, and a booking moves and stretches by dragging, with grips and cursors that say what
  * a drag will do. Someone who can't change a booking gets no grips on it and can't drag it.
  *
+ * And how it answers a finger: a swipe scrolls it, a tap books as a click does, and a finger held
+ * still picks up a slot or a booking to drag, holding the calendar still while it does.
+ *
  * The checks read the styles the browser computes, so they hold the app's CSS to what it promises.
  * Each office keeps a time zone in which it is mid-morning, so the times used fall on its today.
  */
@@ -15,7 +18,6 @@ import { getDialog } from "../fixtures/util";
 import {
   calendarBlock,
   clockTime,
-  inputTime,
   midMorningTimeZone,
   millis,
   minutesIntoToday,
@@ -80,6 +82,30 @@ function frames(page: Page): Promise<void> {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
   });
+}
+
+type Point = { x: number; y: number };
+
+/**
+ * A finger on the page. Playwright can only tap, so holding a finger down and moving it goes
+ * through Chromium's DevTools protocol, which sends the touches as a screen would.
+ */
+async function finger(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type: "touchStart" | "touchMove" | "touchEnd", at?: Point) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+  return {
+    down: (at: Point) => send("touchStart", at),
+    async move(from: Point, to: Point, steps = 8) {
+      for (let step = 1; step <= steps; step++) {
+        await send("touchMove", {
+          x: from.x + ((to.x - from.x) * step) / steps,
+          y: from.y + ((to.y - from.y) * step) / steps,
+        });
+      }
+    },
+    up: () => send("touchEnd"),
+  };
 }
 
 test.describe("Room calendar", () => {
@@ -199,8 +225,12 @@ test.describe("Room calendar", () => {
     // Let go, the form opens for exactly that time.
     const dialog = getDialog(page);
     await expect(dialog.getByRole("heading", { name: "Book Focus Room" })).toBeVisible();
-    await expect(dialog.getByLabel("Start")).toHaveValue(inputTime(start, timeZone));
-    await expect(dialog.getByLabel("End")).toHaveValue(inputTime(meeting, timeZone));
+    await expect(dialog.getByLabel("Start time", { exact: true })).toHaveValue(
+      clockTime(start, timeZone),
+    );
+    await expect(dialog.getByLabel("End time", { exact: true })).toHaveValue(
+      clockTime(meeting, timeZone),
+    );
     await dialog.getByLabel("What's it for?").fill("Roadmap review");
     await dialog.getByRole("button", { name: "Book" }).click();
     await expect(dialog).toBeHidden();
@@ -255,8 +285,12 @@ test.describe("Room calendar", () => {
     await page.mouse.up();
 
     const dialog = getDialog(page);
-    await expect(dialog.getByLabel("Start")).toHaveValue(inputTime(start, timeZone));
-    await expect(dialog.getByLabel("End")).toHaveValue(inputTime(end, timeZone));
+    await expect(dialog.getByLabel("Start time", { exact: true })).toHaveValue(
+      clockTime(start, timeZone),
+    );
+    await expect(dialog.getByLabel("End time", { exact: true })).toHaveValue(
+      clockTime(end, timeZone),
+    );
   });
 
   test("moves a booking by dragging it, and stretches it by its edge", async ({
@@ -371,5 +405,93 @@ test.describe("Room calendar", () => {
     await expect(block).toContainText(`${clockTime(start, timeZone)} – `);
     expect(await storedTimes(request, office.officeId)).toEqual([start, start + 60 * MINUTE]);
     await expect(getDialog(teammatePage)).toHaveCount(0);
+  });
+
+  test.describe("on a touch screen", () => {
+    test.use({ hasTouch: true });
+    test.skip(
+      ({ browserName }) => browserName !== "chromium",
+      "Only Chromium's DevTools protocol can hold a finger down and move it",
+    );
+
+    test("books a tap, drags out a slot and moves a booking once held, and scrolls under a swipe", async ({
+      authenticatedPage: page,
+      request,
+      testUser,
+    }) => {
+      const timeZone = midMorningTimeZone();
+      const office = await seedOffice(request, testUser.uid, { timeZone });
+      await openRoom(page, office.officeId, office.rooms[0]!.roomId);
+      const { column, onPage } = today(page, timeZone);
+      const region = page.getByRole("region", { name: /^Bookings from/ });
+      const scrollTop = () => region.evaluate((element) => element.scrollTop);
+      const touch = await finger(page);
+      const dialog = getDialog(page);
+      const start = quarterHourFromNow(60);
+      const times = (from: number, to: number) =>
+        `${clockTime(from, timeZone)} – ${clockTime(to, timeZone)}`;
+
+      // A tap books the half hour tapped, as a click does.
+      const tapped = await onPage(start + 7 * MINUTE);
+      await page.touchscreen.tap(tapped.x, tapped.y);
+      await expect(dialog.getByLabel("Start time", { exact: true })).toHaveValue(
+        clockTime(start, timeZone),
+      );
+      await expect(dialog.getByLabel("End time", { exact: true })).toHaveValue(
+        clockTime(start + 30 * MINUTE, timeZone),
+      );
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toBeHidden();
+
+      // Held still, a finger picks up the slot under it, then drags it out without scrolling.
+      const from = await onPage(start + 7 * MINUTE);
+      const to = await onPage(start + 67 * MINUTE);
+      const before = await scrollTop();
+      await touch.down(from);
+      await expect(column.locator("[data-slot-ghost]")).toBeVisible();
+      await touch.move(from, to);
+      await expect(column.locator("[data-new-slot]")).toContainText(
+        times(start, start + 75 * MINUTE),
+      );
+      await touch.up();
+      expect(await scrollTop()).toBe(before);
+      // A phone may send no click after a long press: the form opens anyway.
+      await expect(dialog.getByLabel("Start time", { exact: true })).toHaveValue(
+        clockTime(start, timeZone),
+      );
+      await expect(dialog.getByLabel("End time", { exact: true })).toHaveValue(
+        clockTime(start + 75 * MINUTE, timeZone),
+      );
+      await dialog.getByLabel("What's it for?").fill("Huddle");
+      await dialog.getByRole("button", { name: "Book" }).click();
+      await expect(dialog).toBeHidden();
+      const block = calendarBlock(page, "Huddle");
+      await expect(block).toBeVisible();
+
+      // Held, the booking lifts; dragged, it moves.
+      const box = (await block.boundingBox())!;
+      const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await touch.down(middle);
+      await expect.poll(() => computed(block, "scale")).not.toBe("none");
+      await touch.move(middle, { x: middle.x, y: middle.y + 60 * PX_PER_MINUTE });
+      await expect(column.locator("[data-ghost]")).toContainText(
+        times(start + 60 * MINUTE, start + 135 * MINUTE),
+      );
+      await touch.up();
+      await expect
+        .poll(() => storedTimes(request, office.officeId))
+        .toEqual([start + 60 * MINUTE, start + 135 * MINUTE]);
+      await expect(dialog).toHaveCount(0);
+
+      // A swipe scrolls the calendar, and books nothing.
+      const swipeFrom = await onPage(start + 7 * MINUTE);
+      const scrolled = await scrollTop();
+      await touch.down(swipeFrom);
+      await touch.move(swipeFrom, { x: swipeFrom.x, y: swipeFrom.y - 200 });
+      await touch.up();
+      await expect.poll(scrollTop).toBeGreaterThan(scrolled + 100);
+      await expect(column.locator("[data-new-slot]")).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+    });
   });
 });

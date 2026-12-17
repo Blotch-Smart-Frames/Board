@@ -365,6 +365,30 @@ describe("book_room", () => {
     expect(db.read(`offices/hq/bookings/${booked.booking.id}`)?.["organizer"]).toEqual({ uid: DAN, name: "Board user", email: null });
   });
 
+  it("describes the meeting and lists who's coming, members by name", async () => {
+    const { booking } = await result(ALICE, "book_room", {
+      officeId: "hq",
+      room: "Huddle",
+      start: "2026-10-13T14:00",
+      end: "2026-10-13T15:00",
+      title: "Roadmap",
+      description: "Bring **numbers**",
+      // Carol has a profile but isn't in the office.
+      attendees: ["BOB@example.com", "carol@example.com"],
+    });
+    expect(booking).toMatchObject({
+      description: "Bring **numbers**",
+      attendees: [
+        { name: "Bob Brown", email: "bob@example.com" },
+        { name: "carol@example.com", email: "carol@example.com" },
+      ],
+    });
+    expect(db.read(`offices/hq/bookings/${booking.id}`)?.["attendees"]).toEqual([
+      { uid: BOB, name: "Bob Brown", email: "bob@example.com" },
+      { uid: null, name: "carol@example.com", email: "carol@example.com" },
+    ]);
+  });
+
   it("passes on why a booking can't be made", async () => {
     const clash = { officeId: "hq", room: "Boardroom", start: "2026-10-13T11:00", end: "2026-10-13T12:00" };
     expect(errorText(await call(ALICE, "book_room", clash))).toBe("The room is already booked for part of that time.");

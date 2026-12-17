@@ -1,0 +1,130 @@
+import { Component, computed, input, model, signal } from '@angular/core';
+import { NgIcon, provideIcons } from '@ng-icons/core';
+import { lucideX } from '@ng-icons/lucide';
+import { BrnComboboxChipRemove } from '@spartan-ng/brain/combobox';
+import { HlmButton } from '@spartan-ng/helm/button';
+import { HlmComboboxImports } from '@spartan-ng/helm/combobox';
+import { MAX_BOOKING_ATTENDEES } from '../../../shared/types/board';
+import { UserAvatar } from '../../../shared/components/user-avatar/user-avatar';
+import { EMAIL_PATTERN, samePerson, type AttendeeChoice } from '../data/attendees';
+
+/**
+ * Picks who's coming to a meeting, as chips: office members by name or
+ * address, and anyone else by typing their email address.
+ */
+@Component({
+  selector: 'app-attendee-picker',
+  imports: [HlmComboboxImports, BrnComboboxChipRemove, HlmButton, NgIcon, UserAvatar],
+  providers: [provideIcons({ lucideX })],
+  template: `
+    <hlm-combobox-multiple
+      autoHighlight
+      [value]="value()"
+      [search]="search()"
+      [filter]="filter"
+      [isItemEqualToValue]="same"
+      [disabled]="disabled()"
+      (searchChange)="search.set($event)"
+      (valueChange)="value.set($event ?? [])"
+    >
+      <hlm-combobox-chips class="min-h-9 w-full">
+        <ng-template hlmComboboxValues let-values>
+          @for (person of values; track $index) {
+            <hlm-combobox-chip [value]="person" [showRemove]="false" [attr.title]="person.email">
+              {{ person.name }}
+              <button
+                brnComboboxChipRemove
+                hlmBtn
+                variant="ghost"
+                size="icon-xs"
+                class="-ms-1 opacity-50 hover:opacity-100"
+                data-slot="combobox-chip-remove"
+                [attr.aria-label]="'Remove ' + person.name"
+              >
+                <ng-icon name="lucideX" />
+              </button>
+            </hlm-combobox-chip>
+          }
+        </ng-template>
+        <input
+          hlmComboboxChipInput
+          [id]="inputId()"
+          [attr.aria-label]="ariaLabel()"
+          [placeholder]="full() ? '' : 'Add people by name or email'"
+        />
+      </hlm-combobox-chips>
+      <hlm-combobox-content *hlmComboboxPortal>
+        <hlm-combobox-empty>Type an email address to add someone else.</hlm-combobox-empty>
+        <div hlmComboboxList>
+          @if (guest(); as guest) {
+            <!-- One already picked shows as picked, and choosing it takes them off. -->
+            @if (isPicked(guest)) {
+              <hlm-combobox-item [value]="guest">{{ guest.email }}</hlm-combobox-item>
+            } @else {
+              <hlm-combobox-item [value]="guest" [disabled]="full()">
+                Add {{ guest.email }}
+              </hlm-combobox-item>
+            }
+          }
+          @for (person of people(); track person.uid) {
+            <hlm-combobox-item [value]="person" [disabled]="full() && !isPicked(person)">
+              <app-user-avatar size="small" [name]="person.name" [photoURL]="person.photoURL" />
+              <span class="flex min-w-0 flex-col">
+                <span class="truncate">{{ person.name }}</span>
+                @if (person.email && person.email !== person.name) {
+                  <span class="text-muted-foreground truncate text-xs">{{ person.email }}</span>
+                }
+              </span>
+            </hlm-combobox-item>
+          }
+        </div>
+      </hlm-combobox-content>
+    </hlm-combobox-multiple>
+    @if (full()) {
+      <p class="text-muted-foreground mt-1.5 text-xs">
+        That's the most a meeting can list: {{ max }} people.
+      </p>
+    }
+  `,
+})
+export class AttendeePicker {
+  /** Who's picked. */
+  readonly value = model<AttendeeChoice[]>([]);
+  /** The office's members to pick from. */
+  readonly people = input<readonly AttendeeChoice[]>([]);
+  readonly inputId = input('attendees');
+  readonly ariaLabel = input<string | null>(null);
+  readonly disabled = input(false);
+
+  protected readonly max = MAX_BOOKING_ATTENDEES;
+  protected readonly search = signal('');
+  protected readonly full = computed(() => this.value().length >= MAX_BOOKING_ATTENDEES);
+
+  /**
+   * An address typed in that isn't a member's, offered as a guest. A
+   * member's address finds the member instead.
+   */
+  protected readonly guest = computed<AttendeeChoice | null>(() => {
+    const email = this.search().trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(email)) return null;
+    if (this.people().some((person) => person.email?.toLowerCase() === email)) return null;
+    return { uid: null, name: email, email };
+  });
+
+  protected readonly same = (a: AttendeeChoice, b: AttendeeChoice | null | undefined): boolean =>
+    !!b && samePerson(a, b);
+
+  /** By name or address, anywhere in either. */
+  protected readonly filter = (person: AttendeeChoice, search: string): boolean => {
+    const typed = search.trim().toLowerCase();
+    if (!typed) return true;
+    return (
+      person.name.toLowerCase().includes(typed) ||
+      (person.email?.toLowerCase().includes(typed) ?? false)
+    );
+  };
+
+  protected isPicked(person: AttendeeChoice): boolean {
+    return this.value().some((picked) => samePerson(picked, person));
+  }
+}

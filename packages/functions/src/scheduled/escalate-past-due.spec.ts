@@ -18,8 +18,10 @@ vi.mock("firebase-functions/v2/scheduler", () => ({
   ) => handler,
 }));
 
-// Avoid loading the real Twilio SDK / defineSecret at import time; the handler
-// receives a spy sender via deps in these tests.
+vi.mock("../firebase", () => ({ getDb: vi.fn() }));
+
+// Avoid loading the real Twilio SDK / defineSecret at import time; most tests
+// pass the handler a spy sender in deps.
 vi.mock("../notifications/whatsapp", () => ({
   TWILIO_ACCOUNT_SID: {},
   TWILIO_AUTH_TOKEN: {},
@@ -28,6 +30,8 @@ vi.mock("../notifications/whatsapp", () => ({
 }));
 
 import { logger } from "firebase-functions/v2";
+import { getDb } from "../firebase";
+import { sendWhatsApp } from "../notifications/whatsapp";
 import {
   escalatePastDue,
   nextEscalationLevel,
@@ -461,6 +465,39 @@ describe("runEscalatePastDue", () => {
     for (const call of send.mock.calls) {
       expect(call[1]).toContain("Cached");
     }
+  });
+
+  it("escalates a task with no one assigned, with nobody to message", async () => {
+    const send = sender();
+    const { db, docs } = makeDb({ tasks: [overdue([], { assignedTo: undefined })] });
+
+    await runEscalatePastDue(makeEvent(), { db, sendWhatsApp: send });
+
+    expect(docs.get("t1")!.ref.update).toHaveBeenCalledWith(
+      expect.objectContaining({ escalation: "level-1" }),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      "No escalation contacts configured for level",
+      expect.objectContaining({ taskId: "t1", level: "level-1" }),
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("uses the default database and sends with Twilio when given nothing else", async () => {
+    const { db } = makeDb({
+      tasks: [overdue(["u1"])],
+      contacts: {
+        u1: [{ name: "Me", number: "+111", escalation: "level-1" }],
+      },
+    });
+    vi.mocked(getDb).mockReturnValue(db);
+
+    await runEscalatePastDue(makeEvent());
+
+    expect(sendWhatsApp).toHaveBeenCalledWith(
+      "+111",
+      expect.stringContaining('"Ship it" is overdue (was due'),
+    );
   });
 
   it("logs and keeps going when a WhatsApp send throws", async () => {

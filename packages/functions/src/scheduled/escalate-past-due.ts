@@ -40,7 +40,7 @@ export function nextEscalationLevel(
 ): EscalationLevel | null {
   const index = ESCALATION_ORDER.indexOf(current ?? "none");
   if (index < 0 || index >= ESCALATION_ORDER.length - 1) return null;
-  return ESCALATION_ORDER[index + 1] ?? null;
+  return ESCALATION_ORDER[index + 1]!;
 }
 
 // Injectable so unit tests can pass a fake Firestore + a spy sender instead of
@@ -52,13 +52,12 @@ export type EscalateDeps = {
 
 function buildMessage(
   task: Task,
+  due: Date,
   level: EscalationLevel,
   boardTitle: string | undefined,
 ): string {
-  const due = task.dueDate?.toDate();
-  const dueText = due ? ` (was due ${due.toDateString()})` : "";
   const boardText = boardTitle ? ` Board: ${boardTitle}.` : "";
-  return `⚠️ Ticket "${task.title}" is overdue${dueText} and has been escalated to ${level}.${boardText}`;
+  return `⚠️ Ticket "${task.title}" is overdue (was due ${due.toDateString()}) and has been escalated to ${level}.${boardText}`;
 }
 
 /**
@@ -135,7 +134,7 @@ export async function runEscalatePastDue(
       });
     }
 
-    const message = buildMessage(task, next, boardTitle);
+    const message = buildMessage(task, task.dueDate.toDate(), next, boardTitle);
     for (const contact of contacts) {
       try {
         await send(contact.number, message);
