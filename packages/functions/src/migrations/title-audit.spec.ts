@@ -53,9 +53,10 @@ describe("auditTitles", () => {
 
 describe("auditReport", () => {
   // A title written straight through the Firestore SDK can hold anything,
-  // such as a line break followed by what looks like another entry, or a
-  // terminal escape that clears the screen.
-  const forged = `Plan\n  "boards/other/tasks/t" (1): "x"\u001b[2J\u009b`;
+  // such as a line break followed by what looks like another entry, a
+  // terminal escape that clears the screen, a line separator that some
+  // viewers break the line at, or a right-to-left override.
+  const forged = `Plan\n  "boards/other/tasks/t" (1): "x"\u001b[2J\u009b\u2028\u202e`;
   const audit: TitleAudit = {
     tasks: { scanned: 3, overlong: [{ path: "boards/b/tasks/t", length: 71, title: forged }] },
     lists: { scanned: 2, overlong: [] },
@@ -66,10 +67,12 @@ describe("auditReport", () => {
 
     expect(lines).toEqual([
       "Tasks: 1 of 3 too long",
-      '  "boards/b/tasks/t" (71): "Plan\\n  \\"boards/other/tasks/t\\" (1): \\"x\\"\\u001b[2J\\u009b"',
+      '  "boards/b/tasks/t" (71): "Plan\\n  \\"boards/other/tasks/t\\" (1): \\"x\\"\\u001b[2J\\u009b\\u2028\\u202e"',
       "Lists: 0 of 2 too long",
     ]);
-    expect(lines.join("\n")).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    expect(lines.join("\n")).not.toMatch(
+      /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/,
+    );
   });
 
   it("gives only the counts unless asked for the titles", () => {

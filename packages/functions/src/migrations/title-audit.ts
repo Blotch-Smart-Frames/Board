@@ -58,12 +58,14 @@ export function auditReport(audit: TitleAudit, list: boolean): string[] {
 }
 
 /**
- * Text as a JSON string, with DEL and the C1 control characters escaped as
- * well: JSON leaves those as they are, and some terminals act on them.
+ * Text as a JSON string, with more escaped than JSON escapes: DEL and the C1
+ * controls, which some terminals act on, the line and paragraph separators,
+ * which some viewers break a line at, and the bidirectional formatting
+ * characters, which can reorder how the rest of the line shows.
  */
 function quoted(text: string): string {
   return JSON.stringify(text).replace(
-    /[\u007f-\u009f]/g,
+    /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 }
