@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("firebase-admin/firestore", () => import("../testing/fake-firestore"));
 
 import { createFakeFirestore } from "../testing/fake-firestore";
-import { auditTitles } from "./title-audit";
+import { auditReport, auditTitles, type TitleAudit } from "./title-audit";
 
 let db: ReturnType<typeof createFakeFirestore>;
 
@@ -48,5 +48,31 @@ describe("auditTitles", () => {
       overlong: [{ path: "boards/roadmap/tasks/long", length: 200, title: "x".repeat(200) }],
     });
     expect(db.read("boards/roadmap/tasks/long")).toEqual({ title: "x".repeat(200) });
+  });
+});
+
+describe("auditReport", () => {
+  // A title written straight through the Firestore SDK can hold anything,
+  // such as a line break followed by what looks like another entry, or a
+  // terminal escape that clears the screen.
+  const forged = `Plan\n  "boards/other/tasks/t" (1): "x"\u001b[2J\u009b`;
+  const audit: TitleAudit = {
+    tasks: { scanned: 3, overlong: [{ path: "boards/b/tasks/t", length: 71, title: forged }] },
+    lists: { scanned: 2, overlong: [] },
+  };
+
+  it("lists each title as escaped text, on the line of its own entry", () => {
+    const lines = auditReport(audit, true);
+
+    expect(lines).toEqual([
+      "Tasks: 1 of 3 too long",
+      '  "boards/b/tasks/t" (71): "Plan\\n  \\"boards/other/tasks/t\\" (1): \\"x\\"\\u001b[2J\\u009b"',
+      "Lists: 0 of 2 too long",
+    ]);
+    expect(lines.join("\n")).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  });
+
+  it("gives only the counts unless asked for the titles", () => {
+    expect(auditReport(audit, false)).toEqual(["Tasks: 1 of 3 too long", "Lists: 0 of 2 too long"]);
   });
 });

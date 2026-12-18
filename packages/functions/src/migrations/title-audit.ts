@@ -35,3 +35,33 @@ async function scan(db: Firestore, collection: "tasks" | "lists", max: number) {
   });
   return { scanned: onBoards.length, overlong };
 }
+
+/**
+ * The audit as lines to print: how many of each kind are too long, and with
+ * `list`, each one found. A title is whatever someone wrote, so it's printed
+ * escaped, in quotes: a line break or a terminal escape in it can't start a
+ * line that reads as another entry, or change how the report shows.
+ */
+export function auditReport(audit: TitleAudit, list: boolean): string[] {
+  const kinds = [
+    ["Tasks", audit.tasks],
+    ["Lists", audit.lists],
+  ] as const;
+  return kinds.flatMap(([kind, { scanned, overlong }]) => [
+    `${kind}: ${overlong.length} of ${scanned} too long`,
+    ...(list
+      ? overlong.map(({ path, length, title }) => `  ${quoted(path)} (${length}): ${quoted(title)}`)
+      : []),
+  ]);
+}
+
+/**
+ * Text as a JSON string, with DEL and the C1 control characters escaped as
+ * well: JSON leaves those as they are, and some terminals act on them.
+ */
+function quoted(text: string): string {
+  return JSON.stringify(text).replace(
+    /[\u007f-\u009f]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
