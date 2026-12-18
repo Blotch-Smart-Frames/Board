@@ -10,10 +10,12 @@ export type TitleAudit = {
 };
 
 /**
- * Finds the tasks and lists, on every board, with titles longer than the app,
- * the MCP tools and the Firestore rules now let anyone write: ones from before
- * the limits held everywhere. It only reads. Such a title stays as it is until
- * someone changes it, and then the new one has to fit.
+ * Finds the tasks and lists, on every board, with titles longer than the app
+ * and the MCP tools let anyone write. A task's title is held there by the
+ * Firestore rules too, so a long one is from before the limit. A list's title
+ * isn't, so a long one may also be new, written straight through the Firestore
+ * SDK. It only reads. Such a title stays as it is until someone changes it in
+ * the app, and then the new one has to fit.
  */
 export async function auditTitles(db: Firestore): Promise<TitleAudit> {
   const [tasks, lists] = await Promise.all([
