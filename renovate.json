@@ -1,6 +1,57 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "timezone": "Europe/London",
+  "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "3 days",
+  "lockFileMaintenance": { "enabled": true },
+  "osvVulnerabilityAlerts": true,
+  "automergeStrategy": "squash",
+  "packageRules": [
+    {
+      "description": "Merge minor and patch updates to dev tools once checks pass and the PR is approved",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "Move every Angular package in one PR: a partial bump leaves two copies of @angular/core in the lockfile",
+      "matchPackageNames": [
+        "@angular/**",
+        "@angular-devkit/**",
+        "@schematics/angular"
+      ],
+      "groupName": "Angular",
+      "automerge": false
+    },
+    {
+      "description": "Angular majors need ng update's code migrations, so they wait for approval on the Dependency Dashboard",
+      "matchPackageNames": [
+        "@angular/**",
+        "@angular-devkit/**",
+        "@schematics/angular"
+      ],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Spartan's Helm components are copied into shared/ui and must be regenerated with the new CLI, so every Spartan update waits for approval",
+      "matchPackageNames": ["@spartan-ng/**"],
+      "groupName": "Spartan",
+      "automerge": false,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Angular supports a narrow TypeScript range, so TypeScript minors and majors wait for approval",
+      "matchPackageNames": ["typescript"],
+      "matchUpdateTypes": ["minor", "major"],
+      "automerge": false,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "three and its types are pinned to the same version",
+      "matchPackageNames": ["three", "@types/three"],
+      "groupName": "three"
+    }
   ]
 }
