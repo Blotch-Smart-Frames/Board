@@ -20,6 +20,7 @@ import {
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmInput } from '@spartan-ng/helm/input';
 import { HlmDropdownMenuImports } from '@spartan-ng/helm/dropdown-menu';
+import { MAX_LIST_TITLE_LENGTH } from '@blotch/model';
 import { MAX_TASKS_PER_LIST } from '../list-limit';
 
 @Component({
@@ -49,7 +50,7 @@ import { MAX_TASKS_PER_LIST } from '../list-limit';
           (keydown.enter)="commit()"
           (keydown.escape)="cancel()"
           aria-label="List title"
-          maxlength="30"
+          [maxLength]="maxTitleLength"
         />
         <!-- /* v8 ignore stop -- @preserve */ -->
       } @else {
@@ -133,6 +134,7 @@ export class ListHeader {
   readonly moveRight = output<void>();
 
   protected readonly maxTasks = MAX_TASKS_PER_LIST;
+  protected readonly maxTitleLength = MAX_LIST_TITLE_LENGTH;
   protected readonly isFull = computed(() => this.taskCount() >= MAX_TASKS_PER_LIST);
 
   protected readonly editing = signal(false);

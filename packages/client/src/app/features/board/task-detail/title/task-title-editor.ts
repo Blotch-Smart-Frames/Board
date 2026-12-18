@@ -3,7 +3,7 @@ import { FormField, form, required, validate } from '@angular/forms/signals';
 import { HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInput } from '@spartan-ng/helm/input';
-import { MAX_TITLE_LENGTH } from '../../task-title';
+import { MAX_TASK_TITLE_LENGTH } from '@blotch/model';
 
 type TitleFormModel = { title: string };
 
@@ -57,7 +57,7 @@ export class TaskTitleEditor {
     // A custom rule rather than `maxLength`, which would reflect a native `maxlength` and silently
     // hard-cap input — this lets the user type past the limit and see why the title is rejected.
     validate(path.title, ({ value }) =>
-      value().length > MAX_TITLE_LENGTH
+      value().length > MAX_TASK_TITLE_LENGTH
         ? {
             kind: 'maxLength',
             message:

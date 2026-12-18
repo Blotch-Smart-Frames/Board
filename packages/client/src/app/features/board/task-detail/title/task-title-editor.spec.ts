@@ -2,7 +2,7 @@ import { BrnDialogRef } from '@spartan-ng/brain/dialog';
 import { render, screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { TaskTitleEditor } from './task-title-editor';
-import { MAX_TITLE_LENGTH } from '../../task-title';
+import { MAX_TASK_TITLE_LENGTH } from '@blotch/model';
 
 // hlmDialogTitle inside the component's template injects BrnDialogRef so it can
 // stamp an id for aria-labelledby. When the editor is rendered outside an
@@ -76,7 +76,7 @@ describe('TaskTitleEditor', () => {
     await user.click(screen.getByRole('heading', { name: 'Old title' }));
     const input = screen.getByLabelText('Title');
     await user.clear(input);
-    await user.type(input, 'a'.repeat(MAX_TITLE_LENGTH + 1));
+    await user.type(input, 'a'.repeat(MAX_TASK_TITLE_LENGTH + 1));
 
     expect(screen.getByText(/title is too long/i)).toBeInTheDocument();
 

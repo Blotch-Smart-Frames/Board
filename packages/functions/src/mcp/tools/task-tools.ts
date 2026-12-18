@@ -1,7 +1,7 @@
 import { logger } from "firebase-functions/v2";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { Task } from "@blotch/model";
+import { MAX_TASK_TITLE_LENGTH, type Task } from "@blotch/model";
 import { z } from "zod";
 import { migrateTaskAsUser } from "../../callable/migrate-task";
 import { getOrderAtEnd, getOrderAtIndex } from "../../util/ordering";
@@ -48,10 +48,10 @@ import {
   memberRefsField,
   runTool,
   taskIdField,
+  taskTitleField,
   type ToolContext,
 } from "./shared";
 
-const titleField = z.string().trim().min(1).max(500);
 const descriptionField = z
   .string()
   .max(20_000)
@@ -84,7 +84,9 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
         "Create a task (ticket) on a board. It goes to the bottom of the given list, or the board's first list that isn't an archive. Non-archival lists hold at most 20 active tasks.",
       inputSchema: z.object({
         boardId: boardIdField,
-        title: titleField.describe("Task title."),
+        title: taskTitleField.describe(
+          `Task title, at most ${MAX_TASK_TITLE_LENGTH} characters: short and specific. Put the detail in the description.`,
+        ),
         list: listRefField.optional().describe("List name or id. Defaults to the first list that isn't an archive."),
         description: descriptionField.optional(),
         assignees: memberRefsField.optional(),
@@ -137,7 +139,9 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         boardId: boardIdField,
         taskId: taskIdField,
-        title: titleField.optional().describe("New title."),
+        title: taskTitleField
+          .optional()
+          .describe(`New title, at most ${MAX_TASK_TITLE_LENGTH} characters.`),
         description: descriptionField
           .optional()
           .describe("New description; replaces the old one. Plain text or light Markdown."),

@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
+import { MAX_LIST_TITLE_LENGTH } from '@blotch/model';
 import { AddListButton } from './add-list-button';
 
 describe('AddListButton', () => {
@@ -22,6 +23,20 @@ describe('AddListButton', () => {
 
     expect(onAdded).toHaveBeenCalledWith('Backlog');
     expect(screen.getByRole('button', { name: /add another list/i })).toBeInTheDocument();
+  });
+
+  it("holds a title to a list's 30 characters", async () => {
+    const user = userEvent.setup();
+    const onAdded = vi.fn();
+    await render(AddListButton, { on: { listAdded: onAdded } });
+
+    await user.click(screen.getByRole('button', { name: /add another list/i }));
+    await user.type(
+      screen.getByLabelText('List title'),
+      `${'x'.repeat(MAX_LIST_TITLE_LENGTH + 1)}{Enter}`,
+    );
+
+    expect(onAdded).toHaveBeenCalledWith('x'.repeat(MAX_LIST_TITLE_LENGTH));
   });
 
   it('does not emit an empty title', async () => {

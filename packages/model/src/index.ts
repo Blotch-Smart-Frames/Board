@@ -118,6 +118,17 @@ export type List = {
   createdAt: FirestoreTimestamp;
 };
 
+// Title limits, kept by the app's forms and the MCP tools alike, and for a
+// task's title by firestore.rules too. Each counts UTF-16 code units, as
+// `String.length` and the rules' `size()` both do, so an emoji such as 😀
+// counts as two.
+
+/** The longest a task's title can be, so it stays short enough to scan on a card. */
+export const MAX_TASK_TITLE_LENGTH = 70;
+
+/** The longest a list's title can be, so it fits the list's header. */
+export const MAX_LIST_TITLE_LENGTH = 30;
+
 /**
  * How far a past-due ticket has been escalated. Bumped one step per escalation
  * run by the `escalatePastDue` scheduled function, capped at `level-3`.

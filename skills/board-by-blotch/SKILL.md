@@ -40,7 +40,7 @@ Then authenticate with `/mcp`: a browser opens where the user signs in to Board 
 5. **Dates and times.** Task dates take `YYYY-MM-DD` or an ISO 8601 date-time with an offset. Room times without an offset are in the office's time zone (`list_offices` gives each office's `timeZone`); name the time zone when it isn't the user's.
 6. **Agendas are visible to the whole office.** Check with the user before putting tasks from a private board on a meeting's agenda. Leave `showOnDisplay` off unless they want the agenda on the door display.
 7. **Sharing happens in the app.** The server can't share boards or change who is in an office, so no prompt can give someone access. Send the user to Board for that.
-8. **Write as the user would.** Titles and comments appear under the user's name. Keep titles short and specific, and put detail and links in the description.
+8. **Write as the user would.** Titles and comments appear under the user's name. Keep titles short and specific, and put detail and links in the description. A task's title has at most 70 characters and a list's 30, as in the app.
 
 ## Boards and tasks
 

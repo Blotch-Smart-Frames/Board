@@ -1,6 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { Comment } from "@blotch/model";
+import { MAX_LIST_TITLE_LENGTH, type Comment } from "@blotch/model";
 import { z } from "zod";
 import { compareOrder, getOrderAtEnd, getOrderAtIndex } from "../../util/ordering";
 import {
@@ -20,6 +20,7 @@ import {
   WRITE,
   boardIdField,
   colorField,
+  listTitleField,
   runTool,
   taskIdField,
   type ToolContext,
@@ -141,7 +142,9 @@ export function registerBoardTools(server: McpServer, ctx: ToolContext): void {
       description: "Add a list (column) to a board, at the end or at a given position.",
       inputSchema: z.object({
         boardId: boardIdField,
-        title: z.string().trim().min(1).max(200).describe("List title, e.g. \"Review\"."),
+        title: listTitleField.describe(
+          `List title, at most ${MAX_LIST_TITLE_LENGTH} characters, e.g. "Review".`,
+        ),
         index: z
           .number()
           .int()
@@ -175,7 +178,9 @@ export function registerBoardTools(server: McpServer, ctx: ToolContext): void {
       inputSchema: z.object({
         boardId: boardIdField,
         list: z.string().min(1).describe("The list's current name or id."),
-        title: z.string().trim().min(1).max(200).optional().describe("New title."),
+        title: listTitleField
+          .optional()
+          .describe(`New title, at most ${MAX_LIST_TITLE_LENGTH} characters.`),
         index: z
           .number()
           .int()

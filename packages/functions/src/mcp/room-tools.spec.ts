@@ -497,4 +497,12 @@ describe("meetings and Board tasks", () => {
       "Board not found, or you're not one of its members.",
     );
   });
+
+  it("keeps each action item to a task title's 70 characters", async () => {
+    const items = ["Write release notes", "x".repeat(71)];
+    expect(errorText(await call(BOB, "add_meeting_action_items", { officeId: "hq", bookingId: "standup", boardId: "b1", items }))).toContain(
+      "Task titles are limited to 70 characters. Put the detail in the description.",
+    );
+    expect(db.list("boards/b1/tasks").map((path) => db.read(path)?.title)).not.toContain("Write release notes");
+  });
 });

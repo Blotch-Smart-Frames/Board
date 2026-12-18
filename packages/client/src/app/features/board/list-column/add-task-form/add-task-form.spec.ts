@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { AddTaskForm } from './add-task-form';
-import { MAX_TITLE_LENGTH } from '../../task-title';
+import { MAX_TASK_TITLE_LENGTH } from '@blotch/model';
 
 describe('AddTaskForm', () => {
   it('reveals the textarea only after the "Add a task" trigger is clicked', async () => {
@@ -48,7 +48,7 @@ describe('AddTaskForm', () => {
 
     await user.click(screen.getByRole('button', { name: /add a task/i }));
     const textarea = screen.getByLabelText('Task title');
-    await user.type(textarea, 'a'.repeat(MAX_TITLE_LENGTH + 1));
+    await user.type(textarea, 'a'.repeat(MAX_TASK_TITLE_LENGTH + 1));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/title is too long/i);
     expect(screen.getByRole('button', { name: /^add$/i })).toBeDisabled();
@@ -64,7 +64,7 @@ describe('AddTaskForm', () => {
     await render(AddTaskForm, { on: { addTask } });
 
     await user.click(screen.getByRole('button', { name: /add a task/i }));
-    const title = 'a'.repeat(MAX_TITLE_LENGTH);
+    const title = 'a'.repeat(MAX_TASK_TITLE_LENGTH);
     await user.type(screen.getByLabelText('Task title'), `${title}{Enter}`);
 
     expect(addTask).toHaveBeenCalledWith(title);

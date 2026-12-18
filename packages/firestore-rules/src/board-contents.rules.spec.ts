@@ -20,7 +20,8 @@ import {
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { MAX_TASK_TITLE_LENGTH } from '@blotch/model';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const rules = readFileSync(
   fileURLToPath(new URL('../../../firestore.rules', import.meta.url)),
@@ -47,6 +48,11 @@ const SPRINT = `${BOARD}/sprints/first`;
 
 /** Longer than any title or name the rules take. */
 const TOO_LONG_TITLE = 'x'.repeat(1001);
+
+/** The longest title the app's forms and the MCP tools let a task have. */
+const LONGEST_TASK_TITLE = 'x'.repeat(MAX_TASK_TITLE_LENGTH);
+/** One character more than a task's title can have. */
+const OVERLONG_TASK_TITLE = 'x'.repeat(MAX_TASK_TITLE_LENGTH + 1);
 
 function db(uid: string | null): Firestore {
   return (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).firestore();
@@ -283,20 +289,38 @@ describe('tasks: create', () => {
     await assertSucceeds(
       add('collaborator', {
         ...newTask('collaborator'),
-        title: 'x'.repeat(1000),
+        title: LONGEST_TASK_TITLE,
         description: `<p>${'x'.repeat(99_993)}</p>`,
       }),
     );
   });
 
-  it('refuses a title or description that is not text, or far too long', async () => {
+  it('refuses a title longer than the app takes, or blank, or a title or description that is not text', async () => {
     const task = newTask('collaborator');
-    await assertFails(add('collaborator', { ...task, title: TOO_LONG_TITLE }));
+    await assertFails(add('collaborator', { ...task, title: OVERLONG_TASK_TITLE }));
+    await assertFails(add('collaborator', { ...task, title: '' }));
+    await assertFails(add('collaborator', { ...task, title: '   ' }));
     await assertFails(add('collaborator', { ...task, title: 42 }));
     const { title: _title, ...untitled } = task;
     await assertFails(add('collaborator', untitled));
     await assertFails(add('collaborator', { ...task, description: 'x'.repeat(100_001) }));
     await assertFails(add('collaborator', { ...task, description: ['x'] }));
+  });
+
+  it('counts a title as the app does, so an emoji is two characters', async () => {
+    // The app's forms count String.length, UTF-16 code units, and the rules'
+    // size() counts the same.
+    const emoji = '😀'.repeat(MAX_TASK_TITLE_LENGTH / 2);
+    expect(emoji.length).toBe(MAX_TASK_TITLE_LENGTH);
+    await assertSucceeds(add('collaborator', { ...newTask('collaborator'), title: emoji }));
+    await assertFails(add('collaborator', { ...newTask('collaborator'), title: `${emoji}x` }));
+    // An emoji made of several, such as a person at a laptop, counts each of them.
+    const coder = '👩‍💻';
+    expect(coder.length).toBe(5);
+    const coders = coder.repeat(14);
+    expect(coders.length).toBe(MAX_TASK_TITLE_LENGTH);
+    await assertSucceeds(add('collaborator', { ...newTask('collaborator'), title: coders }));
+    await assertFails(add('collaborator', { ...newTask('collaborator'), title: `${coders}!` }));
   });
 });
 
@@ -411,21 +435,35 @@ describe('tasks: update', () => {
     await assertFails(update('collaborator', { pinned: true }));
   });
 
-  it('refuses a title or description that is not text, or far too long', async () => {
-    await assertFails(update('collaborator', { title: TOO_LONG_TITLE }));
+  it('refuses a title longer than the app takes, or blank, or a title or description that is not text', async () => {
+    await assertFails(update('collaborator', { title: OVERLONG_TASK_TITLE }));
+    await assertFails(update('collaborator', { title: '' }));
+    await assertFails(update('collaborator', { title: '   ' }));
     await assertFails(update('collaborator', { title: 42 }));
     await assertFails(update('collaborator', { title: deleteField() }));
     await assertFails(update('collaborator', { description: 'x'.repeat(100_001) }));
     await assertFails(update('collaborator', { description: null }));
-    await assertSucceeds(update('collaborator', { title: 'x'.repeat(1000) }));
+    await assertSucceeds(update('collaborator', { title: LONGEST_TASK_TITLE }));
   });
 
   it('checks a title only when a write changes it', async () => {
-    // A title over the limit, which writes that leave it alone keep.
-    await seed(TASK, { listId: 'todo', title: TOO_LONG_TITLE, order: 'a0', createdBy: 'owner' });
+    // A title from before the limit, which writes that leave it alone keep,
+    // even one that sends it again unchanged.
+    const before = 'x'.repeat(200);
+    await seed(TASK, { listId: 'todo', title: before, order: 'a0', createdBy: 'owner' });
     await assertSucceeds(
       update('collaborator', { listId: 'done', order: 'a1', updatedAt: serverTimestamp() }),
     );
+    await assertSucceeds(
+      update('collaborator', {
+        title: before,
+        description: '<p>Notes</p>',
+        updatedAt: serverTimestamp(),
+      }),
+    );
+    // Changing it has to bring it within the limit.
+    await assertFails(update('collaborator', { title: 'x'.repeat(199) }));
+    await assertSucceeds(update('collaborator', { title: LONGEST_TASK_TITLE }));
   });
 
   it('refuses anyone the board is not shared with', async () => {
