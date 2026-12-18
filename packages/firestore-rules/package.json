@@ -11,6 +11,7 @@
     "format:check": "prettier --check ."
   },
   "devDependencies": {
+    "@blotch/model": "*",
     "@firebase/rules-unit-testing": "^5.0.2",
     "firebase": "^12.16.0",
     "prettier": "^3.8.1",

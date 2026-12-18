@@ -177,6 +177,26 @@ describe('ActionItemsDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Add tasks' })).toBeDisabled();
   });
 
+  it("keeps each action item to a task title's 70 characters", async () => {
+    const user = userEvent.setup();
+    const { open } = await setUp();
+    const dialog = await open(
+      booking({ agenda: { boardId: 'board1', items: [], showOnDisplay: false } }),
+    );
+    emitLists('board1', BOARD1_LISTS);
+    const message = "Keep each action item to 70 characters: it becomes a task's title.";
+
+    await user.click(within(dialog).getByLabelText('Action items'));
+    // Each line is trimmed, as it's sent.
+    await user.paste(`Send the notes\n  ${'x'.repeat(70)}`);
+    expect(within(dialog).queryByText(message)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Add tasks' })).toBeEnabled();
+
+    await user.paste('x');
+    expect(within(dialog).getByText(message)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Add tasks' })).toBeDisabled();
+  });
+
   it('shows why the tasks were refused', async () => {
     const user = userEvent.setup();
     const saveHandler = vi.fn().mockRejectedValue({

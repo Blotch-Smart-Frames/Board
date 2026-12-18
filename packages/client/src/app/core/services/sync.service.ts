@@ -8,6 +8,7 @@ import {
   Timestamp,
   type DocumentReference,
 } from 'firebase/firestore';
+import { MAX_TASK_TITLE_LENGTH } from '@blotch/model';
 import { FIRESTORE_DB } from '../firebase/firebase.config';
 import { CalendarService } from './calendar.service';
 import { BoardService } from './board.service';
@@ -16,6 +17,21 @@ import type { SyncResult } from '../../shared/types/calendar';
 
 /** What a calendar sync keeps between runs. */
 const CHECKPOINT_FIELDS = ['calendarSyncToken', 'lastSyncAt'] as const;
+
+/**
+ * An event's title as its task's. Someone can rename the event in Google Calendar to anything, so
+ * one longer than a task's title can be is cut short with an ellipsis, never halfway through an
+ * emoji. An event with no title gives none, leaving the task's as it was.
+ */
+function taskTitleFrom(summary: string | undefined): string | undefined {
+  const title = summary?.trim();
+  if (!title) return undefined;
+  if (title.length <= MAX_TASK_TITLE_LENGTH) return title;
+  let cut = title.slice(0, MAX_TASK_TITLE_LENGTH - 1);
+  // A character outside the Basic Multilingual Plane, such as an emoji, takes two code units.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}…`;
+}
 
 @Service()
 export class SyncService {
@@ -91,7 +107,7 @@ export class SyncService {
           } else {
             const dueDateTime = event.start.dateTime ?? event.start.date;
             await this.boardService.updateTask(boardId, task.id, {
-              title: event.summary,
+              title: taskTitleFrom(event.summary),
               description: event.description,
               dueDate: dueDateTime ? new Date(dueDateTime) : undefined,
             });

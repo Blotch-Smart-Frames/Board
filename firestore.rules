@@ -30,17 +30,25 @@ service cloud.firestore {
       return board != null && board.data.ownerId == request.auth.uid;
     }
 
-    // Free text someone types: a title, a name or a description. The limits
+    // Free text someone types: a title, a name or a description. Most limits
     // are well beyond anything the app or its MCP tools take, and only keep a
-    // document from growing without bound.
+    // document from growing without bound. A task's title is held to the
+    // app's own limit.
     function isText(value, max) {
       return value is string && value.size() <= max;
     }
 
-    // A board, list or task title, or a label or sprint name. The app keeps a
-    // task's title to 70 characters, and the MCP tools take up to 500.
+    // A board or list title, or a label or sprint name.
     function isTitle(value) {
       return isText(value, 1000);
+    }
+
+    // A task's title, as the app's forms and the MCP tools take it: something
+    // other than spaces, of at most MAX_TASK_TITLE_LENGTH in
+    // packages/model/src/index.ts. size() counts UTF-16 code units, as the
+    // app's String.length does, so an emoji counts as two there and here.
+    function isTaskTitle(value) {
+      return isText(value, 70) && value.trim().size() > 0;
     }
 
     // A task's description, as the HTML its editor writes. The MCP tools take
@@ -102,7 +110,7 @@ service cloud.firestore {
             'calendarSyncEnabled', 'archive', 'archivedAt', 'createdBy', 'assignedTo', 'labelIds',
             'color', 'attachments', 'commentCount', 'createdAt', 'updatedAt'])
         && task.createdBy == request.auth.uid
-        && isTitle(task.title)
+        && isTaskTitle(task.title)
         && isDescription(task.get('description', ''));
     }
 
@@ -110,8 +118,8 @@ service cloud.firestore {
     // reordering, archiving, editing it, and counting its comments. Who made
     // it and when stay as they were, and its escalation is left to the
     // escalatePastDue function. Only the fields a write changes are checked,
-    // so a task holding a field the app doesn't write, or a title over the
-    // limit, can still be edited.
+    // so a task holding a field the app doesn't write, or a title from before
+    // the limit, can still be edited.
     function isEditingTask() {
       let after = request.resource.data;
       let changed = after.diff(resource.data).affectedKeys();
@@ -119,7 +127,7 @@ service cloud.firestore {
             'listId', 'title', 'description', 'order', 'startDate', 'dueDate', 'calendarEventId',
             'calendarSyncEnabled', 'archive', 'archivedAt', 'assignedTo', 'labelIds', 'color',
             'attachments', 'commentCount', 'updatedAt'])
-        && (!changed.hasAny(['title']) || isTitle(after.title))
+        && (!changed.hasAny(['title']) || isTaskTitle(after.title))
         && (!changed.hasAny(['description']) || isDescription(after.description));
     }
 

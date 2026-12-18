@@ -110,6 +110,31 @@ describe("tool listing", () => {
     expect(byName.get("cancel_booking")?.annotations.destructiveHint).toBe(true);
   });
 
+  it("tells models how long task and list titles can be, before they write one", async () => {
+    const { result } = await rpc(app, token, "tools/list");
+    type Property = { maxLength?: number; description?: string; items?: Property };
+    const tools = result?.tools as { name: string; inputSchema: { properties: Record<string, Property> } }[];
+    const property = (tool: string, name: string) =>
+      tools.find((candidate) => candidate.name === tool)!.inputSchema.properties[name]!;
+
+    for (const tool of ["create_task", "update_task"]) {
+      expect(property(tool, "title")).toMatchObject({
+        maxLength: 70,
+        description: expect.stringContaining("70 characters"),
+      });
+    }
+    expect(property("add_meeting_action_items", "items")).toMatchObject({
+      items: { maxLength: 70 },
+      description: expect.stringContaining("70 characters"),
+    });
+    for (const tool of ["create_list", "update_list"]) {
+      expect(property(tool, "title")).toMatchObject({
+        maxLength: 30,
+        description: expect.stringContaining("30 characters"),
+      });
+    }
+  });
+
   it.each([
     ["the Board by Blotch skill", "../../../../skills/board-by-blotch/references/tools.md"],
     ["the docs site", "../../../docs/docs/mcp/tools.md"],
@@ -525,6 +550,18 @@ describe("create_task", () => {
     expect(errorText(result)).toMatch(/No member of this board matches "Carol Cole"/);
   });
 
+  it("refuses a title longer than the app takes, and says where the rest goes", async () => {
+    expect(errorText(await call("create_task", { boardId: "b1", title: "x".repeat(71) }))).toContain(
+      "Task titles are limited to 70 characters. Put the detail in the description.",
+    );
+    // An emoji counts as two, as it does in the app and in the Firestore rules.
+    expect(errorText(await call("create_task", { boardId: "b1", title: "🚀".repeat(36) }))).toContain(
+      "Task titles are limited to 70 characters.",
+    );
+    const result = await call("create_task", { boardId: "b1", title: ` ${"x".repeat(70)} ` });
+    expect(result.structuredContent!.task.title).toBe("x".repeat(70));
+  });
+
   it("explains when the board has no lists to add to", async () => {
     db.seed("boards/b4", { title: "Empty", ownerId: ALICE, collaborators: [] });
     expect(errorText(await call("create_task", { boardId: "b4", title: "X" }))).toMatch(
@@ -598,6 +635,13 @@ describe("update_task", () => {
       color: null,
     });
     expect(result.structuredContent!.note).toBeUndefined();
+  });
+
+  it("refuses a new title longer than the app takes", async () => {
+    expect(
+      errorText(await call("update_task", { boardId: "b1", taskId: "t-login", title: "x".repeat(71) })),
+    ).toContain("Task titles are limited to 70 characters. Put the detail in the description.");
+    expect(db.read("boards/b1/tasks/t-login")?.title).toBe("Fix login bug");
   });
 
   it("needs at least one field", async () => {
@@ -902,6 +946,17 @@ describe("lists and labels", () => {
     expect(
       errorText(await call("update_list", { boardId: "b1", list: "Shipped", title: "To Do" })),
     ).toMatch(/already exists/);
+  });
+
+  it("keeps a list's title to the 30 characters the app takes", async () => {
+    expect(errorText(await call("create_list", { boardId: "b1", title: "x".repeat(31) }))).toContain(
+      "List titles are limited to 30 characters.",
+    );
+    expect(
+      errorText(await call("update_list", { boardId: "b1", list: "Done", title: "x".repeat(31) })),
+    ).toContain("List titles are limited to 30 characters.");
+    const result = (await call("create_list", { boardId: "b1", title: "x".repeat(30) })).structuredContent!;
+    expect(result.list.title).toBe("x".repeat(30));
   });
 
   it("creates labels with an unused palette color", async () => {

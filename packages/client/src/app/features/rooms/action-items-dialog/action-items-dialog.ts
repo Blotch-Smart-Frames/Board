@@ -12,6 +12,7 @@ import { collectionSignal } from '../../../core/interop/signal-interop';
 import { bookingErrorMessage } from '../../../core/services/rooms-booking.service';
 import {
   MAX_ACTION_ITEMS,
+  MAX_TASK_TITLE_LENGTH,
   type ActionItemsInput,
   type Booking,
   type List,
@@ -114,6 +115,12 @@ import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
                   A meeting can have at most {{ maxItems }} action items.
                 </hlm-field-error>
               }
+              @if (tooLong()) {
+                <hlm-field-error forceShow>
+                  Keep each action item to {{ maxTitleLength }} characters: it becomes a task's
+                  title.
+                </hlm-field-error>
+              }
             </div>
 
             @if (error()) {
@@ -148,6 +155,7 @@ export class ActionItemsDialog {
   private readonly dialog = viewChild.required<HlmDialog>('dialog');
 
   protected readonly maxItems = MAX_ACTION_ITEMS;
+  protected readonly maxTitleLength = MAX_TASK_TITLE_LENGTH;
   protected readonly boards = this.boardsStore.boards;
 
   private bookingId = '';
@@ -204,8 +212,12 @@ export class ActionItemsDialog {
   protected readonly tooMany = computed(
     () => this.existing() + this.titles().length > MAX_ACTION_ITEMS,
   );
+  /** Each line becomes a task's title, so it's held to a title's length. */
+  protected readonly tooLong = computed(() =>
+    this.titles().some((title) => title.length > MAX_TASK_TITLE_LENGTH),
+  );
   protected readonly ready = computed(
-    () => !!this.listId() && this.titles().length > 0 && !this.tooMany(),
+    () => !!this.listId() && this.titles().length > 0 && !this.tooMany() && !this.tooLong(),
   );
 
   open(booking: Booking): void {

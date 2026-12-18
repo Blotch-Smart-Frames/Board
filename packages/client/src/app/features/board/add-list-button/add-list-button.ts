@@ -3,6 +3,7 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucidePlus } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmInput } from '@spartan-ng/helm/input';
+import { MAX_LIST_TITLE_LENGTH } from '@blotch/model';
 
 @Component({
   selector: 'app-add-list-button',
@@ -22,6 +23,7 @@ import { HlmInput } from '@spartan-ng/helm/input';
           (keydown.enter)="add()"
           (keydown.escape)="cancel()"
           aria-label="List title"
+          [maxLength]="maxTitleLength"
         />
         <div class="mt-2 flex items-center gap-2">
           <button
@@ -60,6 +62,8 @@ import { HlmInput } from '@spartan-ng/helm/input';
 })
 export class AddListButton {
   readonly listAdded = output<string>();
+
+  protected readonly maxTitleLength = MAX_LIST_TITLE_LENGTH;
 
   protected readonly adding = signal(false);
   protected readonly draft = signal('');

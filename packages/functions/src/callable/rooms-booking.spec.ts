@@ -799,9 +799,9 @@ describe("roomsBooking", () => {
         await expectError(call(as("u-alice", capture())), "invalid-argument", "Pick a board to add the action items to.");
         await expectError(call(as("u-alice", capture({ titles: [" "] }))), "invalid-argument", "Add at least one action item.");
         await expectError(
-          call(as("u-alice", capture({ titles: ["x".repeat(501)] }))),
+          call(as("u-alice", capture({ titles: ["x".repeat(71)] }))),
           "invalid-argument",
-          "Keep each action item under 500 characters.",
+          "Keep each action item to 70 characters: it becomes a task's title.",
         );
         await expectError(
           call(as("u-alice", capture({ boardId: "board1", list: "Someday" }))),

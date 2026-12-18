@@ -4,6 +4,7 @@ import { FIRESTORE_DB } from '../firebase/firebase.config';
 import { CalendarService } from './calendar.service';
 import { BoardService } from './board.service';
 import { SyncService } from './sync.service';
+import { MAX_TASK_TITLE_LENGTH } from '@blotch/model';
 import type { Task } from '../../shared/types/board';
 
 const { MockTimestamp } = vi.hoisted(() => {
@@ -362,6 +363,64 @@ describe('SyncService', () => {
         'task-a',
         expect.objectContaining({ dueDate: undefined }),
       );
+    });
+
+    it("cuts an event's title down to a task's longest, with an ellipsis", async () => {
+      storedDocs({});
+      // 68 characters, then a space at the 69th.
+      const words = 'Quarterly planning with the whole team, the board and our investors.';
+      calendarService.syncEvents.mockResolvedValue({
+        items: [
+          { id: 'event-a', summary: `${words} Venue to follow`, start: { date: '2026-06-01' } },
+          // 68 characters, then an emoji, two UTF-16 code units, across the cut.
+          { id: 'event-b', summary: `${'x'.repeat(68)}😀 and more`, start: { date: '2026-06-01' } },
+          { id: 'event-c', summary: '  Exactly short enough  ', start: { date: '2026-06-01' } },
+        ],
+      });
+
+      await service.syncCalendarToTasks(
+        'board-1',
+        [
+          fakeTask({ id: 'task-a', calendarEventId: 'event-a' }),
+          fakeTask({ id: 'task-b', calendarEventId: 'event-b' }),
+          fakeTask({ id: 'task-c', calendarEventId: 'event-c' }),
+        ],
+        'u1',
+      );
+
+      const titles = boardService.updateTask.mock.calls.map(([, , input]) => input.title as string);
+      expect(titles).toEqual([
+        // Without the space the cut leaves at the end.
+        `${words}…`,
+        // Not half an emoji.
+        `${'x'.repeat(68)}…`,
+        'Exactly short enough',
+      ]);
+      expect(titles.every((title) => title.length <= MAX_TASK_TITLE_LENGTH)).toBe(true);
+    });
+
+    it("keeps a task's title when its event has none", async () => {
+      storedDocs({});
+      calendarService.syncEvents.mockResolvedValue({
+        items: [
+          { id: 'event-a', start: { date: '2026-06-01' } },
+          { id: 'event-b', summary: '   ', start: { date: '2026-06-01' } },
+        ],
+      });
+
+      const result = await service.syncCalendarToTasks(
+        'board-1',
+        [
+          fakeTask({ id: 'task-a', calendarEventId: 'event-a' }),
+          fakeTask({ id: 'task-b', calendarEventId: 'event-b' }),
+        ],
+        'u1',
+      );
+
+      expect(result.updated).toEqual(['task-a', 'task-b']);
+      for (const [, , input] of boardService.updateTask.mock.calls) {
+        expect(input.title).toBeUndefined();
+      }
     });
   });
 

@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
+import { MAX_LIST_TITLE_LENGTH } from '@blotch/model';
 import { ListHeader } from './list-header';
 
 describe('ListHeader', () => {
@@ -30,6 +31,22 @@ describe('ListHeader', () => {
     await user.type(input, 'In Progress{Enter}');
 
     expect(onUpdate).toHaveBeenCalledWith('In Progress');
+  });
+
+  it("holds a new title to a list's 30 characters", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    await render(ListHeader, {
+      inputs: { title: 'To Do', taskCount: 0 },
+      on: { updateTitle: onUpdate },
+    });
+
+    await user.click(screen.getByRole('button', { name: /rename list to do/i }));
+    const input = screen.getByLabelText('List title');
+    await user.clear(input);
+    await user.type(input, `${'x'.repeat(MAX_LIST_TITLE_LENGTH + 1)}{Enter}`);
+
+    expect(onUpdate).toHaveBeenCalledWith('x'.repeat(MAX_LIST_TITLE_LENGTH));
   });
 
   it('does not emit when the title is unchanged', async () => {

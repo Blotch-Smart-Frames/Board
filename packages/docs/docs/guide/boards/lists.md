@@ -8,8 +8,8 @@ Lists are a board's columns, such as "To Do", "In Progress" and "Done". Tasks mo
 
 ## Add, rename and arrange lists
 
-- **Add a list:** choose **Add another list** after the last list, type its name, and choose **Add list**. An empty board has a **Create list** button instead.
-- **Rename it:** click the list's name, or choose **Edit title** in its ⋮ menu. A list's name can be up to 30 characters.
+- **Add a list:** choose **Add another list** after the last list, type its name, and choose **Add list**. An empty board has a **Create list** button instead. A list's name can be up to 30 characters.
+- **Rename it:** click the list's name, or choose **Edit title** in its ⋮ menu.
 - **Move it:** drag it by its handle, or choose **Move left** or **Move right** in its ⋮ menu.
 - **Delete it:** choose **Delete list** in its ⋮ menu. This deletes the tasks in it too, straight away.
 

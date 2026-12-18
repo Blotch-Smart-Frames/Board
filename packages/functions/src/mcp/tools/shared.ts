@@ -2,6 +2,7 @@ import { logger } from "firebase-functions/v2";
 import { HttpsError } from "firebase-functions/v2/https";
 import type { Firestore } from "firebase-admin/firestore";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/server";
+import { MAX_LIST_TITLE_LENGTH, MAX_TASK_TITLE_LENGTH } from "@blotch/model";
 import { z } from "zod";
 import { RoomsError } from "../../rooms/errors";
 import { ToolError } from "../board-data";
@@ -82,6 +83,36 @@ export const taskIdField = z
   .string()
   .min(1)
   .describe("Task id, from get_board, list_my_tasks or search_tasks.");
+
+// Titles are held to the limits the web app keeps, so a model's task or list
+// fits the board as one someone typed would. Each tool says the limit in its
+// description too, so models write a short title in the first place.
+
+/**
+ * A title of at most `max` UTF-16 code units, as the app and the Firestore
+ * rules count. zod's `.max()` counts code points, so an emoji-heavy title gets
+ * past it alone; it stays for the `maxLength` models see in the tool's schema.
+ */
+function titleField(max: number, message: string) {
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .max(max, { message, abort: true })
+    .refine((title) => title.length <= max, message);
+}
+
+/** A task's title. A tool taking one adds its own description. */
+export const taskTitleField = titleField(
+  MAX_TASK_TITLE_LENGTH,
+  `Task titles are limited to ${MAX_TASK_TITLE_LENGTH} characters. Put the detail in the description.`,
+);
+
+/** A list's title. A tool taking one adds its own description. */
+export const listTitleField = titleField(
+  MAX_LIST_TITLE_LENGTH,
+  `List titles are limited to ${MAX_LIST_TITLE_LENGTH} characters.`,
+);
 
 export const dateField = z
   .string()

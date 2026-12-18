@@ -115,7 +115,7 @@ One task in full: its description, assignees, labels, dates, attachments and com
 A new task at the bottom of a list. A list that isn't archival holds at most 20 active tasks.
 
 - `boardId`
-- `title`: up to 500 characters.
+- `title`: up to 70 characters, as in the app. Put the detail in the description.
 - `list` _optional_: the list's name or id. Default: the board's first list that isn't archival.
 - `description` _optional_: plain text or light Markdown.
 - `assignees` _optional_: board members by name, email or id.
@@ -130,7 +130,7 @@ A new task at the bottom of a list. A list that isn't archival holds at most 20 
 Changes a task's title, description, dates or card color. `null` clears a date or the color.
 
 - `boardId`, `taskId`
-- `title`, `description` _optional_: the description replaces the old one.
+- `title`, `description` _optional_: a title of up to 70 characters. The description replaces the old one.
 - `startDate`, `dueDate`, `color` _optional_
 
 ### `assign_task`
@@ -216,7 +216,7 @@ Deletes a comment: the user's own, or any comment on a board they own. Confirm w
 Adds a list to a board.
 
 - `boardId`
-- `title`: up to 200 characters.
+- `title`: up to 30 characters, as in the app.
 - `index` _optional_: its position among the lists, from `0`. Default: the end.
 
 ### `update_list`
@@ -227,7 +227,7 @@ Renames a list, moves it, or both.
 
 - `boardId`
 - `list`: its current name or id.
-- `title`, `index` _optional_
+- `title`, `index` _optional_: a title of up to 30 characters.
 
 ### `create_label`
 
@@ -319,7 +319,7 @@ Sets the tasks a meeting is about, replacing its agenda, or clears it when `boar
 Adds a meeting's action items to a board as new tasks, at the bottom of a list, and lists them on the booking. Works before, during and after the meeting.
 
 - `bookingId`
-- `items`: one task title for each action item. A meeting has at most 30 action items in all, counting ones added before.
+- `items`: one task title for each action item, each up to 70 characters. A meeting has at most 30 action items in all, counting ones added before.
 - `boardId` _optional_: default the board of the meeting's agenda.
 - `list` _optional_: default the board's first list that isn't archival.
 - `officeId` _optional_

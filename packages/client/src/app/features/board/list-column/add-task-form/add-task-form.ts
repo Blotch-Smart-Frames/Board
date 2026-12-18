@@ -4,7 +4,7 @@ import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucidePlus } from '@ng-icons/lucide';
 import { HlmButton } from '@spartan-ng/helm/button';
 import { HlmInput } from '@spartan-ng/helm/input';
-import { MAX_TITLE_LENGTH } from '../../task-title';
+import { MAX_TASK_TITLE_LENGTH } from '@blotch/model';
 
 /** Ensures each instance gets a unique error id (multiple columns render this form). */
 let nextErrorId = 0;
@@ -96,7 +96,7 @@ export class AddTaskForm {
     // A custom rule rather than `maxLength`, which would reflect a native `maxlength` and silently
     // hard-cap input — this lets the user type past the limit and see why the title is rejected.
     validate(path.title, ({ value }) =>
-      value().length > MAX_TITLE_LENGTH
+      value().length > MAX_TASK_TITLE_LENGTH
         ? {
             kind: 'maxLength',
             message:

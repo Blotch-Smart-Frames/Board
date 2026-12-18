@@ -10,6 +10,7 @@ import {
   MAX_BOOKING_ATTENDEES,
   MAX_BOOKING_DESCRIPTION_LENGTH,
   MAX_ROOM_CUSTOM_FACILITIES,
+  MAX_TASK_TITLE_LENGTH,
   namedFacilities,
   ROOM_AMENITIES,
   roomStateAt,
@@ -40,7 +41,7 @@ import {
 import { IN_LIMIT, ToolError, loadMyOrganizations } from "../board-data";
 import { permissionsIn } from "../../util/org-access";
 import { boardUrl } from "../format";
-import { READ_ONLY, WRITE, runTool, type ToolContext } from "./shared";
+import { READ_ONLY, WRITE, runTool, taskTitleField, type ToolContext } from "./shared";
 
 type OfficeEntry = { id: string; office: OfficeDoc };
 type RoomEntry = { id: string; room: RoomDoc };
@@ -562,10 +563,10 @@ export function registerRoomTools(server: McpServer, ctx: ToolContext): void {
         officeId: officeIdField.optional(),
         bookingId: bookingIdField,
         items: z
-          .array(z.string().trim().min(1).max(500))
+          .array(taskTitleField)
           .min(1)
           .max(MAX_ACTION_ITEMS)
-          .describe("One task title per action item."),
+          .describe(`One task title per action item, each at most ${MAX_TASK_TITLE_LENGTH} characters.`),
         boardId: z
           .string()
           .min(1)

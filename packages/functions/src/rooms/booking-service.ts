@@ -10,6 +10,7 @@ import {
   MAX_BOOKING_ATTENDEES,
   MAX_BOOKING_DESCRIPTION_LENGTH,
   MAX_BOOKING_MINUTES,
+  MAX_TASK_TITLE_LENGTH,
   type ActionItemsInput,
   type AgendaInput,
   type AttendeeInput,
@@ -50,7 +51,6 @@ export const MAX_BOOKING_MS = MAX_BOOKING_MINUTES * MINUTE;
 const START_GRACE_MS = 5 * MINUTE;
 const MAX_ADVANCE_MS = 366 * 24 * 60 * MINUTE;
 const MAX_TITLE_LENGTH = 120;
-const MAX_ACTION_ITEM_LENGTH = 500;
 
 export type CreateBookingInput = {
   officeId: string;
@@ -590,10 +590,10 @@ export async function captureActionItems(
   if (titles.length === 0) {
     throw new RoomsError("invalid-argument", "Add at least one action item.");
   }
-  if (titles.some((title) => title.length > MAX_ACTION_ITEM_LENGTH)) {
+  if (titles.some((title) => title.length > MAX_TASK_TITLE_LENGTH)) {
     throw new RoomsError(
       "invalid-argument",
-      `Keep each action item under ${MAX_ACTION_ITEM_LENGTH} characters.`,
+      `Keep each action item to ${MAX_TASK_TITLE_LENGTH} characters: it becomes a task's title.`,
     );
   }
   await requireMembership(db, ref.officeId, actor.uid);

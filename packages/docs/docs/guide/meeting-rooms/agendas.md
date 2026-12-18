@@ -23,7 +23,7 @@ Everyone in the office can see the agenda's task titles, so check before putting
 2. Choose the **Board** and **List** the tasks go to.
 3. Type each action item on its own line, and choose **Add tasks**.
 
-Each line becomes a task at the bottom of the list, with a description saying which meeting it came from. A meeting can have up to 30 action items, and the list's 20-task limit applies. The meeting lists its action items with links to their tasks.
+Each line becomes a task at the bottom of the list, with a description saying which meeting it came from, so each can be up to 70 characters, as a task's title can. A meeting can have up to 30 action items, and the list's 20-task limit applies. The meeting lists its action items with links to their tasks.
 
 ## With an AI assistant
 
