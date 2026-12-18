@@ -58,7 +58,6 @@ describe('BoardStore', () => {
     moveTask: ReturnType<typeof vi.fn>;
     migrateTaskToBoard: ReturnType<typeof vi.fn>;
     addTaskHistory: ReturnType<typeof vi.fn>;
-    updateBoard: ReturnType<typeof vi.fn>;
   };
   let syncService: {
     syncTaskToCalendar: ReturnType<typeof vi.fn>;
@@ -82,7 +81,6 @@ describe('BoardStore', () => {
       moveTask: vi.fn().mockResolvedValue(undefined),
       migrateTaskToBoard: vi.fn().mockResolvedValue('task-new-id'),
       addTaskHistory: vi.fn().mockResolvedValue(undefined),
-      updateBoard: vi.fn().mockResolvedValue(undefined),
     };
     syncService = {
       syncTaskToCalendar: vi.fn().mockResolvedValue(null),
@@ -1169,17 +1167,6 @@ describe('BoardStore', () => {
         'a1',
         undefined,
       );
-    });
-
-    it('persists archival list ids via setArchivalListIds', async () => {
-      const store = TestBed.inject(BoardStore);
-      TestBed.flushEffects();
-
-      await store.setArchivalListIds(['list-arch']);
-
-      expect(boardService.updateBoard).toHaveBeenCalledWith('board-1', {
-        archivalListIds: ['list-arch'],
-      });
     });
   });
 

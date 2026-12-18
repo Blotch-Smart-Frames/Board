@@ -8,6 +8,7 @@ import {
   getDoc,
   getDocs,
   increment,
+  query,
   updateDoc,
   writeBatch,
   Timestamp,
@@ -385,6 +386,134 @@ describe('BoardService', () => {
         backgroundImageUrl: 'bg.png',
         updatedAt: 'SERVER_TIMESTAMP',
       });
+    });
+  });
+
+  describe('setArchivalLists', () => {
+    const lists = [
+      { id: 'list-done', title: 'Done' },
+      { id: 'list-old', title: 'Old' },
+    ];
+
+    function activeTasks(tasks: { id: string; listId: string }[]) {
+      return {
+        docs: tasks.map((task) => ({ id: task.id, data: () => ({ listId: task.listId }) })),
+      } as never;
+    }
+
+    it('archives the tasks still active in the archives along with the board, each with a history line', async () => {
+      const batch = fakeBatch();
+      vi.mocked(writeBatch).mockReturnValue(batch as never);
+      vi.mocked(getDocs).mockResolvedValue(
+        activeTasks([
+          { id: 'task-1', listId: 'list-done' },
+          { id: 'task-2', listId: 'list-old' },
+        ]),
+      );
+
+      await service.setArchivalLists('board-1', ['list-done', 'list-old'], {
+        userId: 'u1',
+        lists,
+      });
+
+      expect(query).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'boards/board-1/tasks' }),
+        { field: 'listId', op: 'in', value: ['list-done', 'list-old'] },
+        { field: 'archive', op: '==', value: false },
+      );
+      expect(batch.update).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'boards/board-1' }),
+        { archivalListIds: ['list-done', 'list-old'], updatedAt: 'SERVER_TIMESTAMP' },
+      );
+      for (const taskId of ['task-1', 'task-2']) {
+        expect(batch.update).toHaveBeenCalledWith(
+          expect.objectContaining({ path: `boards/board-1/tasks/${taskId}` }),
+          { archive: true, archivedAt: 'SERVER_TIMESTAMP', updatedAt: 'SERVER_TIMESTAMP' },
+        );
+      }
+      for (const toListName of ['Done', 'Old']) {
+        expect(batch.set).toHaveBeenCalledWith(expect.anything(), {
+          action: 'archived',
+          userId: 'u1',
+          metadata: { toListName },
+          createdAt: 'SERVER_TIMESTAMP',
+        });
+      }
+      expect(batch.commit).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes only the board, asking for no tasks, when no list is an archive', async () => {
+      const batch = fakeBatch();
+      vi.mocked(writeBatch).mockReturnValue(batch as never);
+
+      await service.setArchivalLists('board-1', [], { userId: 'u1', lists });
+
+      expect(getDocs).not.toHaveBeenCalled();
+      expect(batch.update).toHaveBeenCalledTimes(1);
+      expect(batch.update).toHaveBeenCalledWith(
+        expect.objectContaining({ path: 'boards/board-1' }),
+        { archivalListIds: [], updatedAt: 'SERVER_TIMESTAMP' },
+      );
+      expect(batch.commit).toHaveBeenCalledTimes(1);
+    });
+
+    it('archives without history lines when no one is signed in', async () => {
+      const batch = fakeBatch();
+      vi.mocked(writeBatch).mockReturnValue(batch as never);
+      vi.mocked(getDocs).mockResolvedValue(activeTasks([{ id: 'task-1', listId: 'list-done' }]));
+
+      await service.setArchivalLists('board-1', ['list-done'], { userId: undefined, lists });
+
+      expect(batch.update).toHaveBeenCalledTimes(2);
+      expect(batch.set).not.toHaveBeenCalled();
+    });
+
+    it('asks for at most 30 lists at a time, and splits a big archive across batches', async () => {
+      const batches: ReturnType<typeof fakeBatch>[] = [];
+      vi.mocked(writeBatch).mockImplementation(() => {
+        const batch = fakeBatch();
+        batches.push(batch);
+        return batch as never;
+      });
+      const listIds = Array.from({ length: 31 }, (_, i) => `list-${i}`);
+      vi.mocked(getDocs)
+        .mockResolvedValueOnce(
+          activeTasks(Array.from({ length: 300 }, (_, i) => ({ id: `t${i}`, listId: 'list-0' }))),
+        )
+        .mockResolvedValueOnce(activeTasks([]));
+
+      await service.setArchivalLists('board-1', listIds, { userId: 'u1', lists: [] });
+
+      expect(getDocs).toHaveBeenCalledTimes(2);
+      expect(query).toHaveBeenCalledWith(
+        expect.anything(),
+        {
+          field: 'listId',
+          op: 'in',
+          value: listIds.slice(0, 30),
+        },
+        expect.anything(),
+      );
+      expect(query).toHaveBeenCalledWith(
+        expect.anything(),
+        {
+          field: 'listId',
+          op: 'in',
+          value: ['list-30'],
+        },
+        expect.anything(),
+      );
+      // The board and 249 tasks, each with its history line, fill the first batch's 500 writes.
+      expect(batches).toHaveLength(2);
+      expect(batches[0]?.update).toHaveBeenCalledTimes(250);
+      expect(batches[0]?.set).toHaveBeenCalledTimes(249);
+      expect(batches[1]?.update).toHaveBeenCalledTimes(51);
+      // A list it doesn't know the name of leaves the history line's list blank.
+      expect(batches[1]?.set).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ metadata: { toListName: '' } }),
+      );
+      for (const batch of batches) expect(batch.commit).toHaveBeenCalledTimes(1);
     });
   });
 
