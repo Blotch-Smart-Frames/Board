@@ -7,6 +7,7 @@ import { HlmAlert, HlmAlertDescription } from '@spartan-ng/helm/alert';
 import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmSelectImports } from '@spartan-ng/helm/select';
 import { HlmSwitch } from '@spartan-ng/helm/switch';
+import { AuthStore } from '../../../core/auth/auth.store';
 import { OrganizationStore } from '../../../core/organization/organization.store';
 import { BoardService } from '../../../core/services/board.service';
 import { UserService } from '../../../core/services/user.service';
@@ -156,9 +157,9 @@ import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
             <section class="flex flex-col gap-2">
               <h4 class="text-sm font-medium">Archived lists</h4>
               <p class="text-muted-foreground text-xs">
-                Dragging a task into one of these lists archives it. Archived tasks are hidden from
-                the board (only a few recent ones show, faded) to keep large boards fast and cheap
-                to load.
+                Dragging a task into one of these lists archives it, and choosing a list archives
+                the tasks already in it. Archived tasks are hidden from the board (only a few recent
+                ones show, faded) to keep large boards fast and cheap to load.
               </p>
               <app-archival-lists-field
                 [lists]="lists()"
@@ -177,6 +178,7 @@ import { DialogBody } from '../../../shared/components/dialog-body/dialog-body';
   `,
 })
 export class BoardSettingsDialog {
+  private readonly authStore = inject(AuthStore);
   private readonly boardService = inject(BoardService);
   private readonly userService = inject(UserService);
   private readonly organizationStore = inject(OrganizationStore);
@@ -294,7 +296,10 @@ export class BoardSettingsDialog {
   protected async onArchivalListIdsChange(listIds: string[]): Promise<void> {
     this.localArchivalListIds.set(listIds);
     try {
-      await this.boardService.updateBoard(this.boardId(), { archivalListIds: listIds });
+      await this.boardService.setArchivalLists(this.boardId(), listIds, {
+        userId: this.authStore.user()?.uid,
+        lists: this.lists(),
+      });
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : 'Failed to update archived lists');
     }

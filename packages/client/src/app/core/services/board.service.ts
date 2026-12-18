@@ -46,6 +46,16 @@ type MigrateTaskPayload = {
 
 type MigrateTaskResult = { newTaskId: string };
 
+/** Most values Firestore takes in one `in` filter. */
+const MAX_IN_VALUES = 30;
+
+/**
+ * Tasks archived per write batch when lists become archives: each takes two of
+ * a batch's 500 writes (the task and its history line), and the first batch
+ * also carries the board.
+ */
+const ARCHIVED_TASKS_PER_BATCH = 249;
+
 @Service()
 export class BoardService {
   private readonly db = inject(FIRESTORE_DB);
@@ -115,11 +125,79 @@ export class BoardService {
 
   async updateBoard(
     boardId: string,
-    updates: Partial<Pick<Board, 'title' | 'archivalListIds'>> & {
+    updates: Partial<Pick<Board, 'title'>> & {
       backgroundImageUrl?: string | FieldValue;
     },
   ): Promise<void> {
     await updateDoc(this.boardRef(boardId), { ...updates, updatedAt: serverTimestamp() });
+  }
+
+  /**
+   * Sets which lists act as archives. An archive shows only archived tasks, so
+   * the tasks still active in one would be on no list at all: they're archived
+   * in the same write, each with a line in its history when `userId` is known.
+   * That takes in a list that has just become an archive, and any task left
+   * active in an archive before this was done.
+   */
+  async setArchivalLists(
+    boardId: string,
+    listIds: string[],
+    archivedBy: { userId: string | undefined; lists: readonly Pick<List, 'id' | 'title'>[] },
+  ): Promise<void> {
+    const tasks = await this.activeTasksIn(boardId, listIds);
+    const titles = new Map(archivedBy.lists.map((list) => [list.id, list.title]));
+
+    let batch = writeBatch(this.db);
+    const batches = [batch];
+    batch.update(this.boardRef(boardId), {
+      archivalListIds: listIds,
+      updatedAt: serverTimestamp(),
+    });
+    tasks.forEach((task, index) => {
+      if (index > 0 && index % ARCHIVED_TASKS_PER_BATCH === 0) {
+        batch = writeBatch(this.db);
+        batches.push(batch);
+      }
+      batch.update(this.taskRef(boardId, task.id), {
+        archive: true,
+        archivedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (archivedBy.userId) {
+        batch.set(doc(this.historyCollection(boardId, task.id)), {
+          action: 'archived',
+          userId: archivedBy.userId,
+          metadata: { toListName: titles.get(task.listId) ?? '' },
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
+    await Promise.all(batches.map((each) => each.commit()));
+  }
+
+  /** The active tasks in the given lists, asked for in as few queries as `in` allows. */
+  private async activeTasksIn(
+    boardId: string,
+    listIds: string[],
+  ): Promise<Pick<Task, 'id' | 'listId'>[]> {
+    const groups: string[][] = [];
+    for (let i = 0; i < listIds.length; i += MAX_IN_VALUES) {
+      groups.push(listIds.slice(i, i + MAX_IN_VALUES));
+    }
+    const snapshots = await Promise.all(
+      groups.map((group) =>
+        getDocs(
+          query(
+            this.tasksCollection(boardId),
+            where('listId', 'in', group),
+            where('archive', '==', false),
+          ),
+        ),
+      ),
+    );
+    return snapshots.flatMap((snapshot) =>
+      snapshot.docs.map((d) => ({ id: d.id, listId: (d.data() as Task).listId })),
+    );
   }
 
   /**

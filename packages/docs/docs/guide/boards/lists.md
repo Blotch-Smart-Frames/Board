@@ -29,4 +29,4 @@ To make a list archival:
 2. Under **Archived lists**, choose the lists that archive tasks.
 3. Choose **Done**.
 
-An archival list shows an archive icon beside its name.
+The tasks already in a list are archived when it becomes archival. An archival list shows an archive icon beside its name.

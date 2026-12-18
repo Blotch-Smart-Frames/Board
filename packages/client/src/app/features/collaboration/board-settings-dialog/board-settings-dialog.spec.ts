@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import type { Timestamp } from 'firebase/firestore';
 import { render, screen, waitFor } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
@@ -10,6 +11,7 @@ import type {
   List,
   Organization,
 } from '../../../shared/types/board';
+import { AuthStore } from '../../../core/auth/auth.store';
 import { OrganizationStore } from '../../../core/organization/organization.store';
 import {
   acme,
@@ -58,7 +60,7 @@ async function openWith(
   const boardService = {
     shareBoard: vi.fn().mockResolvedValue(undefined),
     removeCollaborator: vi.fn().mockResolvedValue(undefined),
-    updateBoard: vi.fn().mockResolvedValue(undefined),
+    setArchivalLists: vi.fn().mockResolvedValue(undefined),
     setVisibility: vi.fn().mockResolvedValue(undefined),
     ...opts.boardService,
   };
@@ -81,6 +83,7 @@ async function openWith(
     providers: [
       { provide: BoardService, useValue: boardService },
       { provide: UserService, useValue: userService },
+      { provide: AuthStore, useValue: { user: signal({ uid: 'u1' }) } },
       { provide: OrganizationStore, useValue: opts.organizationStore ?? fakeOrganizationStore() },
     ],
   });
@@ -265,9 +268,10 @@ describe('BoardSettingsDialog', () => {
     }
   });
 
-  it('persists the chosen archival lists when a list is selected in the field', async () => {
+  it('persists the chosen archival lists, as the signed-in person, when a list is selected in the field', async () => {
     const user = userEvent.setup();
-    const { boardService } = await openWith({ lists: [fakeList('list-1', 'Complete')] });
+    const lists = [fakeList('list-1', 'Complete')];
+    const { boardService } = await openWith({ lists });
 
     // Open the archival-lists select and pick a list — this drives the field's
     // (selectedListIdsChange) output through the dialog's template binding.
@@ -275,15 +279,16 @@ describe('BoardSettingsDialog', () => {
     await user.click(await screen.findByRole('option', { name: /complete/i }));
 
     await waitFor(() =>
-      expect(boardService.updateBoard).toHaveBeenCalledWith('board-1', {
-        archivalListIds: ['list-1'],
+      expect(boardService.setArchivalLists).toHaveBeenCalledWith('board-1', ['list-1'], {
+        userId: 'u1',
+        lists,
       }),
     );
   });
 
   it('surfaces the error message when saving archival lists fails', async () => {
     const { fixture } = await openWith({
-      boardService: { updateBoard: vi.fn().mockRejectedValue(new Error('save failed')) },
+      boardService: { setArchivalLists: vi.fn().mockRejectedValue(new Error('save failed')) },
     });
     const dialog = fixture.componentInstance as unknown as {
       onArchivalListIdsChange(ids: string[]): Promise<void>;
@@ -297,7 +302,7 @@ describe('BoardSettingsDialog', () => {
 
   it('falls back to a generic message when the archival save rejects with a non-Error', async () => {
     const { fixture } = await openWith({
-      boardService: { updateBoard: vi.fn().mockRejectedValue('boom') },
+      boardService: { setArchivalLists: vi.fn().mockRejectedValue('boom') },
     });
     const dialog = fixture.componentInstance as unknown as {
       onArchivalListIdsChange(ids: string[]): Promise<void>;

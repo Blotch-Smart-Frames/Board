@@ -566,11 +566,6 @@ export class BoardStore {
     return undefined;
   }
 
-  /** Persists which lists act as archives (stored as IDs so renames don't break it). */
-  setArchivalListIds(listIds: string[]): Promise<void> {
-    return this.boardService.updateBoard(this.requireBoardId(), { archivalListIds: listIds });
-  }
-
   /**
    * Migrates a task (with its comments/history) to a list on a different
    * board. Returns the new task id in the target board. The caller supplies the

@@ -58,6 +58,45 @@ test.describe("Board settings", () => {
       .toMatchObject({ listId: doneId, archive: true, archivedAt: expect.any(Date) });
   });
 
+  test("archives the tasks already in a list that becomes an archive", async ({
+    authenticatedPage: page,
+    request,
+    testUser,
+  }) => {
+    const board = await seedBoard(request, testUser.uid, {
+      lists: [{ title: "To Do" }, { title: "Done", tasks: [{ title: "Renew the domain" }] }],
+    });
+    const taskId = board.lists[1]?.tasks[0]?.id;
+
+    await page.goto(`/board/${board.boardId}`);
+    await expect(taskCard(listColumn(page, "Done"), "Renew the domain")).toBeVisible();
+
+    const settings = await openBoardSettings(page);
+    const archives = settings.getByRole("combobox");
+    await archives.click();
+    await page.locator('[data-state="open"]').getByRole("option", { name: "Done" }).click();
+    await page.keyboard.press("Escape");
+    await settings.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(getDialog(page)).toHaveCount(0);
+
+    // The archive shows only archived tasks, so the one already in it is archived, not lost.
+    const done = listColumn(page, "Done");
+    await expect(done.getByLabel("Archive list")).toBeVisible();
+    await expect(taskCard(done, "Renew the domain")).toBeVisible();
+    await expect
+      .poll(() => readDocument<Task>(request, `boards/${board.boardId}/tasks/${taskId}`))
+      .toMatchObject({ listId: board.lists[1]?.id, archive: true, archivedAt: expect.any(Date) });
+
+    await taskCard(done, "Renew the domain").click();
+    const detail = getDialog(page);
+    await detail.getByRole("tab", { name: "History", exact: true }).click();
+    await expect(
+      detail
+        .getByRole("tabpanel", { name: "History" })
+        .getByText(`${testUser.name} archived to Done`),
+    ).toBeVisible();
+  });
+
   test("stops a list being an archive", async ({ authenticatedPage: page, request, testUser }) => {
     const board = await seedBoard(request, testUser.uid, {
       lists: [{ title: "To Do" }, { title: "Done" }],
