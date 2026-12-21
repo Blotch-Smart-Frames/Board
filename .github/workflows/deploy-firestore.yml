@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Deploy Firestore rules and indexes
-        uses: w9jds/firebase-action@v13.22.1
+        uses: w9jds/firebase-action@5594f5d90a308d25e4fe08d354e37efa768b38b2 # v13.22.1
         with:
           args: deploy --only firestore:rules,firestore:indexes --force
         env:
